@@ -18,6 +18,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			return 0
 		case "download":
 			return runDownload(args[1:], stdout, stderr)
+		case "config":
+			return runConfig(args[1:], stdout, stderr)
 		}
 	}
 	return runTUI(args, stderr)

@@ -9,6 +9,9 @@ and do not require a live Yandex Music account for local or CI verification.
 - `cmd/yamdl`: the executable entry point. Keep process setup here.
 - `internal/cli`: command dispatch, flag parsing, exit codes, and non-interactive
   command behavior. CLI output contracts belong here.
+- `internal/config`: settings shared by the TUI and `download`, resolved from
+  defaults, the config file, environment variables, and flags, in that order of
+  precedence.
 - `internal/batch`: concurrent download orchestration and cancellation state.
 - `source`: URL parsing and source resolution for tracks, albums, playlists, and
   charts.

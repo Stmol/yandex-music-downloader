@@ -126,6 +126,13 @@ func StartUi(client *ya.Client, options ...ya.DownloadOptions) Model {
 	}
 }
 
+// StartUiWithDownloadDir is StartUi that saves downloads to downloadDir.
+func StartUiWithDownloadDir(client *ya.Client, download ya.DownloadOptions, downloadDir string) Model {
+	m := StartUi(client, download)
+	m.downloadModel.downloadDir = downloadDir
+	return m
+}
+
 func (m *Model) resizeToWindow() {
 	if m.windowWidth <= 0 || m.windowHeight <= 0 {
 		return

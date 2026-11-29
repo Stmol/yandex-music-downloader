@@ -34,7 +34,7 @@ A TUI application for downloading tracks from the Yandex Music streaming service
 -   Check the installed binary version: `./yamdl --version`
 -   Optional: set a download timeout in seconds: `./yamdl --timeout 180`
 -   Optional: skip cover download and embedding to save time and traffic: `./yamdl --skip-cover=true`
--   Optional: set a default download directory via environment variable: `export YAMDL_DOWNLOAD_DIR="/path/to/music"`
+-   Optional: keep settings such as the download directory or the audio format in `yamdl.yaml` or in `YAMDL_*` environment variables, for example `export YAMDL_DOWNLOAD_DIR="/path/to/music"`; see [Settings](#settings)
 
 ## Development
 
@@ -61,18 +61,21 @@ Use the `download` subcommand to fetch a track, album, artist discography, playl
   --token TOKEN \
   --link https://music.yandex.ru/album/10733135 \
   --format mp3 \
-  --output ./downloads
+  --download-dir ./downloads
 ```
 
 Available options:
 
 - `--token <token>` is required. Provide your Yandex Music OAuth token.
 - `--link <url>` is required. Provide a Yandex Music track, album, artist, playlist, or chart URL. For an artist, an album that cannot be loaded after several retries is skipped with a warning on stderr, and the summary shows `Albums not loaded: N`.
-- `--proxy <url>` optionally routes all connections through an HTTP, HTTPS, or SOCKS5 proxy, for example `--proxy socks5://127.0.0.1:1080`. Supported forms are `http://[user:password@]host[:port]`, `https://[user:password@]host[:port]`, and `socks5://[user:password@]host[:port]`; an omitted port defaults to 80, 443, and 1080 respectively. An invalid value makes the command exit with code 2 before any request is sent. Note that credentials passed as a command-line argument are visible in `ps` output and your shell history. HTTPS proxies are verified against the system root CAs; proxies using a custom CA are not supported. When `--proxy` is omitted, the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables are honored.
+- `--proxy <url>` optionally routes all connections through an HTTP, HTTPS, or SOCKS5 proxy, for example `--proxy socks5://127.0.0.1:1080`. Supported forms are `http://[user:password@]host[:port]`, `https://[user:password@]host[:port]`, and `socks5://[user:password@]host[:port]`; an omitted port defaults to 80, 443, and 1080 respectively. An invalid value makes the command exit with code 2 before any request is sent. Note that credentials passed as a command-line argument are visible in `ps` output and your shell history. HTTPS proxies are verified against the system root CAs; proxies using a custom CA are not supported. To keep credentials out of the command line, set the proxy with `YAMDL_PROXY` or in the config file instead. When no proxy is set by any of these sources, the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables are honored.
 - `--format <mp3|flac>` selects MP3 or lossless download; MP3 is the default.
-- `--output <directory>` selects the destination directory (defaults to `YAMDL_DOWNLOAD_DIR` if set, or `./downloads`). Passing this flag overrides the environment variable.
+- `--download-dir <directory>` selects the destination directory; `./downloads` is the default. `--output` is an alias kept for compatibility.
 - `--timeout <seconds>` limits the download time for each audio file. Use `0`, the default, to disable the limit.
-- `--skip-cover` skips downloading and embedding cover art. Text metadata is still written.
+- `--skip-cover` skips downloading and embedding cover art. Text metadata is still written. Use `--skip-cover=false` to turn it off when it is enabled elsewhere.
+- `--config <file>` reads settings from another config file.
+
+`--proxy`, `--format`, `--download-dir`, `--timeout`, and `--skip-cover` are settings: they also work in the terminal UI and can come from the config file or environment variables, see [Settings](#settings). `--token` and `--link` are given on the command line only.
 
 During the download, each track event is appended to stdout as it happens. A track first prints `[downloading] Artist — Track title`, then a final line such as `[done] Artist — Track title` or `[already exists] Artist — Track title`. Previous lines are never cleared or overwritten. Press `Ctrl+C` to stop scheduling remaining tracks: in-flight downloads can still finish. Press `Ctrl+C` again to force-cancel their active HTTP requests. The command then prints `Interrupted: remaining tracks stayed queued` followed by the partial summary and exits with code 130.
 
@@ -84,6 +87,53 @@ During the download, each track event is appended to stdout as it happens. A tra
 
 Finished: 1 downloaded, 2 skipped, 0 failed
 Output: ./downloads
+```
+
+## Settings
+
+Every setting can be set in four places. When a setting is set in several of them, the one higher in this list wins:
+
+1. a command-line flag, such as `--format flac`;
+2. an environment variable, such as `YAMDL_FORMAT=flac`;
+3. the config file, such as `format: flac`;
+4. the built-in default.
+
+The rule is the same for every setting and for both the terminal UI and `yamdl download`, and the same flags work in both. The names follow from the config key: `snake_case` in the file, `YAMDL_` plus upper case in the environment, and `--kebab-case` on the command line.
+
+| Setting | Config key | Environment variable | Flag | Default |
+|---|---|---|---|---|
+| Audio format, `mp3` or `flac` | `format` | `YAMDL_FORMAT` | `--format` | `mp3` |
+| Download directory | `download_dir` | `YAMDL_DOWNLOAD_DIR` | `--download-dir` (alias `--output`) | `./downloads` |
+| Download timeout for each audio file, in seconds; `0` disables it | `timeout` | `YAMDL_TIMEOUT` | `--timeout` | `0` |
+| Skip downloading and embedding cover art | `skip_cover` | `YAMDL_SKIP_COVER` | `--skip-cover` | `false` |
+| Proxy URL | `proxy` | `YAMDL_PROXY` | `--proxy` | none |
+
+The config file is `yamdl.yaml` in the working directory when it exists. Pass `--config <file>` or set `YAMDL_CONFIG` to read another file; a missing file at such an explicit path is an error. The file is YAML with one key per setting:
+
+```yaml
+format: flac
+download_dir: /path/to/music
+timeout: 180
+skip_cover: false
+proxy: socks5://user:password@127.0.0.1:1080
+```
+
+- An unknown key is an error, so a misspelled setting is not silently ignored.
+- Boolean settings accept `true` and `false` and can be turned off by a higher source, for example `--skip-cover=false` or `YAMDL_SKIP_COVER=false` over `skip_cover: true` in the file.
+- An empty value in the file or the environment counts as not set. An empty `--proxy=` turns off a proxy set in the file or the environment.
+- An invalid value stops the command with exit code 2 and names where it came from, for example ``invalid YAMDL_FORMAT value: must be mp3 or flac`` or ``invalid timeout value in ./yamdl.yaml: must be a whole number of seconds``.
+
+`yamdl config` prints the effective settings and where each value comes from, without contacting Yandex Music. It accepts the same flags, so you can check what a command would use. The proxy password is masked:
+
+```text
+$ YAMDL_TIMEOUT=45 ./yamdl config --skip-cover
+Config file: ./yamdl.yaml (default)
+
+format        flac                              config ./yamdl.yaml
+download_dir  /path/to/music                    config ./yamdl.yaml
+timeout       45                                env YAMDL_TIMEOUT
+skip_cover    true                              flag --skip-cover
+proxy         socks5://user:***@127.0.0.1:1080  config ./yamdl.yaml
 ```
 
 ## Authentication Token
@@ -139,7 +189,7 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 -   Depending on the source returned by Yandex Music, a lossless track may be saved as either `FLAC` or `M4A`
 -   Supported source URLs include tracks, albums, artists, playlists, and Yandex Music charts
 -   If FLAC is unavailable or cannot be downloaded, the app automatically falls back to the best available MP3
--   Downloads are saved to `./downloads` in the application's working directory (or to the directory specified by the `YAMDL_DOWNLOAD_DIR` environment variable)
+-   Downloads are saved to `./downloads` in the application's working directory, or to the download directory from the [settings](#settings)
 -   Track status indicators:
 
 ```
@@ -174,7 +224,7 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 ### 7. Completion
 
 -   The progress bar fills completely upon download completion
--   Downloaded tracks are available in the `./downloads` directory (or the directory specified by `YAMDL_DOWNLOAD_DIR` environment variable)
+-   Downloaded tracks are available in the `./downloads` directory, or in the download directory from the [settings](#settings)
 -   A track is marked as completed after the audio file is saved. For MP3 and FLAC of that format, tagging must succeed before the file appears in the destination directory; in lossless mode a FLAC tagging failure still falls back to MP3. For M4A, metadata is best-effort and tagging failures do not block delivery. Cover download failures are ignored so they do not block the track
 
 ![download complete](assets/img_download_complete.png)

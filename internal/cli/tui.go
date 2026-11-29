@@ -26,7 +26,8 @@ func runTUI(args []string, stderr io.Writer) int {
 		return 2
 	}
 
-	downloadLogger, client, err := newLoggedClient(options.timeoutSeconds, options.proxyURL, stderr)
+	settings := options.settings
+	downloadLogger, client, err := newLoggedClient(settings.Timeout, settings.ProxyURL, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
@@ -37,8 +38,8 @@ func runTUI(args []string, stderr io.Writer) int {
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigCh)
 
-	downloadOptions := ya.DownloadOptions{SkipCover: options.skipCover}
-	prog := tea.NewProgram(ui.StartUi(client, downloadOptions))
+	downloadOptions := ya.DownloadOptions{SkipCover: settings.SkipCover, AudioFormat: settings.Format}
+	prog := tea.NewProgram(ui.StartUiWithDownloadDir(client, downloadOptions, settings.DownloadDir))
 
 	go func() {
 		sig := <-sigCh
@@ -47,8 +48,10 @@ func runTUI(args []string, stderr io.Writer) int {
 
 	downloadLogger.Info("application started",
 		"log_path", downloadLogger.Path(),
-		"download_timeout_seconds", options.timeoutSeconds,
-		"skip_cover", options.skipCover,
+		"download_timeout_seconds", settings.Timeout,
+		"skip_cover", settings.SkipCover,
+		"format", settings.Format,
+		"config_file", settings.ConfigFile,
 	)
 
 	if os.Getenv("DEBUG") != "" {

@@ -36,14 +36,16 @@ func TestRunDownloadRejectsInvalidProxyWithoutNetwork(t *testing.T) {
 }
 
 func TestHandleOutputDirErrorKeepsFileExitCode(t *testing.T) {
-	var stderr bytes.Buffer
 	err := fmt.Errorf("%w: %s", utils.ErrOutputPathNotDirectory, "/tmp/output-file")
 
-	if got := handleOutputDirError(&stderr, err); got != 2 {
-		t.Fatalf("exit code = %d, want 2", got)
-	}
-	if got, want := stderr.String(), "--output must be a directory\n"; got != want {
-		t.Fatalf("stderr = %q, want %q", got, want)
+	for _, label := range []string{"--output", "YAMDL_DOWNLOAD_DIR", "download_dir in ./yamdl.yaml"} {
+		var stderr bytes.Buffer
+		if got := handleOutputDirError(&stderr, err, label); got != 2 {
+			t.Fatalf("%s: exit code = %d, want 2", label, got)
+		}
+		if got, want := stderr.String(), label+" must be a directory\n"; got != want {
+			t.Fatalf("stderr = %q, want %q", got, want)
+		}
 	}
 }
 

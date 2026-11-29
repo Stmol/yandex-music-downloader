@@ -11,6 +11,7 @@ models.
 ```text
 cmd/yamdl
     -> internal/cli
+       -> internal/config    settings from defaults, config file, env, flags
        -> ui                 terminal interaction
        -> internal/batch     concurrent download sessions
           -> source          URL and source resolution
@@ -21,6 +22,9 @@ cmd/yamdl
 ## Boundaries
 
 - `internal/cli` owns user-facing flags, streams, and exit codes.
+- `internal/config` owns the settings shared by the TUI and `download`: their
+  names in each source, precedence (flag over environment over config file over
+  default), validation, and the effective values shown by `yamdl config`.
 - `source` converts supported URLs into source requests; it does not download
   bytes or write files.
 - `internal/batch` owns scheduling, interruption stages, and session events.

@@ -2,10 +2,38 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"ya-music/internal/config"
 	"ya-music/ya"
 )
+
+// TestMain keeps the developer's own YAMDL_* variables out of the tests.
+func TestMain(m *testing.M) {
+	for _, entry := range os.Environ() {
+		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, "YAMDL_") {
+			_ = os.Unsetenv(name)
+		}
+	}
+	os.Exit(m.Run())
+}
+
+func writeConfigFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "yamdl.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+var downloadArgs = []string{"--token", "abc123", "--link", "https://music.yandex.ru/album/123"}
+
+func withDownloadArgs(extra ...string) []string {
+	return append(append([]string(nil), downloadArgs...), extra...)
+}
 
 func TestParseTUIOptionsRejectsPositionalArgs(t *testing.T) {
 	var stderr bytes.Buffer
@@ -18,40 +46,40 @@ func TestParseTUIOptionsRejectsPositionalArgs(t *testing.T) {
 	}
 }
 
-func TestParseTUIOptionsAcceptsTimeoutAndSkipCover(t *testing.T) {
+func TestParseTUIOptionsAcceptsTheSameSettingFlagsAsDownload(t *testing.T) {
 	var stderr bytes.Buffer
-	parsed := parseTUIOptions([]string{"--timeout", "30", "--skip-cover"}, &stderr)
+	parsed := parseTUIOptions([]string{
+		"--timeout", "30", "--skip-cover", "--format", "flac", "--download-dir", "./music",
+	}, &stderr)
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.timeoutSeconds != 30 || !parsed.options.skipCover {
-		t.Fatalf("unexpected options: %#v", parsed.options)
+	settings := parsed.options.settings
+	if settings.Timeout != 30 || !settings.SkipCover || settings.Format != ya.AudioFormatFLAC || settings.DownloadDir != "./music" {
+		t.Fatalf("unexpected settings: %#v", settings)
 	}
 }
 
-func TestParseTUIOptionsRejectsNegativeTimeout(t *testing.T) {
-	var stderr bytes.Buffer
-	parsed := parseTUIOptions([]string{"--timeout", "-1"}, &stderr)
-	if parsed.proceed || parsed.exitCode != 2 {
-		t.Fatalf("proceed = %v, exit code = %d, stderr: %s", parsed.proceed, parsed.exitCode, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "timeout must be >= 0 seconds") {
-		t.Fatalf("stderr = %q", stderr.String())
-	}
-}
-
-func TestParseDownloadOptionsRejectsNegativeTimeout(t *testing.T) {
-	var stderr bytes.Buffer
-	parsed := parseDownloadOptions([]string{
-		"--token", "abc123",
-		"--link", "https://music.yandex.ru/album/123",
-		"--timeout", "-1",
-	}, &stderr)
-	if parsed.proceed || parsed.exitCode != 2 {
-		t.Fatalf("proceed = %v, exit code = %d, stderr: %s", parsed.proceed, parsed.exitCode, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "timeout must be >= 0 seconds") {
-		t.Fatalf("stderr = %q", stderr.String())
+func TestParseOptionsRejectNegativeTimeout(t *testing.T) {
+	for name, parse := range map[string]func(*bytes.Buffer) (bool, int){
+		"tui": func(stderr *bytes.Buffer) (bool, int) {
+			parsed := parseTUIOptions([]string{"--timeout", "-1"}, stderr)
+			return parsed.proceed, parsed.exitCode
+		},
+		"download": func(stderr *bytes.Buffer) (bool, int) {
+			parsed := parseDownloadOptions(withDownloadArgs("--timeout", "-1"), stderr)
+			return parsed.proceed, parsed.exitCode
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			if proceed, code := parse(&stderr); proceed || code != 2 {
+				t.Fatalf("proceed = %v, exit code = %d, stderr: %s", proceed, code, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "invalid --timeout value: must be >= 0 seconds") {
+				t.Fatalf("stderr = %q", stderr.String())
+			}
+		})
 	}
 }
 
@@ -74,33 +102,33 @@ func TestParseDownloadOptionsAcceptsCurrentDownloadFlags(t *testing.T) {
 	if options.token != "abc123" || options.link != "https://music.yandex.ru/album/123" {
 		t.Fatalf("unexpected required options: %#v", options)
 	}
-	if options.format != ya.AudioFormatFLAC || options.output != "./music" || options.timeoutSeconds != 180 || !options.skipCover {
-		t.Fatalf("unexpected parsed options: %#v", options)
+	settings := options.settings
+	if settings.Format != ya.AudioFormatFLAC || settings.DownloadDir != "./music" || settings.Timeout != 180 || !settings.SkipCover {
+		t.Fatalf("unexpected settings: %#v", settings)
 	}
-	if options.proxy != "socks5://127.0.0.1:1080" {
-		t.Fatalf("proxy = %q", options.proxy)
+	if settings.Proxy != "socks5://127.0.0.1:1080" {
+		t.Fatalf("proxy = %q", settings.Proxy)
 	}
-	if options.proxyURL == nil || options.proxyURL.Host != "127.0.0.1:1080" {
-		t.Fatalf("proxyURL = %v", options.proxyURL)
+	if settings.ProxyURL == nil || settings.ProxyURL.Host != "127.0.0.1:1080" {
+		t.Fatalf("proxyURL = %v", settings.ProxyURL)
+	}
+	if got := settings.Source("download_dir"); got != (config.Source{Kind: config.SourceFlag, Name: "--output"}) {
+		t.Fatalf("download_dir source = %v", got)
 	}
 }
 
 func TestParseDownloadOptionsTrimsProxyValue(t *testing.T) {
 	var stderr bytes.Buffer
-	parsed := parseDownloadOptions([]string{
-		"--token", "abc123",
-		"--link", "https://music.yandex.ru/album/123",
-		"--proxy", "  http://127.0.0.1  ",
-	}, &stderr)
+	parsed := parseDownloadOptions(withDownloadArgs("--proxy", "  http://127.0.0.1  "), &stderr)
 
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.proxy != "http://127.0.0.1" {
-		t.Fatalf("proxy = %q, want trimmed value", parsed.options.proxy)
+	if parsed.options.settings.Proxy != "http://127.0.0.1" {
+		t.Fatalf("proxy = %q, want trimmed value", parsed.options.settings.Proxy)
 	}
-	if parsed.options.proxyURL == nil || parsed.options.proxyURL.Host != "127.0.0.1:80" {
-		t.Fatalf("proxyURL = %v, want default port filled in", parsed.options.proxyURL)
+	if parsed.options.settings.ProxyURL == nil || parsed.options.settings.ProxyURL.Host != "127.0.0.1:80" {
+		t.Fatalf("proxyURL = %v, want default port filled in", parsed.options.settings.ProxyURL)
 	}
 }
 
@@ -114,10 +142,7 @@ func TestParseDownloadOptionsRejectsInvalidProxy(t *testing.T) {
 	}
 
 	for _, extra := range tests {
-		args := append([]string{
-			"--token", "abc123",
-			"--link", "https://music.yandex.ru/album/123",
-		}, extra...)
+		args := withDownloadArgs(extra...)
 
 		var stderr bytes.Buffer
 		parsed := parseDownloadOptions(args, &stderr)
@@ -139,8 +164,8 @@ func TestParseTUIOptionsHandlesProxy(t *testing.T) {
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.proxyURL == nil || parsed.options.proxyURL.Host != "127.0.0.1:1080" {
-		t.Fatalf("proxyURL = %v", parsed.options.proxyURL)
+	if parsed.options.settings.ProxyURL == nil || parsed.options.settings.ProxyURL.Host != "127.0.0.1:1080" {
+		t.Fatalf("proxyURL = %v", parsed.options.settings.ProxyURL)
 	}
 
 	stderr.Reset()
@@ -154,8 +179,10 @@ func TestParseDownloadOptionsRejectsInvalidInput(t *testing.T) {
 	tests := [][]string{
 		{"--link", "https://music.yandex.ru/album/123"},
 		{"--token", "abc123"},
-		{"--token", "abc123", "--link", "https://music.yandex.ru/album/123", "--format", "aac"},
-		{"--token", "abc123", "--link", "https://music.yandex.ru/album/123", "--timeout", "-1"},
+		withDownloadArgs("--format", "aac"),
+		withDownloadArgs("--timeout", "-1"),
+		withDownloadArgs("--timeout", "soon"),
+		withDownloadArgs("--output", " "),
 	}
 
 	for _, args := range tests {
@@ -169,11 +196,7 @@ func TestParseDownloadOptionsRejectsInvalidInput(t *testing.T) {
 
 func TestParseDownloadOptionsRejectsPositionalArgs(t *testing.T) {
 	var stderr bytes.Buffer
-	parsed := parseDownloadOptions([]string{
-		"--token", "abc",
-		"--link", "https://music.yandex.ru/album/1",
-		"extra",
-	}, &stderr)
+	parsed := parseDownloadOptions(withDownloadArgs("extra"), &stderr)
 	if parsed.proceed || parsed.exitCode != 2 {
 		t.Fatalf("proceed = %v, exit code = %d, stderr: %s", parsed.proceed, parsed.exitCode, stderr.String())
 	}
@@ -183,16 +206,13 @@ func TestParseDownloadOptionsUsesEnvVariable(t *testing.T) {
 	t.Setenv("YAMDL_DOWNLOAD_DIR", "/env/download/path")
 
 	var stderr bytes.Buffer
-	parsed := parseDownloadOptions([]string{
-		"--token", "abc123",
-		"--link", "https://music.yandex.ru/album/123",
-	}, &stderr)
+	parsed := parseDownloadOptions(downloadArgs, &stderr)
 
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.output != "/env/download/path" {
-		t.Fatalf("expected output = %q, got %q", "/env/download/path", parsed.options.output)
+	if parsed.options.settings.DownloadDir != "/env/download/path" {
+		t.Fatalf("download dir = %q, want %q", parsed.options.settings.DownloadDir, "/env/download/path")
 	}
 }
 
@@ -200,17 +220,84 @@ func TestParseDownloadOptionsFlagOverridesEnv(t *testing.T) {
 	t.Setenv("YAMDL_DOWNLOAD_DIR", "/env/download/path")
 
 	var stderr bytes.Buffer
-	parsed := parseDownloadOptions([]string{
-		"--token", "abc123",
-		"--link", "https://music.yandex.ru/album/123",
-		"--output", "/flag/download/path",
-	}, &stderr)
+	parsed := parseDownloadOptions(withDownloadArgs("--output", "/flag/download/path"), &stderr)
 
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.output != "/flag/download/path" {
-		t.Fatalf("expected output = %q, got %q", "/flag/download/path", parsed.options.output)
+	if parsed.options.settings.DownloadDir != "/flag/download/path" {
+		t.Fatalf("download dir = %q, want %q", parsed.options.settings.DownloadDir, "/flag/download/path")
+	}
+}
+
+func TestParseDownloadOptionsAppliesConfigFileUnderEnvAndFlags(t *testing.T) {
+	path := writeConfigFile(t, "format: flac\ndownload_dir: ./from-config\ntimeout: 30\nskip_cover: true\n")
+	t.Setenv("YAMDL_TIMEOUT", "45")
+
+	var stderr bytes.Buffer
+	parsed := parseDownloadOptions(withDownloadArgs("--config", path, "--skip-cover=false"), &stderr)
+	if !parsed.proceed {
+		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
+	}
+	settings := parsed.options.settings
+	if settings.Format != ya.AudioFormatFLAC || settings.DownloadDir != "./from-config" {
+		t.Fatalf("config file values not applied: %#v", settings)
+	}
+	if settings.Timeout != 45 {
+		t.Fatalf("timeout = %d, want the environment variable to win over the config file", settings.Timeout)
+	}
+	if settings.SkipCover {
+		t.Fatal("skip_cover stayed true; --skip-cover=false must turn it off")
+	}
+	if settings.ConfigFile != path {
+		t.Fatalf("config file = %q, want %q", settings.ConfigFile, path)
+	}
+}
+
+func TestParseOptionsReportTheSourceOfAnInvalidSetting(t *testing.T) {
+	t.Run("environment", func(t *testing.T) {
+		t.Setenv("YAMDL_FORMAT", "aac")
+		var stderr bytes.Buffer
+		parsed := parseTUIOptions(nil, &stderr)
+		if parsed.proceed || parsed.exitCode != 2 {
+			t.Fatalf("proceed = %v, exit code = %d", parsed.proceed, parsed.exitCode)
+		}
+		if got, want := stderr.String(), "invalid YAMDL_FORMAT value: must be mp3 or flac\n"; got != want {
+			t.Fatalf("stderr = %q, want %q", got, want)
+		}
+	})
+	t.Run("config file", func(t *testing.T) {
+		path := writeConfigFile(t, "formt: flac\n")
+		var stderr bytes.Buffer
+		parsed := parseDownloadOptions(withDownloadArgs("--config", path), &stderr)
+		if parsed.proceed || parsed.exitCode != 2 {
+			t.Fatalf("proceed = %v, exit code = %d", parsed.proceed, parsed.exitCode)
+		}
+		if !strings.Contains(stderr.String(), `unknown setting "formt" in `+path) {
+			t.Fatalf("stderr = %q", stderr.String())
+		}
+	})
+	t.Run("missing explicit config file", func(t *testing.T) {
+		t.Setenv("YAMDL_CONFIG", filepath.Join(t.TempDir(), "missing.yaml"))
+		var stderr bytes.Buffer
+		parsed := parseTUIOptions(nil, &stderr)
+		if parsed.proceed || parsed.exitCode != 2 {
+			t.Fatalf("proceed = %v, exit code = %d", parsed.proceed, parsed.exitCode)
+		}
+		if !strings.Contains(stderr.String(), "failed to read config file") {
+			t.Fatalf("stderr = %q", stderr.String())
+		}
+	})
+}
+
+func TestParseDownloadOptionsRejectsConflictingDownloadDirFlags(t *testing.T) {
+	var stderr bytes.Buffer
+	parsed := parseDownloadOptions(withDownloadArgs("--output", "./a", "--download-dir", "./b"), &stderr)
+	if parsed.proceed || parsed.exitCode != 2 {
+		t.Fatalf("proceed = %v, exit code = %d", parsed.proceed, parsed.exitCode)
+	}
+	if !strings.Contains(stderr.String(), "--download-dir and --output set different values") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 
@@ -225,5 +312,65 @@ func TestParseDownloadOptionsAcceptsArtistLink(t *testing.T) {
 	}
 	if parsed.options.link != "https://music.yandex.ru/artist/170660" {
 		t.Fatalf("link = %q", parsed.options.link)
+	}
+}
+
+func TestRunConfigPrintsEffectiveSettingsWithSources(t *testing.T) {
+	path := writeConfigFile(t, "format: flac\nproxy: socks5://user:secret@127.0.0.1:1080\n")
+	t.Setenv("YAMDL_DOWNLOAD_DIR", "/music")
+
+	var stdout, stderr bytes.Buffer
+	if code := runConfig([]string{"--config", path, "--timeout", "15"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+	}
+	out := stdout.String()
+	lines := map[string][]string{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 {
+			lines[fields[0]] = fields[1:]
+		}
+	}
+	expect := map[string]string{
+		"format":       "flac config " + path,
+		"download_dir": "/music env YAMDL_DOWNLOAD_DIR",
+		"timeout":      "15 flag --timeout",
+		"skip_cover":   "false default",
+		"proxy":        "socks5://user:***@127.0.0.1:1080 config " + path,
+	}
+	for key, want := range expect {
+		if got := strings.Join(lines[key], " "); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if !strings.HasPrefix(out, "Config file: "+path+" (flag --config)\n") {
+		t.Errorf("output does not start with the config file line: %q", out)
+	}
+	if strings.Contains(out, "secret") {
+		t.Errorf("output leaks the proxy password: %q", out)
+	}
+}
+
+func TestRunConfigWithoutConfigFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var stdout, stderr bytes.Buffer
+	if code := runConfig(nil, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.HasPrefix(stdout.String(), "Config file: none (./yamdl.yaml not found)\n") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "proxy") || !strings.Contains(stdout.String(), "none") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestRunConfigRejectsPositionalArgs(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := runConfig([]string{"show"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "config does not accept positional arguments") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }

@@ -988,9 +988,7 @@ func TestDownloadModelDirectoryError(t *testing.T) {
 	defer os.Remove(tmpFile.Name())
 	tmpFile.Close()
 
-	t.Setenv("YAMDL_DOWNLOAD_DIR", tmpFile.Name())
-
-	m := NewDownloadModel(nil)
+	m := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, tmpFile.Name()).downloadModel
 	m.focusedView = viewDownloadButton
 	updated, cmd := m.activateFocusedControl()
 

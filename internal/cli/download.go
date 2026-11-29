@@ -37,9 +37,11 @@ func newLoggedClient(timeoutSeconds int, proxyURL *url.URL, stderr io.Writer) (*
 	return downloadLogger, ya.NewClient(httpClient), nil
 }
 
-func handleOutputDirError(stderr io.Writer, err error) int {
+// handleOutputDirError reports an unusable download directory. label names the
+// setting by the source of its value, such as "--output" or "YAMDL_DOWNLOAD_DIR".
+func handleOutputDirError(stderr io.Writer, err error, label string) int {
 	if errors.Is(err, utils.ErrOutputPathNotDirectory) {
-		fmt.Fprintln(stderr, "--output must be a directory")
+		fmt.Fprintf(stderr, "%s must be a directory\n", label)
 		return 2
 	}
 	fmt.Fprintf(stderr, "failed to prepare output directory: %v\n", err)
@@ -53,7 +55,8 @@ func runDownload(args []string, stdout, stderr io.Writer) int {
 	}
 	options := parsed.options
 
-	downloadLogger, client, err := newLoggedClient(options.timeoutSeconds, options.proxyURL, stderr)
+	settings := options.settings
+	downloadLogger, client, err := newLoggedClient(settings.Timeout, settings.ProxyURL, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
@@ -83,15 +86,16 @@ func runDownload(args []string, stdout, stderr io.Writer) int {
 		downloadLogger.Error("album skipped", "album_id", album.ID, "title", album.Title, "error", album.Err)
 	}
 
-	if err := utils.EnsureOutputDir(options.output); err != nil {
-		return handleOutputDirError(stderr, err)
+	if err := utils.EnsureOutputDir(settings.DownloadDir); err != nil {
+		return handleOutputDirError(stderr, err, settings.Label("download_dir"))
 	}
 
 	downloadLogger.Info("batch download started",
 		"source", utils.SanitizeURL(options.link),
 		"total_tracks", len(tracks),
-		"format", options.format,
-		"output", options.output,
+		"format", settings.Format,
+		"output", settings.DownloadDir,
+		"config_file", settings.ConfigFile,
 	)
 
 	batchContext, cancelBatch := context.WithCancel(context.Background())
@@ -102,11 +106,11 @@ func runDownload(args []string, stdout, stderr io.Writer) int {
 		batch.Run(batch.Config{
 			Client:    client,
 			Tracks:    tracks,
-			OutputDir: options.output,
+			OutputDir: settings.DownloadDir,
 			Context:   batchContext,
 			Options: ya.DownloadOptions{
-				SkipCover:   options.skipCover,
-				AudioFormat: options.format,
+				SkipCover:   settings.SkipCover,
+				AudioFormat: settings.Format,
 			},
 		}),
 		interrupts.first,
@@ -124,7 +128,7 @@ func runDownload(args []string, stdout, stderr io.Writer) int {
 	if skippedAlbums := len(preflight.skippedAlbums); skippedAlbums > 0 {
 		fmt.Fprintf(stdout, "Albums not loaded: %d\n", skippedAlbums)
 	}
-	fmt.Fprintf(stdout, "Output: %s\n", options.output)
+	fmt.Fprintf(stdout, "Output: %s\n", settings.DownloadDir)
 	downloadLogger.Info("batch download finished",
 		"downloaded", summary.downloaded,
 		"skipped", summary.skipped,

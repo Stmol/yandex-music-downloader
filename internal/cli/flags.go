@@ -5,18 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
+	"os"
 	"strings"
-	"ya-music/utils"
-	"ya-music/ya"
+	"ya-music/internal/config"
 )
 
-type sharedFlags struct {
-	timeoutSeconds int
-	skipCover      bool
-	proxy          string
-	proxyURL       *url.URL
-}
+// lookupEnv reads the environment for settings; tests replace it.
+var lookupEnv = os.LookupEnv
 
 type parseOutcome[T any] struct {
 	options  T
@@ -25,80 +20,70 @@ type parseOutcome[T any] struct {
 }
 
 type tuiOptions struct {
-	sharedFlags
+	settings config.Settings
 }
 
 type downloadOptions struct {
-	token  string
-	link   string
-	format ya.AudioFormat
-	output string
-	sharedFlags
+	token    string
+	link     string
+	settings config.Settings
 }
 
-func validateSharedFlags(options *sharedFlags) error {
-	if options.timeoutSeconds < 0 {
-		return errors.New("timeout must be >= 0 seconds")
+type configOptions struct {
+	settings config.Settings
+}
+
+// parseFlags parses args and reports the exit code when the command must stop.
+func parseFlags(flags *flag.FlagSet, args []string) (int, bool) {
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0, false
+		}
+		return 2, false
 	}
-	options.proxy = strings.TrimSpace(options.proxy)
-	if options.proxy == "" {
-		return nil
-	}
-	proxyURL, err := utils.ParseProxyURL(options.proxy)
+	return 0, true
+}
+
+func resolveSettings(settingFlags *config.Flags, stderr io.Writer) (config.Settings, bool) {
+	settings, err := config.Resolve(settingFlags, lookupEnv)
 	if err != nil {
-		return fmt.Errorf("invalid --proxy value: %w", err)
+		fmt.Fprintln(stderr, err)
+		return config.Settings{}, false
 	}
-	options.proxyURL = proxyURL
-	return nil
-}
-
-func registerSharedFlags(fs *flag.FlagSet, dest *sharedFlags) {
-	fs.IntVar(&dest.timeoutSeconds, "timeout", 0, "download timeout in seconds (0 disables timeout)")
-	fs.BoolVar(&dest.skipCover, "skip-cover", false, "skip downloading and embedding track cover images")
-	fs.StringVar(&dest.proxy, "proxy", "", "proxy URL (http, https, or socks5; [user:password@]host[:port])")
+	return settings, true
 }
 
 func parseTUIOptions(args []string, stderr io.Writer) parseOutcome[tuiOptions] {
-	options := tuiOptions{}
 	flags := flag.NewFlagSet("yamdl", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	registerSharedFlags(flags, &options.sharedFlags)
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return parseOutcome[tuiOptions]{exitCode: 0}
-		}
-		return parseOutcome[tuiOptions]{exitCode: 2}
+	settingFlags := config.RegisterFlags(flags)
+	if code, ok := parseFlags(flags, args); !ok {
+		return parseOutcome[tuiOptions]{exitCode: code}
 	}
 	if flags.NArg() != 0 {
 		fmt.Fprintln(stderr, "unexpected command; use 'yamdl download --help' for batch downloads")
 		return parseOutcome[tuiOptions]{exitCode: 2}
 	}
-	if err := validateSharedFlags(&options.sharedFlags); err != nil {
-		fmt.Fprintln(stderr, err)
+	settings, ok := resolveSettings(settingFlags, stderr)
+	if !ok {
 		return parseOutcome[tuiOptions]{exitCode: 2}
 	}
-	return parseOutcome[tuiOptions]{options: options, proceed: true}
+	return parseOutcome[tuiOptions]{options: tuiOptions{settings: settings}, proceed: true}
 }
 
 func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[downloadOptions] {
-	options := downloadOptions{format: ya.AudioFormatMP3, output: utils.ResolveOutputDir()}
+	options := downloadOptions{}
 	flags := flag.NewFlagSet("yamdl download", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&options.token, "token", "", "Yandex Music authentication token (required)")
 	flags.StringVar(&options.link, "link", "", "Yandex Music track, album, artist, playlist, or chart URL (required)")
-	format := string(options.format)
-	flags.StringVar(&format, "format", format, "audio format: mp3 or flac")
-	flags.StringVar(&options.output, "output", options.output, "directory for downloaded tracks")
-	registerSharedFlags(flags, &options.sharedFlags)
+	settingFlags := config.RegisterFlags(flags)
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: yamdl download --token TOKEN --link URL [options]")
 		flags.PrintDefaults()
 	}
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return parseOutcome[downloadOptions]{exitCode: 0}
-		}
-		return parseOutcome[downloadOptions]{exitCode: 2}
+	if code, ok := parseFlags(flags, args); !ok {
+		return parseOutcome[downloadOptions]{exitCode: code}
 	}
 	if flags.NArg() != 0 {
 		fmt.Fprintln(stderr, "download does not accept positional arguments")
@@ -112,21 +97,35 @@ func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[download
 		fmt.Fprintln(stderr, "--link is required")
 		return parseOutcome[downloadOptions]{exitCode: 2}
 	}
-	if err := validateSharedFlags(&options.sharedFlags); err != nil {
-		fmt.Fprintln(stderr, err)
+	settings, ok := resolveSettings(settingFlags, stderr)
+	if !ok {
 		return parseOutcome[downloadOptions]{exitCode: 2}
 	}
-	options.format = ya.AudioFormat(strings.ToLower(strings.TrimSpace(format)))
-	if options.format != ya.AudioFormatMP3 && options.format != ya.AudioFormatFLAC {
-		fmt.Fprintln(stderr, "--format must be mp3 or flac")
-		return parseOutcome[downloadOptions]{exitCode: 2}
-	}
-	options.output = strings.TrimSpace(options.output)
-	if options.output == "" {
-		fmt.Fprintln(stderr, "--output must not be empty")
-		return parseOutcome[downloadOptions]{exitCode: 2}
-	}
+	options.settings = settings
 	options.token = strings.TrimSpace(options.token)
 	options.link = strings.TrimSpace(options.link)
 	return parseOutcome[downloadOptions]{options: options, proceed: true}
+}
+
+func parseConfigOptions(args []string, stderr io.Writer) parseOutcome[configOptions] {
+	flags := flag.NewFlagSet("yamdl config", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	settingFlags := config.RegisterFlags(flags)
+	flags.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: yamdl config [options]")
+		fmt.Fprintln(stderr, "Prints the effective settings and where each value comes from.")
+		flags.PrintDefaults()
+	}
+	if code, ok := parseFlags(flags, args); !ok {
+		return parseOutcome[configOptions]{exitCode: code}
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintln(stderr, "config does not accept positional arguments")
+		return parseOutcome[configOptions]{exitCode: 2}
+	}
+	settings, ok := resolveSettings(settingFlags, stderr)
+	if !ok {
+		return parseOutcome[configOptions]{exitCode: 2}
+	}
+	return parseOutcome[configOptions]{options: configOptions{settings: settings}, proceed: true}
 }
