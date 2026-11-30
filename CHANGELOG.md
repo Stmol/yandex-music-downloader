@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- read every setting (`format`, `download_dir`, `timeout`, `skip_cover`, `proxy`) from a command-line flag, a `YAMDL_*` environment variable, or a `yamdl.yaml` config file, with one precedence rule for all of them: flag over environment variable over config file over default
+- add `--format` and `--download-dir` to the terminal UI and `--download-dir` to `yamdl download`; `--output` stays as an alias
+- add `yamdl config`, which prints the effective settings and where each value comes from, with the proxy password masked
+- add `--config` and `YAMDL_CONFIG` to read another config file
+- name the source of an invalid setting in the error, for example `invalid YAMDL_FORMAT value: must be mp3 or flac`
 
 ## v1.15.0 - 2026-10-28
 - add `--proxy` to the TUI and `yamdl download` to route all connections through an HTTP, HTTPS, or SOCKS5 proxy, with optional `user:password@` authentication; an invalid proxy URL exits with code 2 before any request is sent

@@ -9,20 +9,10 @@ import (
 
 const (
 	DefaultOutputDir = "./downloads"
-	EnvDownloadDir   = "YAMDL_DOWNLOAD_DIR"
 )
 
 // ErrOutputPathNotDirectory indicates that the output path is not a directory.
 var ErrOutputPathNotDirectory = errors.New("output path is not a directory")
-
-// ResolveOutputDir returns the download destination directory configured via the
-// YAMDL_DOWNLOAD_DIR environment variable, falling back to DefaultOutputDir ("./downloads").
-func ResolveOutputDir() string {
-	if dir := strings.TrimSpace(os.Getenv(EnvDownloadDir)); dir != "" {
-		return dir
-	}
-	return DefaultOutputDir
-}
 
 func EnsureOutputDir(path string) error {
 	if err := CreateDirIfNotExists(path); err != nil {

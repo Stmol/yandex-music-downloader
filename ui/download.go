@@ -160,6 +160,8 @@ type DownloadModel struct {
 	// External dependencies.
 	client          *ya.Client
 	downloadOptions ya.DownloadOptions
+	// downloadDir is where downloads are saved; empty means utils.DefaultOutputDir.
+	downloadDir string
 
 	// Error message.
 	errorMsg string
@@ -251,6 +253,14 @@ func newDownloadHelp() help.Model {
 	h.Styles.FullDesc = lipgloss.NewStyle().Foreground(mutedColor)
 	h.Styles.FullSeparator = lipgloss.NewStyle().Foreground(queueBorderColor)
 	return h
+}
+
+// targetDir is the directory downloads are saved to.
+func (m DownloadModel) targetDir() string {
+	if m.downloadDir == "" {
+		return utils.DefaultOutputDir
+	}
+	return m.downloadDir
 }
 
 func downloadOptionsOrDefault(options []ya.DownloadOptions) ya.DownloadOptions {
@@ -613,7 +623,7 @@ func (m DownloadModel) startDownloadSession() tea.Cmd {
 	client := m.client
 	logger := downloadLogger(client)
 	options := m.downloadOptions
-	targetDir := utils.ResolveOutputDir()
+	targetDir := m.targetDir()
 
 	return func() tea.Msg {
 		session := NewDownloadSession(client, logger, options, targetDir)
@@ -802,7 +812,7 @@ func (m *DownloadModel) activateFocusedControl() (DownloadModel, tea.Cmd) {
 			return *m, nil
 		}
 		m.errorMsg = ""
-		targetDir := utils.ResolveOutputDir()
+		targetDir := m.targetDir()
 		if err := utils.EnsureOutputDir(targetDir); err != nil {
 			downloadLogger(m.client).Error("failed to prepare output directory", "error", err, "path", targetDir)
 			m.errorMsg = fmt.Sprintf("Directory error: %v", err)

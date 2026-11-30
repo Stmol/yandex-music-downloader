@@ -14,6 +14,7 @@ func TestRunDispatchesHelpToTheSelectedCommand(t *testing.T) {
 	}{
 		{name: "tui", args: []string{"--help"}, want: "Usage of yamdl:"},
 		{name: "download", args: []string{"download", "--help"}, want: "Usage: yamdl download --token TOKEN --link URL [options]"},
+		{name: "config", args: []string{"config", "--help"}, want: "Usage: yamdl config [options]"},
 	}
 
 	for _, tt := range tests {

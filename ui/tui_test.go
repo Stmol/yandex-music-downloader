@@ -182,3 +182,18 @@ func TestSourceSubmitShowsSkippedAlbumsUntilBackToURL(t *testing.T) {
 	updated = updatedModel.(Model)
 	assert.NotContains(t, ansi.Strip(updated.downloadModel.headerBlock()), "could not be loaded")
 }
+
+func TestStartUiWithDownloadDirPassesSettingsToTheDownloadScreen(t *testing.T) {
+	model := StartUiWithDownloadDir(nil, ya.DownloadOptions{AudioFormat: ya.AudioFormatFLAC}, "/music")
+
+	assert.Equal(t, "/music", model.downloadModel.targetDir())
+	assert.Equal(t, ya.AudioFormatFLAC, model.downloadModel.downloadOptions.FormatOrDefault())
+}
+
+func TestDownloadScreenDoesNotReadTheEnvironmentForItsDirectory(t *testing.T) {
+	// The CLI resolves YAMDL_DOWNLOAD_DIR together with the other sources and
+	// passes the result in; the download screen only uses what it is given.
+	t.Setenv("YAMDL_DOWNLOAD_DIR", "/from/env")
+
+	assert.Equal(t, "./downloads", StartUi(nil).downloadModel.targetDir())
+}
