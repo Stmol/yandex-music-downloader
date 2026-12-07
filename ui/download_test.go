@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"strings"
@@ -36,6 +35,19 @@ func addReadyTracks(m *DownloadModel, count int) {
 		}
 	}
 	m.AddTracks(tracks)
+}
+
+// nTracks builds count interchangeable ready tracks.
+func nTracks(n int) []model.Track {
+	tracks := make([]model.Track, n)
+	for i := range tracks {
+		tracks[i] = model.Track{
+			ID:        model.FlexibleID("1"),
+			Title:     "Track",
+			Available: true,
+		}
+	}
+	return tracks
 }
 
 func TestReset(t *testing.T) {
@@ -101,23 +113,17 @@ func TestFocusStepWalksThroughCommandDeck(t *testing.T) {
 
 	assert.Equal(t, viewList, m.focusedView)
 
-	m.focusStep(1)
-	assert.Equal(t, viewFormatMP3, m.focusedView)
-
-	m.focusStep(1)
-	assert.Equal(t, viewFormatFLAC, m.focusedView)
-
-	m.focusStep(1)
-	assert.Equal(t, viewDownloadButton, m.focusedView)
-
-	m.focusStep(1)
-	assert.Equal(t, viewBackButton, m.focusedView)
-
-	m.focusStep(1)
-	assert.Equal(t, viewQuitButton, m.focusedView)
-
-	m.focusStep(1)
-	assert.Equal(t, viewList, m.focusedView)
+	for _, want := range []focusable{
+		viewFormatMP3,
+		viewFormatFLAC,
+		viewDownloadButton,
+		viewBackButton,
+		viewQuitButton,
+		viewList,
+	} {
+		m.focusStep(1)
+		assert.Equal(t, want, m.focusedView)
+	}
 
 	updated, _ := m.Update(keyText("shift+tab"))
 	assert.Equal(t, viewQuitButton, updated.focusedView)
@@ -146,44 +152,35 @@ func TestFocusStepMovesOffDisabledControlWhenDownloadingStarts(t *testing.T) {
 	assert.Equal(t, viewQuitButton, m.focusedView)
 }
 
-func TestToggleAudioFormat(t *testing.T) {
-	m := NewDownloadModel(nil)
-	m.focusedView = viewFormatFLAC
+func TestAudioFormatSelection(t *testing.T) {
+	tests := []struct {
+		name        string
+		key         tea.KeyPressMsg
+		focusedView focusable
+		downloading bool
+		initial     ya.AudioFormat
+		want        ya.AudioFormat
+	}{
+		{"enter toggles flac control", keyCode(tea.KeyEnter), viewFormatFLAC, false, "", ya.AudioFormatFLAC},
+		{"space toggles mp3 control", keyCode(tea.KeySpace), viewFormatMP3, false, "", ya.AudioFormatMP3},
+		{"enter on flac control disabled while downloading", keyCode(tea.KeyEnter), viewFormatFLAC, true, ya.AudioFormatMP3, ya.AudioFormatMP3},
+		{"2 shortcut selects flac while idle", keyText("2"), viewList, false, "", ya.AudioFormatFLAC},
+		{"1 shortcut selects mp3 while idle", keyText("1"), viewList, false, "", ya.AudioFormatMP3},
+		{"2 shortcut disabled while downloading", keyText("2"), viewList, true, ya.AudioFormatMP3, ya.AudioFormatMP3},
+		{"space activates flac control", keyCode(tea.KeySpace), viewFormatFLAC, false, "", ya.AudioFormatFLAC},
+		{"enter activates mp3 control", keyCode(tea.KeyEnter), viewFormatMP3, false, "", ya.AudioFormatMP3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewDownloadModel(nil, ya.DownloadOptions{AudioFormat: tt.initial})
+			m.focusedView = tt.focusedView
+			m.isDownloading = tt.downloading
 
-	updated, _ := m.Update(keyCode(tea.KeyEnter))
-	assert.Equal(t, ya.AudioFormatFLAC, updated.downloadOptions.FormatOrDefault())
+			updated, _ := m.Update(tt.key)
 
-	updated.focusedView = viewFormatMP3
-	updated, _ = updated.Update(keyCode(tea.KeySpace))
-	assert.Equal(t, ya.AudioFormatMP3, updated.downloadOptions.FormatOrDefault())
-}
-
-func TestToggleAudioFormatIsDisabledWhileDownloading(t *testing.T) {
-	m := NewDownloadModel(nil, ya.DownloadOptions{AudioFormat: ya.AudioFormatMP3})
-	m.focusedView = viewFormatFLAC
-	m.isDownloading = true
-
-	updated, _ := m.Update(keyCode(tea.KeyEnter))
-
-	assert.Equal(t, ya.AudioFormatMP3, updated.downloadOptions.FormatOrDefault())
-}
-
-func TestFormatShortcutsSelectFormatWhileIdle(t *testing.T) {
-	m := NewDownloadModel(nil)
-
-	updated, _ := m.Update(keyText("2"))
-	assert.Equal(t, ya.AudioFormatFLAC, updated.downloadOptions.FormatOrDefault())
-
-	updated, _ = updated.Update(keyText("1"))
-	assert.Equal(t, ya.AudioFormatMP3, updated.downloadOptions.FormatOrDefault())
-}
-
-func TestFormatShortcutsAreDisabledWhileDownloading(t *testing.T) {
-	m := NewDownloadModel(nil, ya.DownloadOptions{AudioFormat: ya.AudioFormatMP3})
-	m.isDownloading = true
-
-	updated, _ := m.Update(keyText("2"))
-	assert.Equal(t, ya.AudioFormatMP3, updated.downloadOptions.FormatOrDefault())
+			assert.Equal(t, tt.want, updated.downloadOptions.FormatOrDefault())
+		})
+	}
 }
 
 func TestRenderFormatToggleShowsSelectedFormat(t *testing.T) {
@@ -216,73 +213,69 @@ func TestFocusedControlUsesHighlightWithoutUnderline(t *testing.T) {
 	assert.Contains(t, rendered, "38;2;213;183;208")
 }
 
-func TestArrowKeysMoveAcrossActionControls(t *testing.T) {
-	m := NewDownloadModel(nil)
-	m.focusedView = viewFormatMP3
+func TestArrowKeysMoveFocusAcrossActionBar(t *testing.T) {
+	tests := []struct {
+		name        string
+		focus       focusable
+		key         tea.KeyPressMsg
+		downloading bool
+		want        focusable
+	}{
+		{"right from mp3 control", viewFormatMP3, keyCode(tea.KeyRight), false, viewFormatFLAC},
+		{"right from flac control", viewFormatFLAC, keyCode(tea.KeyRight), false, viewDownloadButton},
+		{"left from download button", viewDownloadButton, keyCode(tea.KeyLeft), false, viewFormatFLAC},
+		{"down from mp3 control", viewFormatMP3, keyCode(tea.KeyDown), false, viewDownloadButton},
+		{"up from download button", viewDownloadButton, keyCode(tea.KeyUp), false, viewFormatMP3},
+		{"down from flac control", viewFormatFLAC, keyCode(tea.KeyDown), false, viewDownloadButton},
+		{"up from quit button", viewQuitButton, keyCode(tea.KeyUp), false, viewFormatFLAC},
+		{"down from mp3 falls back to quit while downloading", viewFormatMP3, keyCode(tea.KeyDown), true, viewQuitButton},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewDownloadModel(nil)
+			m.focusedView = tt.focus
+			m.isDownloading = tt.downloading
 
-	updated, _ := m.Update(keyCode(tea.KeyRight))
-	assert.Equal(t, viewFormatFLAC, updated.focusedView)
+			updated, _ := m.Update(tt.key)
 
-	updated, _ = updated.Update(keyCode(tea.KeyRight))
-	assert.Equal(t, viewDownloadButton, updated.focusedView)
-
-	updated, _ = updated.Update(keyCode(tea.KeyLeft))
-	assert.Equal(t, viewFormatFLAC, updated.focusedView)
+			assert.Equal(t, tt.want, updated.focusedView)
+		})
+	}
 }
 
-func TestArrowKeysMoveBetweenActionRows(t *testing.T) {
-	m := NewDownloadModel(nil)
-	m.focusedView = viewFormatMP3
-
-	updated, _ := m.Update(keyCode(tea.KeyDown))
-	assert.Equal(t, viewDownloadButton, updated.focusedView)
-
-	updated, _ = updated.Update(keyCode(tea.KeyUp))
-	assert.Equal(t, viewFormatMP3, updated.focusedView)
-
-	updated.focusedView = viewFormatFLAC
-	updated, _ = updated.Update(keyCode(tea.KeyDown))
-	assert.Equal(t, viewDownloadButton, updated.focusedView)
-
-	updated.focusedView = viewQuitButton
-	updated, _ = updated.Update(keyCode(tea.KeyUp))
-	assert.Equal(t, viewFormatFLAC, updated.focusedView)
-}
-
-func TestArrowDownFallsBackToQuitWhenOnlyQuitEnabled(t *testing.T) {
-	m := NewDownloadModel(nil)
-	m.isDownloading = true
-	m.focusedView = viewFormatMP3
-
-	updated, _ := m.Update(keyCode(tea.KeyDown))
-	assert.Equal(t, viewQuitButton, updated.focusedView)
-}
-
-func TestActionBarActivationUsesEnterAndSpace(t *testing.T) {
-	m := NewDownloadModel(nil)
-	m.focusedView = viewFormatFLAC
-
-	updated, _ := m.Update(keyCode(tea.KeySpace))
-	assert.Equal(t, ya.AudioFormatFLAC, updated.downloadOptions.FormatOrDefault())
-
-	updated.focusedView = viewFormatMP3
-	updated, _ = updated.Update(keyCode(tea.KeyEnter))
-	assert.Equal(t, ya.AudioFormatMP3, updated.downloadOptions.FormatOrDefault())
-}
-
-func TestQuitShortcutUsesVisibleQuitBehavior(t *testing.T) {
+func TestQuitShortcutQuitsWhenIdle(t *testing.T) {
 	idle := NewDownloadModel(nil)
 	_, idleCmd := idle.Update(keyText("q"))
 	if assert.NotNil(t, idleCmd) {
 		assert.IsType(t, tea.QuitMsg{}, idleCmd())
 	}
+}
 
-	active := NewDownloadModel(ya.NewClient(utils.NewHttpClient()))
-	active.isDownloading = true
-	updated, activeCmd := active.Update(keyText("q"))
-	assert.True(t, updated.shutdownRequested)
-	assert.False(t, updated.quitAfterCancel)
-	assert.Nil(t, activeCmd)
+// TestQuitRequestsCancelActiveDownloads pins the cancel triple (shutdown
+// requested, no quit-after-cancel, no immediate quit command) for both ways of
+// requesting a quit during an active download.
+func TestQuitRequestsCancelActiveDownloads(t *testing.T) {
+	tests := []struct {
+		name  string
+		key   tea.KeyPressMsg
+		focus focusable
+	}{
+		{"quit shortcut", keyText("q"), viewList},
+		{"quit button", keyCode(tea.KeyEnter), viewQuitButton},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewDownloadModel(ya.NewClient(utils.NewHttpClient()))
+			m.isDownloading = true
+			m.focusedView = tt.focus
+
+			updated, cmd := m.Update(tt.key)
+
+			assert.True(t, updated.shutdownRequested)
+			assert.False(t, updated.quitAfterCancel)
+			assert.Nil(t, cmd)
+		})
+	}
 }
 
 func TestEnterOnTrackListDoesNotActivateAction(t *testing.T) {
@@ -321,23 +314,47 @@ func TestDisabledPrimaryShortcutsKeepFocusOnTrackList(t *testing.T) {
 	assert.Equal(t, viewList, updated.focusedView)
 }
 
-func TestWindowResizeShrinksTrackListToAvailableHeight(t *testing.T) {
-	m := NewDownloadModel(nil)
+func TestWindowResizeSetsTrackListDimensions(t *testing.T) {
+	tests := []struct {
+		name          string
+		width, height int
+		wantWidth     int
+		wantHeight    int
+	}{
+		{"shrinks to available height", 100, 30, 95, 17},
+		{"keeps minimum height", 30, 12, 40, minTrackListHeight},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewDownloadModel(nil)
 
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+			updated, _ := m.Update(tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
 
-	assert.Equal(t, 95, updated.trackList.Width())
-	assert.Equal(t, 17, updated.trackList.Height())
-	assert.Equal(t, 95, updated.progress.Width())
+			assert.Equal(t, tt.wantWidth, updated.trackList.Width())
+			assert.Equal(t, tt.wantHeight, updated.trackList.Height())
+			assert.Equal(t, tt.wantWidth, updated.progress.Width())
+		})
+	}
 }
 
 func TestWindowResizeKeepsRenderedDownloadWithinWindowHeight(t *testing.T) {
-	m := NewDownloadModel(nil)
-	addReadyTracks(&m, 40)
+	for _, tt := range []struct {
+		name  string
+		focus focusable
+	}{
+		{"track list focused", viewList},
+		{"download button focused", viewDownloadButton},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewDownloadModel(nil)
+			addReadyTracks(&m, 40)
+			m.focusedView = tt.focus
 
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+			updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	assert.LessOrEqual(t, lipgloss.Height(updated.render()), 30)
+			assert.LessOrEqual(t, lipgloss.Height(updated.render()), 30)
+		})
+	}
 }
 
 func TestWindowResizeRendersTrackListAcrossWindowWidth(t *testing.T) {
@@ -354,16 +371,6 @@ func TestWindowResizeRendersTrackListAcrossWindowWidth(t *testing.T) {
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
 	assert.Equal(t, 100, lipgloss.Width(updated.renderTrackList()))
-}
-
-func TestWindowResizeKeepsRoomForFocusedActionBar(t *testing.T) {
-	m := NewDownloadModel(nil)
-	addReadyTracks(&m, 40)
-	m.focusedView = viewDownloadButton
-
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-
-	assert.LessOrEqual(t, lipgloss.Height(updated.render()), 30)
 }
 
 func TestTrackListHeightStaysConstantAcrossStatuses(t *testing.T) {
@@ -470,32 +477,23 @@ func TestActionBarFitsNarrowTerminalWidth(t *testing.T) {
 	}
 }
 
-func TestActionBarMatchesQueueWidthAndKeepsQuitTogether(t *testing.T) {
+func TestActionBarMatchesQueueFrameAndKeepsQuitTogether(t *testing.T) {
 	m := NewDownloadModel(nil)
 	addReadyTracks(&m, 1)
 	m.trackList.SetWidth(95)
 
 	actionBar := renderActionBar(m)
+	plainActionBar := ansi.Strip(actionBar)
 	queueWidth := lipgloss.Width(m.renderTrackList())
 
 	assert.Equal(t, queueWidth, lipgloss.Width(actionBar))
-	for _, line := range strings.Split(ansi.Strip(actionBar), "\n") {
+	for _, line := range strings.Split(plainActionBar, "\n") {
 		assert.LessOrEqual(t, lipgloss.Width(line), queueWidth)
-	}
-
-	for _, line := range strings.Split(ansi.Strip(actionBar), "\n") {
 		if strings.Contains(line, "ACTIONS") {
 			assert.Contains(t, line, "q Quit")
 		}
 	}
-}
 
-func TestActionBarUsesTheSameFullFrameAsTheTrackList(t *testing.T) {
-	m := NewDownloadModel(nil)
-	addReadyTracks(&m, 1)
-	m.trackList.SetWidth(95)
-
-	actionBar := ansi.Strip(renderActionBar(m))
 	for _, edge := range []string{
 		borderStyle.TopLeft,
 		borderStyle.TopRight,
@@ -504,7 +502,7 @@ func TestActionBarUsesTheSameFullFrameAsTheTrackList(t *testing.T) {
 		borderStyle.Left,
 		borderStyle.Right,
 	} {
-		assert.Contains(t, actionBar, edge)
+		assert.Contains(t, plainActionBar, edge)
 	}
 }
 
@@ -523,15 +521,6 @@ func TestTabFocusDoesNotChangeTrackListHeight(t *testing.T) {
 
 	updated, _ = updated.Update(keyCode(tea.KeyTab))
 	assert.Equal(t, viewList, updated.focusedView)
-}
-
-func TestWindowResizeKeepsMinimumTrackListHeight(t *testing.T) {
-	m := NewDownloadModel(nil)
-
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 30, Height: 12})
-
-	assert.Equal(t, 40, updated.trackList.Width())
-	assert.Equal(t, minTrackListHeight, updated.trackList.Height())
 }
 
 func TestResetState(t *testing.T) {
@@ -559,17 +548,20 @@ func TestResetState(t *testing.T) {
 
 func TestSessionProgressExcludesPriorDownloads(t *testing.T) {
 	m := NewDownloadModel(nil)
-	for i := 0; i < 5; i++ {
-		m.tracksProgress = append(m.tracksProgress, &TrackProgress{
-			uid:    fmt.Sprintf("downloaded-%d", i),
-			status: TrackStatusDownloaded,
-		})
+	groups := []struct {
+		prefix string
+		status TrackStatus
+	}{
+		{"downloaded", TrackStatusDownloaded},
+		{"ready", TrackStatusReady},
 	}
-	for i := 0; i < 5; i++ {
-		m.tracksProgress = append(m.tracksProgress, &TrackProgress{
-			uid:    fmt.Sprintf("ready-%d", i),
-			status: TrackStatusReady,
-		})
+	for _, group := range groups {
+		for i := 0; i < 5; i++ {
+			m.tracksProgress = append(m.tracksProgress, &TrackProgress{
+				uid:    fmt.Sprintf("%s-%d", group.prefix, i),
+				status: group.status,
+			})
+		}
 	}
 
 	m.resetState()
@@ -577,19 +569,14 @@ func TestSessionProgressExcludesPriorDownloads(t *testing.T) {
 	assert.Equal(t, 10, m.downloadableCount)
 	assert.InDelta(t, 0.0, m.sessionProgress(), 0.0001)
 
-	for i := 0; i < 5; i++ {
-		updated, _ := m.Update(DownloadProgressUpdateMsg{
-			progress:  TrackProgress{uid: fmt.Sprintf("downloaded-%d", i), status: TrackStatusDownloaded},
-			completed: true,
-		})
-		m = updated
-	}
-	for i := 0; i < 5; i++ {
-		updated, _ := m.Update(DownloadProgressUpdateMsg{
-			progress:  TrackProgress{uid: fmt.Sprintf("ready-%d", i), status: TrackStatusDownloaded},
-			completed: true,
-		})
-		m = updated
+	for _, group := range groups {
+		for i := 0; i < 5; i++ {
+			updated, _ := m.Update(DownloadProgressUpdateMsg{
+				progress:  TrackProgress{uid: fmt.Sprintf("%s-%d", group.prefix, i), status: TrackStatusDownloaded},
+				completed: true,
+			})
+			m = updated
+		}
 	}
 
 	assert.InDelta(t, 1.0, m.sessionProgress(), 0.0001)
@@ -604,21 +591,12 @@ func TestStartDownloadSessionRequeuesCompletedTracksAfterReset(t *testing.T) {
 	}
 
 	m.resetState()
-	session := NewDownloadSession(
-		&fakeDownloadClient{filename: "song.mp3"},
-		utils.NewDiscardDownloadLogger(),
-		ya.DownloadOptions{},
-		t.TempDir(),
-	)
+	assert.Equal(t, 3, m.downloadableCount)
 
-	progress := make([]TrackProgress, 0, len(m.tracksProgress))
-	for _, item := range m.tracksProgress {
-		progress = append(progress, *item)
-	}
+	session := newTestSession(t, &fakeDownloadClient{filename: "song.mp3"}, utils.NewDiscardDownloadLogger())
+	events := collectEvents(session.Run(snapshotTracks(m.tracksProgress)))
 
-	eventCount := 0
-	for event := range session.Run(progress) {
-		eventCount++
+	for _, event := range events {
 		updated, _ := m.Update(DownloadProgressUpdateMsg{
 			progress:  event.Progress,
 			completed: event.Completed,
@@ -626,44 +604,11 @@ func TestStartDownloadSessionRequeuesCompletedTracksAfterReset(t *testing.T) {
 		m = updated
 	}
 
-	assert.Equal(t, 6, eventCount)
+	assert.Equal(t, 6, len(events))
 	assert.Equal(t, TrackStatusDownloaded, m.tracksProgress[0].status)
 	assert.Equal(t, TrackStatusDownloaded, m.tracksProgress[1].status)
 	assert.Equal(t, TrackStatusDownloaded, m.tracksProgress[2].status)
 	assert.Equal(t, "song.mp3", m.tracksProgress[2].filename)
-}
-
-func TestResetStateRequeuesAllDownloadedTracksForNewSession(t *testing.T) {
-	m := NewDownloadModel(nil)
-	for i := 0; i < 3; i++ {
-		m.tracksProgress = append(m.tracksProgress, &TrackProgress{
-			uid:    fmt.Sprintf("track-%d", i),
-			track:  &model.Track{ID: model.FlexibleID(fmt.Sprintf("%d", i)), Title: fmt.Sprintf("Song %d", i)},
-			status: TrackStatusDownloaded,
-		})
-	}
-
-	m.resetState()
-	assert.Equal(t, 3, m.downloadableCount)
-
-	session := NewDownloadSession(
-		&fakeDownloadClient{filename: "song.mp3"},
-		utils.NewDiscardDownloadLogger(),
-		ya.DownloadOptions{},
-		t.TempDir(),
-	)
-
-	progress := make([]TrackProgress, 0, len(m.tracksProgress))
-	for _, item := range m.tracksProgress {
-		progress = append(progress, *item)
-	}
-
-	eventCount := 0
-	for range session.Run(progress) {
-		eventCount++
-	}
-
-	assert.Equal(t, 6, eventCount)
 }
 
 func TestSkipDownloadReason(t *testing.T) {
@@ -708,27 +653,31 @@ func TestUpdateTrackList(t *testing.T) {
 }
 
 func TestGetTrackInfo(t *testing.T) {
-	m := NewDownloadModel(nil)
-	track := &model.Track{
-		Title: "Test Track",
+	tests := []struct {
+		name     string
+		errMsg   string
+		filename string
+		want     string
+	}{
+		{"downloaded filename", "", "test.mp3", "Downloaded: test.mp3"},
+		{"error message", "Download failed", "test.mp3", "Download failed"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewDownloadModel(nil)
+			uid := uuid.New().String()
+			m.tracksProgress = []*TrackProgress{
+				{
+					uid:      uid,
+					track:    &model.Track{Title: "Test Track"},
+					filename: tt.filename,
+					errMsg:   tt.errMsg,
+				},
+			}
 
-	uid := uuid.New().String()
-	m.tracksProgress = []*TrackProgress{
-		{
-			uid:      uid,
-			track:    track,
-			filename: "test.mp3",
-		},
+			assert.Equal(t, tt.want, m.getTrackInfo(uid))
+		})
 	}
-
-	info := m.getTrackInfo(uid)
-	assert.Equal(t, "Downloaded: test.mp3", info)
-
-	// Test error message
-	m.tracksProgress[0].errMsg = "Download failed"
-	info = m.getTrackInfo(uid)
-	assert.Equal(t, "Download failed", info)
 }
 
 func TestDownloadFormatFromFilename(t *testing.T) {
@@ -754,52 +703,41 @@ func TestCountStatus(t *testing.T) {
 	assert.Equal(t, 0, countStatus(tracks, TrackStatusDuplicate))
 }
 
-func TestQueueHeaderShowsBrandFormatAndVerboseStats(t *testing.T) {
-	m := NewDownloadModel(nil, ya.DownloadOptions{AudioFormat: ya.AudioFormatFLAC})
-	m.trackList.SetWidth(100)
-	m.tracksTotalCount = 10
-	m.downloadableCount = 8
-	m.downloadedCount = 5
-	m.errorCount = 2
+func TestQueueHeaderAdaptsStatsToWidth(t *testing.T) {
+	tests := []struct {
+		name     string
+		options  ya.DownloadOptions
+		width    int
+		total    int
+		ready    int
+		done     int
+		errs     int
+		contains []string
+	}{
+		{"verbose stats", ya.DownloadOptions{AudioFormat: ya.AudioFormatFLAC}, 100, 10, 8, 5, 2,
+			[]string{"yamdl", "DOWNLOAD QUEUE", "10 total", "8 ready", "5 done", "2 errors", "[ FLAC ]"}},
+		{"compact stats", ya.DownloadOptions{}, 40, 120, 80, 35, 5,
+			[]string{"Q", "120t/80r/35d/5e"}},
+		{"truncated stats", ya.DownloadOptions{}, 40, 1000, 1000, 1000, 1000,
+			[]string{"yamdl"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewDownloadModel(nil, tt.options)
+			m.trackList.SetWidth(tt.width)
+			m.tracksTotalCount = tt.total
+			m.downloadableCount = tt.ready
+			m.downloadedCount = tt.done
+			m.errorCount = tt.errs
 
-	header := ansi.Strip(m.renderQueueHeader())
+			header := ansi.Strip(m.renderQueueHeader())
 
-	assert.Contains(t, header, "yamdl")
-	assert.Contains(t, header, "DOWNLOAD QUEUE")
-	assert.Contains(t, header, "10 total")
-	assert.Contains(t, header, "8 ready")
-	assert.Contains(t, header, "5 done")
-	assert.Contains(t, header, "2 errors")
-	assert.Contains(t, header, "[ FLAC ]")
-}
-
-func TestQueueHeaderCompactsToNarrowTerminal(t *testing.T) {
-	m := NewDownloadModel(nil)
-	m.trackList.SetWidth(40)
-	m.tracksTotalCount = 120
-	m.downloadableCount = 80
-	m.downloadedCount = 35
-	m.errorCount = 5
-
-	header := ansi.Strip(m.renderQueueHeader())
-
-	assert.LessOrEqual(t, lipgloss.Width(header), 40)
-	assert.Contains(t, header, "Q")
-	assert.Contains(t, header, "120t/80r/35d/5e")
-}
-
-func TestQueueHeaderTruncatesOversizedCompactStats(t *testing.T) {
-	m := NewDownloadModel(nil)
-	m.trackList.SetWidth(40)
-	m.tracksTotalCount = 1000
-	m.downloadableCount = 1000
-	m.downloadedCount = 1000
-	m.errorCount = 1000
-
-	header := ansi.Strip(m.renderQueueHeader())
-
-	assert.LessOrEqual(t, lipgloss.Width(header), 40)
-	assert.Contains(t, header, "yamdl")
+			assert.LessOrEqual(t, lipgloss.Width(header), tt.width)
+			for _, want := range tt.contains {
+				assert.Contains(t, header, want)
+			}
+		})
+	}
 }
 
 func TestSortTracksByTitle(t *testing.T) {
@@ -863,46 +801,6 @@ func TestDownloadProgressUpdateIgnoresUnknownWorkerSnapshot(t *testing.T) {
 
 	assert.Equal(t, 3, updated.downloadedCount)
 	assert.Equal(t, []*TrackProgress{{uid: "track-1", track: track, status: TrackStatusReady}}, updated.tracksProgress)
-}
-
-func TestDownloadSessionLogsSkippedReasons(t *testing.T) {
-	var logs bytes.Buffer
-	logger := utils.NewDownloadLoggerForWriter(&logs)
-	client := ya.NewClient(utils.NewHttpClientWithLogger(logger))
-
-	progressList := []TrackProgress{
-		{
-			track:  &model.Track{ID: model.FlexibleID("1"), Title: "Duplicate"},
-			status: TrackStatusDuplicate,
-		},
-		{
-			track:  &model.Track{ID: model.FlexibleID("2"), Title: "Unavailable"},
-			status: TrackStatusNotAvailable,
-		},
-	}
-
-	session := NewDownloadSession(client, logger, ya.DownloadOptions{}, t.TempDir())
-	for range session.Run(progressList) {
-	}
-
-	assert.Contains(t, logs.String(), "download session started")
-	assert.Contains(t, logs.String(), "reason=duplicate")
-	assert.Contains(t, logs.String(), "reason=not_available")
-	assert.Contains(t, logs.String(), "track_title=Duplicate")
-	assert.Contains(t, logs.String(), "track_title=Unavailable")
-}
-
-func TestQuitButtonCancelsActiveDownloads(t *testing.T) {
-	client := ya.NewClient(utils.NewHttpClient())
-	m := NewDownloadModel(client)
-	m.isDownloading = true
-	m.focusedView = viewQuitButton
-
-	updated, cmd := m.Update(keyCode(tea.KeyEnter))
-
-	assert.True(t, updated.shutdownRequested)
-	assert.False(t, updated.quitAfterCancel)
-	assert.Nil(t, cmd)
 }
 
 func TestDownloadEndDoesNotQuitAfterCancelButtonRequest(t *testing.T) {

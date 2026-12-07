@@ -131,7 +131,6 @@ func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url stri
 	return c.sendRequestWithHeaders(reqCtx, http.MethodGet, url, nil, headers)
 }
 
-
 func (c *HttpClient) sendRequestWithHeaders(reqCtx RequestLogContext, method, url string, data []byte, extraHeaders map[string]string) ([]byte, error) {
 	ctx, cancel := withOptionalTimeout(c.baseContext(), c.requestTimeout)
 	defer cancel()
@@ -222,7 +221,6 @@ func (c *HttpClient) createRequest(ctx context.Context, method, url string, data
 
 	return req, nil
 }
-
 
 func (c *HttpClient) DownloadBytesWithContext(reqCtx RequestLogContext, url string) ([]byte, error) {
 	ctx, cancel := withOptionalTimeout(c.baseContext(), c.downloadTimeout)
@@ -446,7 +444,6 @@ func (c *HttpClient) logRequest(level slog.Level, reqCtx RequestLogContext, msg,
 	attrs = append(attrs, args...)
 	c.logger.LogRequest(level, reqCtx, msg, attrs...)
 }
-
 
 func responsePreview(contentType string, body []byte) string {
 	if len(body) == 0 {

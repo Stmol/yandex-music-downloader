@@ -74,18 +74,6 @@ func TestWindowSizeMsgIsStoredAndAppliedToChildModels(t *testing.T) {
 	assert.Equal(t, 38, updated.downloadModel.windowHeight)
 }
 
-func TestTokenOkAppliesStoredWindowSizeToSourceModel(t *testing.T) {
-	m := StartUi(nil)
-	m.windowWidth = 100
-	m.windowHeight = 30
-
-	updatedModel, _ := m.Update(TokenOkMsg{})
-	updated := updatedModel.(Model)
-
-	assert.Equal(t, UiStateSelectSource, updated.initState)
-	assert.Equal(t, 96, updated.sourceModel.urlInput.Width())
-}
-
 func TestSourceSubmitAppliesStoredWindowSizeToDownloadModel(t *testing.T) {
 	m := StartUi(nil)
 	m.initState = UiStateSelectSource
@@ -114,34 +102,63 @@ func TestDownloadViewFitsInsideStoredWindowHeight(t *testing.T) {
 	updated := updatedModel.(Model)
 	updated.initState = UiStateSelectSource
 
-	tracks := make([]model.Track, 40)
-	for i := range tracks {
-		tracks[i] = model.Track{
-			ID:        model.FlexibleID("1"),
-			Title:     "Track",
-			Available: true,
-		}
-	}
-
 	updatedModel, _ = updated.Update(SourceSubmitMsg{
-		Tracks: tracks,
+		Tracks: nTracks(40),
 	})
 	updated = updatedModel.(Model)
 
 	assert.LessOrEqual(t, lipgloss.Height(updated.View().Content), 30)
 }
 
-func TestBackToURLAppliesStoredWindowSizeToSourceModel(t *testing.T) {
-	m := StartUi(nil)
-	m.initState = UiStateDownloading
-	m.windowWidth = 100
-	m.windowHeight = 30
+// TestEnteringSourceViewAppliesStoredWindowSize pins that both ways of
+// entering the source screen size its URL input from the stored window size.
+func TestEnteringSourceViewAppliesStoredWindowSize(t *testing.T) {
+	tests := []struct {
+		name  string
+		state UiState
+		msg   tea.Msg
+	}{
+		{"token ok", UiStateTokenInput, TokenOkMsg{}},
+		{"back to url", UiStateDownloading, BackToURLMsg{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := StartUi(nil)
+			m.initState = tt.state
+			m.windowWidth = 100
+			m.windowHeight = 30
 
-	updatedModel, _ := m.Update(BackToURLMsg{})
-	updated := updatedModel.(Model)
+			updatedModel, _ := m.Update(tt.msg)
+			updated := updatedModel.(Model)
 
-	assert.Equal(t, UiStateSelectSource, updated.initState)
-	assert.Equal(t, 96, updated.sourceModel.urlInput.Width())
+			assert.Equal(t, UiStateSelectSource, updated.initState)
+			assert.Equal(t, 96, updated.sourceModel.urlInput.Width())
+		})
+	}
+}
+
+// TestInputResizeFollowsWindowWidth covers the token and source input fields:
+// they expand with the window and never drop below the minimum input width.
+func TestInputResizeFollowsWindowWidth(t *testing.T) {
+	tests := []struct {
+		name          string
+		width, height int
+		want          int
+	}{
+		{"expands to window width", 120, 40, 116},
+		{"keeps minimum input width", 10, 40, minInputWidth},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			token := NewTokenModel(nil)
+			token.Resize(tt.width, tt.height)
+			assert.Equal(t, tt.want, token.inputField.Width(), "token input")
+
+			source := NewSourceModel(nil)
+			source.Resize(tt.width, tt.height)
+			assert.Equal(t, tt.want, source.urlInput.Width(), "source input")
+		})
+	}
 }
 
 func TestSourceSubmitAddsTracks(t *testing.T) {

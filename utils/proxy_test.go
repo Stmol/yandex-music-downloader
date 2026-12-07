@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -66,19 +65,7 @@ func TestParseProxyURLRejectsInvalidURLs(t *testing.T) {
 		"http://127.0.0.1:0",       // port below range
 		"http://127.0.0.1:99999",   // port above range
 		"socks5://127.0.0.1:65536", // port above range
-	}
-
-	for _, raw := range tests {
-		if u, err := ParseProxyURL(raw); err == nil {
-			t.Errorf("ParseProxyURL(%q) = %v, want error", raw, u)
-		}
-	}
-}
-
-func TestParseProxyURLErrorsNeverLeakCredentials(t *testing.T) {
-	// Every failing input below carries user:secret; none of it may appear
-	// in the error text.
-	tests := []string{
+		// The inputs below carry user:secret credentials; no error may ever echo them.
 		"ftp://user:secret@proxy.local:21",
 		"http://user:secret@",
 		"http://user:secret@proxy.local/path",
@@ -91,7 +78,8 @@ func TestParseProxyURLErrorsNeverLeakCredentials(t *testing.T) {
 	for _, raw := range tests {
 		_, err := ParseProxyURL(raw)
 		if err == nil {
-			t.Fatalf("ParseProxyURL(%q): want error", raw)
+			t.Errorf("ParseProxyURL(%q) = want error", raw)
+			continue
 		}
 		if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "user:sec") {
 			t.Errorf("ParseProxyURL(%q) error leaks credentials: %q", raw, err)
@@ -101,21 +89,19 @@ func TestParseProxyURLErrorsNeverLeakCredentials(t *testing.T) {
 
 func TestHTTPProxyTransportRoutesThroughProxy(t *testing.T) {
 	proxyHits := 0
-	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	proxyServer := startServer(t, func(w http.ResponseWriter, r *http.Request) {
 		proxyHits++
 		if !r.URL.IsAbs() {
 			t.Errorf("proxy received origin-form request for %q", r.URL)
 		}
 		_, _ = w.Write([]byte("served by proxy"))
-	}))
-	defer proxyServer.Close()
+	})
 
 	originHits := 0
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	origin := startServer(t, func(w http.ResponseWriter, r *http.Request) {
 		originHits++
 		_, _ = w.Write([]byte("served by origin"))
-	}))
-	defer origin.Close()
+	})
 
 	client := NewHttpClient()
 	if err := client.SetProxy(mustParseProxyURL(t, proxyServer.URL)); err != nil {
@@ -286,59 +272,50 @@ func (s *socks5TestServer) handle(conn net.Conn) {
 }
 
 func TestSOCKS5ProxyEndToEnd(t *testing.T) {
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("served via socks5"))
-	}))
-	defer origin.Close()
-
-	proxyServer := newSocks5TestServer(t)
-
-	client := NewHttpClient()
-	if err := client.SetProxy(mustParseProxyURL(t, "socks5://"+proxyServer.addr())); err != nil {
-		t.Fatalf("SetProxy: %v", err)
+	tests := []struct {
+		name     string
+		username string
+		password string
+		body     string
+	}{
+		{name: "no auth", body: "served via socks5"},
+		{name: "username and password", username: "user", password: "secret", body: "served via authenticated socks5"},
 	}
 
-	body, err := client.Get(origin.URL)
-	if err != nil {
-		t.Fatalf("Get via SOCKS5: %v", err)
-	}
-	if string(body) != "served via socks5" {
-		t.Fatalf("body = %q", body)
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			origin := startServer(t, respondWith(t, "", 0, "", tt.body))
 
-	select {
-	case target := <-proxyServer.connects:
-		want := strings.TrimPrefix(origin.URL, "http://")
-		if target != want {
-			t.Fatalf("proxy CONNECT target = %q, want %q", target, want)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("SOCKS5 proxy never received a CONNECT request")
-	}
-}
+			proxyServer := newSocks5TestServer(t)
+			proxyServer.requireAuth = tt.username != ""
+			proxyServer.username = tt.username
+			proxyServer.password = tt.password
 
-func TestSOCKS5ProxyEndToEndWithAuth(t *testing.T) {
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("served via authenticated socks5"))
-	}))
-	defer origin.Close()
+			credentials := ""
+			if tt.username != "" {
+				credentials = tt.username + ":" + tt.password + "@"
+			}
+			client := NewHttpClient()
+			if err := client.SetProxy(mustParseProxyURL(t, "socks5://"+credentials+proxyServer.addr())); err != nil {
+				t.Fatalf("SetProxy: %v", err)
+			}
 
-	proxyServer := newSocks5TestServer(t)
-	proxyServer.requireAuth = true
-	proxyServer.username = "user"
-	proxyServer.password = "secret"
+			body, err := client.Get(origin.URL)
+			if err != nil {
+				t.Fatalf("Get via SOCKS5: %v", err)
+			}
+			if string(body) != tt.body {
+				t.Fatalf("body = %q, want %q", body, tt.body)
+			}
 
-	client := NewHttpClient()
-	proxyURL := "socks5://user:secret@" + proxyServer.addr()
-	if err := client.SetProxy(mustParseProxyURL(t, proxyURL)); err != nil {
-		t.Fatalf("SetProxy: %v", err)
-	}
-
-	body, err := client.Get(origin.URL)
-	if err != nil {
-		t.Fatalf("Get via authenticated SOCKS5: %v", err)
-	}
-	if string(body) != "served via authenticated socks5" {
-		t.Fatalf("body = %q", body)
+			select {
+			case target := <-proxyServer.connects:
+				if want := strings.TrimPrefix(origin.URL, "http://"); target != want {
+					t.Fatalf("proxy CONNECT target = %q, want %q", target, want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("SOCKS5 proxy never received a CONNECT request")
+			}
+		})
 	}
 }

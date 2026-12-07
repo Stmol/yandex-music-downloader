@@ -27,21 +27,43 @@ func (f *fakeDownloadClient) DownloadTrackWithOptions(
 	return f.filename, f.err
 }
 
-func TestDownloadSessionEmitsSnapshotsWithoutMutatingInput(t *testing.T) {
-	input := []TrackProgress{{
-		uid: "track-1", track: &model.Track{ID: model.FlexibleID("1"), Title: "Song"}, status: TrackStatusReady,
-	}}
-	session := NewDownloadSession(
-		&fakeDownloadClient{filename: "downloads/Song.mp3"},
-		utils.NewDownloadLoggerForWriter(io.Discard),
-		ya.DownloadOptions{},
-		t.TempDir(),
-	)
+// newTestSession builds a download session over a temp directory.
+func newTestSession(t *testing.T, client downloadTrackClient, logger *utils.DownloadLogger) *DownloadSession {
+	t.Helper()
+	return NewDownloadSession(client, logger, ya.DownloadOptions{}, t.TempDir())
+}
 
-	var events []DownloadSessionEvent
-	for event := range session.Run(input) {
-		events = append(events, event)
+// collectEvents drains a session event channel and returns the events in order.
+func collectEvents(events <-chan DownloadSessionEvent) []DownloadSessionEvent {
+	var collected []DownloadSessionEvent
+	for event := range events {
+		collected = append(collected, event)
 	}
+	return collected
+}
+
+// snapshotTracks copies the queue into the value slice a session run consumes,
+// mirroring DownloadModel.startDownloadSession.
+func snapshotTracks(tracks []*TrackProgress) []TrackProgress {
+	progress := make([]TrackProgress, 0, len(tracks))
+	for _, item := range tracks {
+		progress = append(progress, *item)
+	}
+	return progress
+}
+
+// readyProgress is a single ready track queue for a session run.
+func readyProgress(uid string) []TrackProgress {
+	return []TrackProgress{{
+		uid: uid, track: &model.Track{ID: model.FlexibleID("1"), Title: "Song"}, status: TrackStatusReady,
+	}}
+}
+
+func TestDownloadSessionEmitsSnapshotsWithoutMutatingInput(t *testing.T) {
+	input := readyProgress("track-1")
+	session := newTestSession(t, &fakeDownloadClient{filename: "downloads/Song.mp3"}, utils.NewDownloadLoggerForWriter(io.Discard))
+
+	events := collectEvents(session.Run(input))
 
 	require.Len(t, events, 2)
 	assert.Equal(t, TrackStatusReady, input[0].status)
@@ -51,17 +73,10 @@ func TestDownloadSessionEmitsSnapshotsWithoutMutatingInput(t *testing.T) {
 }
 
 func TestDownloadSessionTurnsClientErrorIntoCompletedErrorEvent(t *testing.T) {
-	session := NewDownloadSession(
-		&fakeDownloadClient{err: context.Canceled},
-		utils.NewDownloadLoggerForWriter(io.Discard),
-		ya.DownloadOptions{},
-		t.TempDir(),
-	)
+	session := newTestSession(t, &fakeDownloadClient{err: context.Canceled}, utils.NewDownloadLoggerForWriter(io.Discard))
 
 	var final DownloadSessionEvent
-	for event := range session.Run([]TrackProgress{{
-		uid: "track-1", track: &model.Track{ID: model.FlexibleID("1"), Title: "Song"}, status: TrackStatusReady,
-	}}) {
+	for event := range session.Run(readyProgress("track-1")) {
 		if event.Completed {
 			final = event
 		}
@@ -91,10 +106,8 @@ func TestDownloadSessionClosesOnlyAfterWorkersFinish(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	client := &blockingDownloadClient{started: started, release: release, path: "song.mp3"}
-	session := NewDownloadSession(client, utils.NewDiscardDownloadLogger(), ya.DownloadOptions{}, t.TempDir())
-	events := session.Run([]TrackProgress{{
-		uid: "track-1", track: &model.Track{ID: model.FlexibleID("1"), Title: "Song"}, status: TrackStatusReady,
-	}})
+	session := newTestSession(t, client, utils.NewDiscardDownloadLogger())
+	events := session.Run(readyProgress("track-1"))
 
 	select {
 	case event, ok := <-events:
@@ -124,12 +137,7 @@ func TestDownloadSessionClosesOnlyAfterWorkersFinish(t *testing.T) {
 
 func TestDownloadSessionLogsSkippedTracks(t *testing.T) {
 	var logs bytes.Buffer
-	session := NewDownloadSession(
-		&fakeDownloadClient{},
-		utils.NewDownloadLoggerForWriter(&logs),
-		ya.DownloadOptions{},
-		t.TempDir(),
-	)
+	session := newTestSession(t, &fakeDownloadClient{}, utils.NewDownloadLoggerForWriter(&logs))
 
 	for range session.Run([]TrackProgress{
 		{uid: "duplicate", track: &model.Track{ID: model.FlexibleID("1"), Title: "Duplicate"}, status: TrackStatusDuplicate},
@@ -137,9 +145,17 @@ func TestDownloadSessionLogsSkippedTracks(t *testing.T) {
 	}) {
 	}
 
-	assert.Contains(t, logs.String(), "reason=duplicate")
-	assert.Contains(t, logs.String(), "reason=not_available")
-	assert.Contains(t, logs.String(), "download session finished")
+	logOutput := logs.String()
+	for _, want := range []string{
+		"download session started",
+		"reason=duplicate",
+		"reason=not_available",
+		"track_title=Duplicate",
+		"track_title=Unavailable",
+		"download session finished",
+	} {
+		assert.Contains(t, logOutput, want)
+	}
 }
 
 type panicDownloadClient struct{}
@@ -153,19 +169,9 @@ func (panicDownloadClient) DownloadTrackWithOptions(
 }
 
 func TestDownloadSessionConvertsWorkerPanicToCompletedErrorEvent(t *testing.T) {
-	session := NewDownloadSession(
-		panicDownloadClient{},
-		utils.NewDiscardDownloadLogger(),
-		ya.DownloadOptions{},
-		t.TempDir(),
-	)
+	session := newTestSession(t, panicDownloadClient{}, utils.NewDiscardDownloadLogger())
 
-	var events []DownloadSessionEvent
-	for event := range session.Run([]TrackProgress{{
-		uid: "track-1", track: &model.Track{ID: model.FlexibleID("1"), Title: "Song"}, status: TrackStatusReady,
-	}}) {
-		events = append(events, event)
-	}
+	events := collectEvents(session.Run(readyProgress("track-1")))
 
 	require.Len(t, events, 2)
 	assert.Equal(t, TrackStatusError, events[1].Progress.status)

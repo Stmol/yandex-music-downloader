@@ -92,7 +92,7 @@ type publishArtifactCase struct {
 
 // publishArtifact runs publishAudioArtifact with the case inputs and returns
 // the publish result, error, destination, and destination directory.
-func publishArtifact(t *testing.T, tc publishArtifactCase) (artifactPublishResult, error, string, string) {
+func publishArtifact(t *testing.T, tc publishArtifactCase) (artifactPublishResult, string, string, error) {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -113,7 +113,7 @@ func publishArtifact(t *testing.T, tc publishArtifactCase) (artifactPublishResul
 		testArtifactSpec(tc.tagger, tc.policy),
 		tc.writeAudio,
 	)
-	return result, err, destination, dir
+	return result, destination, dir, err
 }
 
 func TestPublishAudioArtifactPublishesAfterRequiredTags(t *testing.T) {
@@ -122,7 +122,7 @@ func TestPublishAudioArtifactPublishesAfterRequiredTags(t *testing.T) {
 		onWrite: func(_ string, metadata artifactMetadata) { taggedCoverPath = metadata.CoverPath },
 	}
 
-	result, err, destination, dir := publishArtifact(t, publishArtifactCase{
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
 		coverServer: newCoverTestServer(t),
 		tagger:      tagger,
 		writeAudio: func(path string) error {
@@ -153,7 +153,7 @@ func TestPublishAudioArtifactPublishesAfterRequiredTags(t *testing.T) {
 }
 
 func TestPublishAudioArtifactRemovesTempWhenRequiredTagsFail(t *testing.T) {
-	result, err, destination, dir := publishArtifact(t, publishArtifactCase{
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
 		coverServer: newCoverTestServer(t),
 		tagger:      &recordingArtifactTagger{err: errors.New("tag failure")},
 		writeAudio:  writeAudioBytes(testAudioPayload),
@@ -172,7 +172,7 @@ func TestPublishAudioArtifactRemovesTempWhenRequiredTagsFail(t *testing.T) {
 }
 
 func TestPublishAudioArtifactPublishesRawAudioWhenBestEffortTagsFail(t *testing.T) {
-	result, err, destination, dir := publishArtifact(t, publishArtifactCase{
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
 		options:    DownloadOptions{SkipCover: true},
 		policy:     metadataBestEffort,
 		tagger:     &recordingArtifactTagger{err: errors.New("tag failure")},
@@ -201,7 +201,7 @@ func TestPublishAudioArtifactCleansCoverWhenAudioWriteFails(t *testing.T) {
 	writeErr := errors.New("write failed")
 	tagger := &recordingArtifactTagger{}
 
-	result, err, destination, dir := publishArtifact(t, publishArtifactCase{
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
 		coverServer: coverServer,
 		tagger:      tagger,
 		writeAudio:  func(string) error { return writeErr },
@@ -279,7 +279,7 @@ func TestPublishAudioArtifactRejectsInvalidDestination(t *testing.T) {
 
 func TestPublishAudioArtifactRejectsNilDependencies(t *testing.T) {
 	t.Run("nil tagger", func(t *testing.T) {
-		result, err, _, dir := publishArtifact(t, publishArtifactCase{
+		result, _, dir, err := publishArtifact(t, publishArtifactCase{
 			options:    DownloadOptions{SkipCover: true},
 			tagger:     nil,
 			writeAudio: writeAudioBytes(testAudioPayload),
@@ -292,7 +292,7 @@ func TestPublishAudioArtifactRejectsNilDependencies(t *testing.T) {
 
 	t.Run("nil writer", func(t *testing.T) {
 		tagger := &recordingArtifactTagger{}
-		result, err, _, dir := publishArtifact(t, publishArtifactCase{
+		result, _, dir, err := publishArtifact(t, publishArtifactCase{
 			options:    DownloadOptions{SkipCover: true},
 			tagger:     tagger,
 			writeAudio: nil,
@@ -306,7 +306,7 @@ func TestPublishAudioArtifactRejectsNilDependencies(t *testing.T) {
 }
 
 func TestPublishAudioArtifactCleansTempOnRenameFailure(t *testing.T) {
-	result, err, _, dir := publishArtifact(t, publishArtifactCase{
+	result, _, dir, err := publishArtifact(t, publishArtifactCase{
 		options:    DownloadOptions{SkipCover: true},
 		tagger:     &recordingArtifactTagger{},
 		writeAudio: writeAudioBytes(testAudioPayload),
@@ -322,7 +322,7 @@ func TestPublishAudioArtifactCleansTempOnRenameFailure(t *testing.T) {
 func TestPublishAudioArtifactFailsWhenCreateTempFails(t *testing.T) {
 	tagger := &recordingArtifactTagger{}
 
-	result, err, destination, dir := publishArtifact(t, publishArtifactCase{
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
 		options:    DownloadOptions{SkipCover: true},
 		tagger:     tagger,
 		writeAudio: writeAudioBytes(testAudioPayload),
@@ -350,7 +350,7 @@ func TestPublishAudioArtifactContinuesWhenCoverDownloadFails(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	var taggedCoverPath string
-	result, err, destination, dir := publishArtifact(t, publishArtifactCase{
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
 		coverServer: server,
 		tagger: &recordingArtifactTagger{
 			onWrite: func(_ string, metadata artifactMetadata) { taggedCoverPath = metadata.CoverPath },

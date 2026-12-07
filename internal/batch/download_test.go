@@ -16,6 +16,8 @@ import (
 
 type fakeClient struct {
 	results map[string]fakeResult
+	// panicOn makes the download of the track with this ID panic.
+	panicOn string
 }
 
 type fakeResult struct {
@@ -24,6 +26,9 @@ type fakeResult struct {
 }
 
 func (c fakeClient) DownloadTrackWithOptions(track model.Track, _ string, _ ya.DownloadOptions) (string, error) {
+	if c.panicOn != "" && track.ID.String() == c.panicOn {
+		panic("boom")
+	}
 	result := c.results[track.ID.String()]
 	return result.filename, result.err
 }
@@ -200,23 +205,12 @@ func TestRunStopsSchedulingTracksWhenContextIsCancelled(t *testing.T) {
 	assert.Equal(t, []string{"1"}, client.calls())
 }
 
-type panicClient struct {
-	results map[string]fakeResult
-}
-
-func (c panicClient) DownloadTrackWithOptions(track model.Track, _ string, _ ya.DownloadOptions) (string, error) {
-	if track.ID.String() == "1" {
-		panic("boom")
-	}
-	result := c.results[track.ID.String()]
-	return result.filename, result.err
-}
-
 func TestRunRecoversWorkerPanicAndContinues(t *testing.T) {
 	events := collect(Run(Config{
-		Client: panicClient{results: map[string]fakeResult{
-			"2": {filename: "second.mp3"},
-		}},
+		Client: fakeClient{
+			panicOn: "1",
+			results: map[string]fakeResult{"2": {filename: "second.mp3"}},
+		},
 		Tracks: []model.Track{
 			{ID: "1", Title: "First", Available: true},
 			{ID: "2", Title: "Second", Available: true},

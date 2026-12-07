@@ -458,18 +458,6 @@ func (c *Client) downloadTrackLossless(track model.Track, outputDir string, opti
 	return result.Filename, nil
 }
 
-func (c *Client) waitCoverDownload(trackCtx utils.TrackLogContext, coverCh <-chan coverDownloadResult) coverDownloadResult {
-	cover := <-coverCh
-	if cover.err != nil {
-		c.logTrack(slog.LevelWarn, trackCtx, "cover download ignored",
-			"stage", "download_cover",
-			"error", cover.err,
-		)
-	}
-
-	return cover
-}
-
 // precheckDestination reports a destination file that already exists. The
 // returned error is ErrTrackAlreadyExists with the filename, or a FileExists
 // failure; attrs are appended to the skip log entry.

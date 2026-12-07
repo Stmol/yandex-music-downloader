@@ -42,7 +42,6 @@ func EnsureOutputDir(path string) error {
 	return nil
 }
 
-
 func SanitizeFilename(filename string) string {
 	invalidChars := []string{"/", "\\", ":", "*", "?", "\"", "<", ">", "|"}
 	for _, char := range invalidChars {

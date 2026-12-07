@@ -14,6 +14,56 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func startServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	return server
+}
+
+// respondWith serves a constant response; method, when set, is asserted.
+func respondWith(t *testing.T, method string, status int, contentType, body string) http.HandlerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r *http.Request) {
+		if method != "" {
+			assert.Equal(t, method, r.Method)
+		}
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+		}
+		_, _ = w.Write([]byte(body))
+	}
+}
+
+// serveHangingStream writes a partial response, signals started, and holds the
+// connection open until the client cancels the request.
+func serveHangingStream(started chan struct{}) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("partial"))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+
+		close(started)
+		<-r.Context().Done()
+		_, _ = w.Write([]byte(" content"))
+	}
+}
+
+// newLoggingClient returns an HttpClient that logs requests to logs, with the
+// optional token set.
+func newLoggingClient(logs *bytes.Buffer, token string) *HttpClient {
+	client := NewHttpClientWithLogger(NewDownloadLoggerForWriter(logs))
+	if token != "" {
+		client.SetToken(token)
+	}
+	return client
+}
+
 func TestNewHttpClient(t *testing.T) {
 	client := NewHttpClient()
 
@@ -45,10 +95,7 @@ func TestSetDownloadTimeout(t *testing.T) {
 }
 
 func TestSetTransport(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"result":"ok"}`))
-	}))
-	defer server.Close()
+	server := startServer(t, respondWith(t, "", 0, "", `{"result":"ok"}`))
 
 	client := NewHttpClient()
 	client.SetTransport(&hostRewriteTransport{
@@ -80,26 +127,20 @@ func (t *hostRewriteTransport) RoundTrip(req *http.Request) (*http.Response, err
 }
 
 func TestGet(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodGet, r.Method)
-		w.Write([]byte(`{"result": "success"}`))
-	}))
-	defer server.Close()
+	server := startServer(t, respondWith(t, http.MethodGet, 0, "", `{"result": "success"}`))
 
-	client := NewHttpClient()
-	resp, err := client.Get(server.URL)
+	resp, err := NewHttpClient().Get(server.URL)
 
 	assert.NoError(t, err)
 	assert.Equal(t, `{"result": "success"}`, string(resp))
 }
 
 func TestGetUsesConfiguredRequestTimeout(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := startServer(t, func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(100 * time.Millisecond)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"result":"success"}`))
-	}))
-	defer server.Close()
+	})
 
 	client := NewHttpClient()
 	client.requestTimeout = 50 * time.Millisecond
@@ -111,26 +152,16 @@ func TestGetUsesConfiguredRequestTimeout(t *testing.T) {
 }
 
 func TestGetRecognizesResultWrappedAPIErrorPayload(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"result":{"name":"track-download-info-error","message":"not-allowed"}}`))
-	}))
-	defer server.Close()
+	server := startServer(t, respondWith(t, "", http.StatusForbidden, "", `{"result":{"name":"track-download-info-error","message":"not-allowed"}}`))
 
-	client := NewHttpClient()
-	_, err := client.Get(server.URL)
+	_, err := NewHttpClient().Get(server.URL)
 
 	assert.Error(t, err)
 	assert.ErrorContains(t, err, "not-allowed")
 }
 
 func TestGetReturnsHTTPStatusErrorForNonJSONRateLimit(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte("Captcha required"))
-	}))
-	defer server.Close()
+	server := startServer(t, respondWith(t, "", http.StatusTooManyRequests, "application/octet-stream", "Captcha required"))
 
 	client := NewHttpClient()
 	body, err := client.Get(server.URL)
@@ -144,15 +175,9 @@ func TestGetReturnsHTTPStatusErrorForNonJSONRateLimit(t *testing.T) {
 
 func TestGetWithContextLogsRequestAndRedactsAuthorization(t *testing.T) {
 	var logs bytes.Buffer
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodGet, r.Method)
-		w.Write([]byte(`{"result": "success"}`))
-	}))
-	defer server.Close()
+	server := startServer(t, respondWith(t, http.MethodGet, 0, "", `{"result": "success"}`))
 
-	logger := NewDownloadLoggerForWriter(&logs)
-	client := NewHttpClientWithLogger(logger)
-	client.SetToken("secret-token")
+	client := newLoggingClient(&logs, "secret-token")
 
 	trackCtx := TrackLogContext{
 		ID:    "123",
@@ -186,65 +211,45 @@ func (w *trackingWriter) Close() error {
 	return nil
 }
 
-func TestDownloadToWriterWithContextWritesBytesWithoutClosingWriter(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodGet, r.Method)
-		w.Write([]byte("audio-data"))
-	}))
-	defer server.Close()
+func TestDownloadToWriterWithContext(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		handler   http.HandlerFunc
+		wantBody  string
+		wantErrOn string
+	}{
+		{"writes bytes without closing the writer", respondWith(t, http.MethodGet, 0, "", "audio-data"), "audio-data", ""},
+		{"rejects bad status", respondWith(t, "", http.StatusServiceUnavailable, "", "unavailable"), "", "status code 503"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := startServer(t, tt.handler)
+			client := NewHttpClient()
+			writer := &trackingWriter{}
 
-	client := NewHttpClient()
-	writer := &trackingWriter{}
+			written, err := client.DownloadToWriterWithContext(
+				RequestLogContext{Stage: "download_file", Operation: "download_mp3"},
+				server.URL,
+				writer,
+			)
 
-	written, err := client.DownloadToWriterWithContext(
-		RequestLogContext{Stage: "download_file", Operation: "download_mp3"},
-		server.URL,
-		writer,
-	)
-
-	assert.NoError(t, err)
-	assert.Equal(t, int64(len("audio-data")), written)
-	assert.Equal(t, []byte("audio-data"), writer.Bytes())
-	assert.False(t, writer.closed)
-}
-
-func TestDownloadToWriterWithContextRejectsBadStatus(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte("unavailable"))
-	}))
-	defer server.Close()
-
-	client := NewHttpClient()
-	writer := &trackingWriter{}
-
-	written, err := client.DownloadToWriterWithContext(
-		RequestLogContext{Stage: "download_file", Operation: "download_mp3"},
-		server.URL,
-		writer,
-	)
-
-	assert.Error(t, err)
-	assert.ErrorContains(t, err, "status code 503")
-	assert.Zero(t, written)
-	assert.Empty(t, writer.Bytes())
-	assert.False(t, writer.closed)
+			if tt.wantErrOn != "" {
+				assert.Error(t, err)
+				assert.ErrorContains(t, err, tt.wantErrOn)
+				assert.Zero(t, written)
+				assert.Empty(t, writer.Bytes())
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, int64(len(tt.wantBody)), written)
+				assert.Equal(t, []byte(tt.wantBody), writer.Bytes())
+			}
+			assert.False(t, writer.closed)
+		})
+	}
 }
 
 func TestDownloadToWriterWithContextStopsOnCancel(t *testing.T) {
 	serverStarted := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("partial"))
-		if flusher, ok := w.(http.Flusher); ok {
-			flusher.Flush()
-		}
-
-		close(serverStarted)
-		<-r.Context().Done()
-		_, _ = w.Write([]byte(" content"))
-	}))
-	defer server.Close()
+	server := startServer(t, serveHangingStream(serverStarted))
 
 	client := NewHttpClient()
 	writer := &trackingWriter{}
@@ -268,51 +273,39 @@ func TestDownloadToWriterWithContextStopsOnCancel(t *testing.T) {
 }
 
 func TestDownloadFile(t *testing.T) {
-	content := "test file content"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodGet, r.Method)
-		w.Write([]byte(content))
-	}))
-	defer server.Close()
+	const content = "test file content"
+	for _, tt := range []struct {
+		name    string
+		handler http.HandlerFunc
+		wantErr bool
+	}{
+		{"writes the response body to the target file", respondWith(t, http.MethodGet, 0, "", content), false},
+		{"propagates download errors", respondWith(t, "", http.StatusNotFound, "", ""), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := startServer(t, tt.handler)
+			tempFile := filepath.Join(t.TempDir(), "test_download.tmp")
 
-	client := NewHttpClient()
-	tempFile := "test_download.tmp"
-	defer os.Remove(tempFile)
+			err := NewHttpClient().DownloadFileWithContext(RequestLogContext{}, server.URL, tempFile)
+			if tt.wantErr {
+				assert.Error(t, err)
+				return
+			}
 
-	err := client.DownloadFileWithContext(RequestLogContext{}, server.URL, tempFile)
-	assert.NoError(t, err)
-
-	data, err := os.ReadFile(tempFile)
-	assert.NoError(t, err)
-	assert.Equal(t, content, string(data))
-}
-
-func TestDownloadFileError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer server.Close()
-
-	client := NewHttpClient()
-	tempFile := "test_download_error.tmp"
-	defer os.Remove(tempFile)
-
-	err := client.DownloadFileWithContext(RequestLogContext{}, server.URL, tempFile)
-	assert.Error(t, err)
+			assert.NoError(t, err)
+			data, readErr := os.ReadFile(tempFile)
+			assert.NoError(t, readErr)
+			assert.Equal(t, content, string(data))
+		})
+	}
 }
 
 func TestDownloadFileWithContextLogsBadStatus(t *testing.T) {
 	var logs bytes.Buffer
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte(`{"error":"missing"}`))
-	}))
-	defer server.Close()
+	server := startServer(t, respondWith(t, "", http.StatusNotFound, "", `{"error":"missing"}`))
 
-	logger := NewDownloadLoggerForWriter(&logs)
-	client := NewHttpClientWithLogger(logger)
-	tempFile := "test_download_error_with_logs.tmp"
-	defer os.Remove(tempFile)
+	client := newLoggingClient(&logs, "")
+	tempFile := filepath.Join(t.TempDir(), "test_download_error_with_logs.tmp")
 
 	err := client.DownloadFileWithContext(RequestLogContext{
 		Track: TrackLogContext{
@@ -332,18 +325,7 @@ func TestDownloadFileWithContextLogsBadStatus(t *testing.T) {
 
 func TestDownloadFileCancelRemovesTempFile(t *testing.T) {
 	serverStarted := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("partial"))
-		if flusher, ok := w.(http.Flusher); ok {
-			flusher.Flush()
-		}
-
-		close(serverStarted)
-		<-r.Context().Done()
-		_, _ = w.Write([]byte(" content"))
-	}))
-	defer server.Close()
+	server := startServer(t, serveHangingStream(serverStarted))
 
 	client := NewHttpClient()
 	targetFile := filepath.Join(t.TempDir(), "track.mp3")
@@ -367,7 +349,7 @@ func TestDownloadFileCancelRemovesTempFile(t *testing.T) {
 }
 
 func TestDownloadFileWithConfiguredTimeout(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := startServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("partial"))
 		if flusher, ok := w.(http.Flusher); ok {
@@ -376,8 +358,7 @@ func TestDownloadFileWithConfiguredTimeout(t *testing.T) {
 
 		time.Sleep(100 * time.Millisecond)
 		_, _ = w.Write([]byte(" content"))
-	}))
-	defer server.Close()
+	})
 
 	client := NewHttpClient()
 	client.SetDownloadTimeout(50 * time.Millisecond)
@@ -393,12 +374,11 @@ func TestDownloadFileWithConfiguredTimeout(t *testing.T) {
 }
 
 func TestDownloadFileDoesNotUseRequestTimeout(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := startServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		time.Sleep(75 * time.Millisecond)
 		_, _ = w.Write([]byte("full content"))
-	}))
-	defer server.Close()
+	})
 
 	client := NewHttpClient()
 	client.requestTimeout = 25 * time.Millisecond
@@ -415,13 +395,9 @@ func TestDownloadFileDoesNotUseRequestTimeout(t *testing.T) {
 
 func TestDownloadFileWithContextRedactsSignedURL(t *testing.T) {
 	var logs bytes.Buffer
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("ok"))
-	}))
-	defer server.Close()
+	server := startServer(t, respondWith(t, "", 0, "", "ok"))
 
-	logger := NewDownloadLoggerForWriter(&logs)
-	client := NewHttpClientWithLogger(logger)
+	client := newLoggingClient(&logs, "")
 	tempFile := filepath.Join(t.TempDir(), "test_download_url_redaction.tmp")
 
 	signedURL := server.URL + "/get-mp3/signed-part/ts-value/path/to/file.mp3?token=secret"
@@ -436,12 +412,7 @@ func TestDownloadFileWithContextRedactsSignedURL(t *testing.T) {
 func TestGetKeepsStatusForJSONAPIErrors(t *testing.T) {
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(status)
-				_, _ = w.Write([]byte(`{"error":{"name":"temporary-error","message":"Try again later"}}`))
-			}))
-			defer server.Close()
+			server := startServer(t, respondWith(t, "", status, "application/json", `{"error":{"name":"temporary-error","message":"Try again later"}}`))
 
 			_, err := NewHttpClient().Get(server.URL)
 
@@ -459,12 +430,7 @@ func TestGetKeepsStatusForJSONAPIErrors(t *testing.T) {
 }
 
 func TestGetDoesNotRetryJSONClientErrors(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":{"name":"not-found","message":"Album not found"}}`))
-	}))
-	defer server.Close()
+	server := startServer(t, respondWith(t, "", http.StatusNotFound, "application/json", `{"error":{"name":"not-found","message":"Album not found"}}`))
 
 	_, err := NewHttpClient().Get(server.URL)
 
@@ -474,12 +440,7 @@ func TestGetDoesNotRetryJSONClientErrors(t *testing.T) {
 }
 
 func TestHTTPStatusErrorEscapesTerminalControlSequences(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte("Captcha required \x1b[2J\x1b[HInjected screen"))
-	}))
-	defer server.Close()
+	server := startServer(t, respondWith(t, "", http.StatusTooManyRequests, "text/plain", "Captcha required \x1b[2J\x1b[HInjected screen"))
 
 	_, err := NewHttpClient().Get(server.URL)
 
