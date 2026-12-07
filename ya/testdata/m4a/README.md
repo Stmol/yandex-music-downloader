@@ -2,6 +2,8 @@
 
 These binary fixtures are checked in so CI never needs `ffmpeg` to exercise M4A behavior.
 
+The `ya/testdata/m4a/generate` helper that produced the derived fixtures below was removed from the tree; the recipes are kept for provenance only. To regenerate a derived fixture, restore the helper from git history (last present at commit `118f6cb`) or repeat the MP4 atom surgery by hand.
+
 ## `taggable-stco.m4a`
 
 - Source command:
