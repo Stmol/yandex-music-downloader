@@ -11,24 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var tinyPNG = []byte{
-	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-	0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-	0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
-	0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41,
-	0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
-	0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d,
-	0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
-	0x44, 0xae, 0x42, 0x60, 0x82,
+// writeID3TestFile creates a track.mp3 with the ID3 test audio payload.
+func writeID3TestFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "track.mp3")
+	require.NoError(t, os.WriteFile(path, []byte("audio payload"), 0644))
+	return path
 }
 
 func TestWriteID3TagsWritesBasicMetadataAndCover(t *testing.T) {
-	dir := t.TempDir()
-	mp3Path := filepath.Join(dir, "track.mp3")
-	coverPath := filepath.Join(dir, "cover.png")
-	require.NoError(t, os.WriteFile(mp3Path, []byte("audio payload"), 0644))
-	require.NoError(t, os.WriteFile(coverPath, tinyPNG, 0644))
+	mp3Path := writeID3TestFile(t)
+	coverPath := filepath.Join(filepath.Dir(mp3Path), "cover.png")
+	require.NoError(t, os.WriteFile(coverPath, onePixelPNG(), 0644))
 
 	track := model.Track{
 		ID:      model.FlexibleID("123"),
@@ -80,8 +74,7 @@ func TestWriteID3TagsWritesBasicMetadataAndCover(t *testing.T) {
 }
 
 func TestWriteID3TagsUsesReleaseDateYearFallback(t *testing.T) {
-	mp3Path := filepath.Join(t.TempDir(), "track.mp3")
-	require.NoError(t, os.WriteFile(mp3Path, []byte("audio payload"), 0644))
+	mp3Path := writeID3TestFile(t)
 
 	track := model.Track{
 		ID:    model.FlexibleID("123"),
@@ -103,8 +96,7 @@ func TestWriteID3TagsUsesReleaseDateYearFallback(t *testing.T) {
 }
 
 func TestWriteID3TagsIgnoresMissingCover(t *testing.T) {
-	mp3Path := filepath.Join(t.TempDir(), "track.mp3")
-	require.NoError(t, os.WriteFile(mp3Path, []byte("audio payload"), 0644))
+	mp3Path := writeID3TestFile(t)
 
 	track := model.Track{
 		ID:    model.FlexibleID("123"),
@@ -115,8 +107,7 @@ func TestWriteID3TagsIgnoresMissingCover(t *testing.T) {
 }
 
 func TestWriteID3TagsPreservesUnrelatedCommentsAndUpdatesSource(t *testing.T) {
-	mp3Path := filepath.Join(t.TempDir(), "track.mp3")
-	require.NoError(t, os.WriteFile(mp3Path, []byte("audio payload"), 0644))
+	mp3Path := writeID3TestFile(t)
 
 	tag, err := id3v2.Open(mp3Path, id3v2.Options{Parse: true})
 	require.NoError(t, err)
@@ -161,8 +152,7 @@ func TestWriteID3TagsPreservesUnrelatedCommentsAndUpdatesSource(t *testing.T) {
 }
 
 func TestWriteID3TagsSourceCommentIsIdempotent(t *testing.T) {
-	mp3Path := filepath.Join(t.TempDir(), "track.mp3")
-	require.NoError(t, os.WriteFile(mp3Path, []byte("audio payload"), 0644))
+	mp3Path := writeID3TestFile(t)
 
 	track := model.Track{
 		ID:    model.FlexibleID("123"),

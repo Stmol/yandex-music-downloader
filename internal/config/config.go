@@ -72,9 +72,7 @@ type Settings struct {
 	// Timeout limits the download of one audio file, in seconds; 0 disables it.
 	Timeout   int
 	SkipCover bool
-	// Proxy is the proxy URL as given, empty without a proxy. ProxyURL is its
-	// parsed form, nil without a proxy.
-	Proxy    string
+	// ProxyURL is the parsed proxy URL, nil without a proxy.
 	ProxyURL *url.URL
 
 	// ConfigFile is the config file that was read, empty when none was.
@@ -241,14 +239,14 @@ var definitions = []definition{
 			raw := strings.TrimSpace(text)
 			if raw == "" {
 				// An empty flag turns off a proxy set in the config file or environment.
-				s.Proxy, s.ProxyURL = "", nil
+				s.ProxyURL = nil
 				return nil
 			}
 			proxyURL, err := utils.ParseProxyURL(raw)
 			if err != nil {
 				return err
 			}
-			s.Proxy, s.ProxyURL = raw, proxyURL
+			s.ProxyURL = proxyURL
 			return nil
 		},
 		show: func(s Settings) string { return redactProxy(s.ProxyURL) },

@@ -14,7 +14,6 @@ import (
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/progress"
-	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -169,7 +168,6 @@ type DownloadModel struct {
 	skippedAlbumsMsg string
 
 	// UI components.
-	spinner   spinner.Model
 	progress  progress.Model
 	trackList list.Model
 	help      help.Model
@@ -198,10 +196,6 @@ type DownloadModel struct {
 }
 
 func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) DownloadModel {
-	sp := spinner.New()
-	sp.Spinner = spinner.Dot
-	sp.Style = spinnerStyle
-
 	p := progress.New(
 		progress.WithDefaultBlend(),
 		progress.WithWidth(75),
@@ -229,7 +223,6 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 	return DownloadModel{
 		client:            client,
 		downloadOptions:   downloadOptionsOrDefault(options),
-		spinner:           sp,
 		progress:          p,
 		trackList:         l,
 		help:              newDownloadHelp(),
@@ -320,9 +313,7 @@ func (m *DownloadModel) AddTracks(tracks []model.Track) {
 	m.tracksTotalCount = len(m.tracksProgress)
 	m.downloadableCount = countStatus(m.tracksProgress, TrackStatusReady)
 
-	if item, ok := m.trackList.SelectedItem().(TrackListItem); ok {
-		m.selectedTrackInfo = m.getTrackInfo(item.uid)
-	}
+	m.syncSelectedTrackInfo()
 }
 
 func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
@@ -361,14 +352,10 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		previousFocus := m.focusedView
 		switch {
 		case key.Matches(msg, downloadKeys.FormatMP3) && !m.isFiltering():
-			if !m.isDownloading {
-				m.downloadOptions.AudioFormat = ya.AudioFormatMP3
-			}
+			m.setAudioFormat(ya.AudioFormatMP3)
 
 		case key.Matches(msg, downloadKeys.FormatFLAC) && !m.isFiltering():
-			if !m.isDownloading {
-				m.downloadOptions.AudioFormat = ya.AudioFormatFLAC
-			}
+			m.setAudioFormat(ya.AudioFormatFLAC)
 
 		case key.Matches(msg, downloadKeys.Quit) && !m.isFiltering():
 			*m, cmd = m.quitOrCancel("quit_shortcut")
@@ -386,32 +373,32 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 
 		case key.Matches(msg, downloadKeys.Next):
 			if m.focusedView == viewList {
-				m.focusNext()
+				m.focusStep(1)
 			} else {
 				m.focusedView = viewList
 			}
 
 		case key.Matches(msg, downloadKeys.Prev):
-			m.focusPrevious()
+			m.focusStep(-1)
 
 		case key.Matches(msg, downloadKeys.Right):
 			if m.focusedView != viewList {
-				m.focusNextAction()
+				m.focusAction(1)
 			}
 
 		case key.Matches(msg, downloadKeys.Left):
 			if m.focusedView != viewList {
-				m.focusPreviousAction()
+				m.focusAction(-1)
 			}
 
 		case key.Matches(msg, downloadKeys.Down):
 			if m.focusedView != viewList {
-				m.focusDownAction()
+				m.focusVerticalAction(verticalTargetsBelow(m.focusedView))
 			}
 
 		case key.Matches(msg, downloadKeys.Up):
 			if m.focusedView != viewList {
-				m.focusUpAction()
+				m.focusVerticalAction(verticalTargetsAbove(m.focusedView))
 			}
 
 		case key.Matches(msg, downloadKeys.FocusList):
@@ -462,9 +449,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		}
 
 	case ListSelectedItemMsg, list.FilterMatchesMsg:
-		if item, ok := m.trackList.SelectedItem().(TrackListItem); ok {
-			m.selectedTrackInfo = m.getTrackInfo(item.uid)
-		}
+		m.syncSelectedTrackInfo()
 	}
 
 	cmds = append(cmds, cmd)
@@ -473,10 +458,6 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 
 func (m DownloadModel) isFiltering() bool {
 	return m.focusedView == viewList && m.trackList.FilterState() == list.Filtering
-}
-
-func (m DownloadModel) View() tea.View {
-	return tea.NewView(m.render())
 }
 
 func (m *DownloadModel) Resize(width, height int) {
@@ -611,10 +592,6 @@ func capLinesToWidth(content string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m *DownloadModel) cycleFocus() {
-	m.focusNext()
-}
-
 func (m DownloadModel) startDownloadSession() tea.Cmd {
 	progress := make([]TrackProgress, 0, len(m.tracksProgress))
 	for _, item := range m.tracksProgress {
@@ -650,13 +627,7 @@ func (m *DownloadModel) resetState() {
 		tp.format = ""
 	}
 
-	m.downloadedCount = completedTrackCount(m.tracksProgress)
-	m.errorCount = countStatus(m.tracksProgress, TrackStatusError)
-	m.downloadableCount = countStatus(m.tracksProgress, TrackStatusReady)
-	m.sessionCompletedCount = 0
-	m.tracksTotalCount = len(m.tracksProgress)
-
-	m.updateTrackList()
+	m.recountQueue()
 }
 
 func (m *DownloadModel) updateTrackList() {
@@ -729,19 +700,6 @@ func completedTrackCount(tracks []*TrackProgress) int {
 		countStatus(tracks, TrackStatusAlreadyExists)
 }
 
-func renderHeader(completed, total, downloadable, errors int) string {
-	return strings.Join([]string{
-		renderCounter("Total tracks", total),
-		renderCounter("To download", downloadable),
-		renderCounter("Completed", completed),
-		renderCounter("Errors", errors),
-	}, "  ") + "\n"
-}
-
-func renderCounter(label string, value int) string {
-	return dimGrayForeground.Render(label+":") + " " + headerValueStyle.Render(fmt.Sprintf("%d", value))
-}
-
 func (m DownloadModel) renderQueueHeader() string {
 	width := m.trackList.Width()
 	if width <= 0 {
@@ -790,17 +748,37 @@ func (m DownloadModel) renderQueueHeader() string {
 	return ansi.Truncate(render("Q", compactStats), width, "…")
 }
 
+// setAudioFormat switches the download format while no session is running.
+func (m *DownloadModel) setAudioFormat(format ya.AudioFormat) {
+	if !m.isDownloading {
+		m.downloadOptions.AudioFormat = format
+	}
+}
+
+// recountQueue recomputes the queue counters from the current track statuses.
+func (m *DownloadModel) recountQueue() {
+	m.downloadedCount = completedTrackCount(m.tracksProgress)
+	m.errorCount = countStatus(m.tracksProgress, TrackStatusError)
+	m.downloadableCount = countStatus(m.tracksProgress, TrackStatusReady)
+	m.sessionCompletedCount = 0
+	m.tracksTotalCount = len(m.tracksProgress)
+	m.updateTrackList()
+}
+
+// syncSelectedTrackInfo refreshes the header info for the selected list item.
+func (m *DownloadModel) syncSelectedTrackInfo() {
+	if item, ok := m.trackList.SelectedItem().(TrackListItem); ok {
+		m.selectedTrackInfo = m.getTrackInfo(item.uid)
+	}
+}
+
 func (m *DownloadModel) activateFocusedControl() (DownloadModel, tea.Cmd) {
 	switch m.focusedView {
 	case viewFormatMP3:
-		if !m.isDownloading {
-			m.downloadOptions.AudioFormat = ya.AudioFormatMP3
-		}
+		m.setAudioFormat(ya.AudioFormatMP3)
 
 	case viewFormatFLAC:
-		if !m.isDownloading {
-			m.downloadOptions.AudioFormat = ya.AudioFormatFLAC
-		}
+		m.setAudioFormat(ya.AudioFormatFLAC)
 
 	case viewBackButton:
 		if !m.isDownloading {
@@ -833,9 +811,12 @@ func (m *DownloadModel) activateFocusedControl() (DownloadModel, tea.Cmd) {
 	return *m, nil
 }
 
-func (m *DownloadModel) quitOrCancel(reason string) (DownloadModel, tea.Cmd) {
+// quitOrCancelAfter cancels an active download session instead of quitting;
+// when the session ends, the app quits afterwards only if quitAfterCancel is
+// set. An idle app quits immediately.
+func (m *DownloadModel) quitOrCancelAfter(reason string, quitAfterCancel bool) (DownloadModel, tea.Cmd) {
 	if m.isDownloading {
-		m.requestShutdown(reason, false)
+		m.requestShutdown(reason, quitAfterCancel)
 		return *m, nil
 	}
 
@@ -846,16 +827,27 @@ func (m *DownloadModel) quitOrCancel(reason string) (DownloadModel, tea.Cmd) {
 	return *m, tea.Quit
 }
 
-func (m *DownloadModel) focusNext() {
+func (m *DownloadModel) quitOrCancel(reason string) (DownloadModel, tea.Cmd) {
+	return m.quitOrCancelAfter(reason, false)
+}
+
+// focusStep moves focus delta positions along the action bar, falling back
+// to the track list at either end. From the list it enters the first (delta >
+// 0) or last (delta < 0) enabled control.
+func (m *DownloadModel) focusStep(delta int) {
 	if m.focusedView == viewList {
-		m.focusFirstAction()
+		if delta > 0 {
+			m.focusFirstAction()
+		} else {
+			m.focusLastAction()
+		}
 		return
 	}
 
 	index := actionIndex(m.focusedView)
 	for offset := 1; offset <= len(actionFocusOrder); offset++ {
-		nextIndex := index + offset
-		if nextIndex >= len(actionFocusOrder) {
+		nextIndex := index + delta*offset
+		if nextIndex < 0 || nextIndex >= len(actionFocusOrder) {
 			m.focusedView = viewList
 			return
 		}
@@ -864,31 +856,6 @@ func (m *DownloadModel) focusNext() {
 		if m.controlEnabled(next) {
 			m.focusedView = next
 			m.lastActionFocus = next
-			return
-		}
-	}
-
-	m.focusedView = viewList
-}
-
-func (m *DownloadModel) focusPrevious() {
-	if m.focusedView == viewList {
-		m.focusLastAction()
-		return
-	}
-
-	index := actionIndex(m.focusedView)
-	for offset := 1; offset <= len(actionFocusOrder); offset++ {
-		previousIndex := index - offset
-		if previousIndex < 0 {
-			m.focusedView = viewList
-			return
-		}
-
-		previous := actionFocusOrder[previousIndex]
-		if m.controlEnabled(previous) {
-			m.focusedView = previous
-			m.lastActionFocus = previous
 			return
 		}
 	}
@@ -916,36 +883,18 @@ func (m *DownloadModel) focusLastAction() {
 	m.focusedView = viewList
 }
 
-func (m *DownloadModel) focusNextAction() {
+// focusAction moves focus delta positions around the action bar, wrapping
+// around both ends.
+func (m *DownloadModel) focusAction(delta int) {
 	index := actionIndex(m.focusedView)
 	for offset := 1; offset <= len(actionFocusOrder); offset++ {
-		next := actionFocusOrder[(index+offset+len(actionFocusOrder))%len(actionFocusOrder)]
+		next := actionFocusOrder[(index+delta*offset+len(actionFocusOrder))%len(actionFocusOrder)]
 		if m.controlEnabled(next) {
 			m.focusedView = next
 			m.lastActionFocus = next
 			return
 		}
 	}
-}
-
-func (m *DownloadModel) focusPreviousAction() {
-	index := actionIndex(m.focusedView)
-	for offset := 1; offset <= len(actionFocusOrder); offset++ {
-		previous := actionFocusOrder[(index-offset+len(actionFocusOrder))%len(actionFocusOrder)]
-		if m.controlEnabled(previous) {
-			m.focusedView = previous
-			m.lastActionFocus = previous
-			return
-		}
-	}
-}
-
-func (m *DownloadModel) focusDownAction() {
-	m.focusVerticalAction(verticalTargetsBelow(m.focusedView))
-}
-
-func (m *DownloadModel) focusUpAction() {
-	m.focusVerticalAction(verticalTargetsAbove(m.focusedView))
 }
 
 func (m *DownloadModel) focusVerticalAction(targets []focusable) {
@@ -1308,12 +1257,7 @@ func (m *DownloadModel) normalizeCanceledTracks() {
 		}
 	}
 
-	m.downloadedCount = completedTrackCount(m.tracksProgress)
-	m.errorCount = countStatus(m.tracksProgress, TrackStatusError)
-	m.downloadableCount = countStatus(m.tracksProgress, TrackStatusReady)
-	m.sessionCompletedCount = 0
-	m.tracksTotalCount = len(m.tracksProgress)
-	m.updateTrackList()
+	m.recountQueue()
 }
 
 func isCanceledError(errMsg string) bool {

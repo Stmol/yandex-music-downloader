@@ -54,7 +54,7 @@ func TestParseTUIOptionsAcceptsTheSameSettingFlagsAsDownload(t *testing.T) {
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	settings := parsed.options.settings
+	settings := parsed.options
 	if settings.Timeout != 30 || !settings.SkipCover || settings.Format != ya.AudioFormatFLAC || settings.DownloadDir != "./music" {
 		t.Fatalf("unexpected settings: %#v", settings)
 	}
@@ -106,10 +106,7 @@ func TestParseDownloadOptionsAcceptsCurrentDownloadFlags(t *testing.T) {
 	if settings.Format != ya.AudioFormatFLAC || settings.DownloadDir != "./music" || settings.Timeout != 180 || !settings.SkipCover {
 		t.Fatalf("unexpected settings: %#v", settings)
 	}
-	if settings.Proxy != "socks5://127.0.0.1:1080" {
-		t.Fatalf("proxy = %q", settings.Proxy)
-	}
-	if settings.ProxyURL == nil || settings.ProxyURL.Host != "127.0.0.1:1080" {
+	if settings.ProxyURL == nil || settings.ProxyURL.String() != "socks5://127.0.0.1:1080" {
 		t.Fatalf("proxyURL = %v", settings.ProxyURL)
 	}
 	if got := settings.Source("download_dir"); got != (config.Source{Kind: config.SourceFlag, Name: "--output"}) {
@@ -124,11 +121,8 @@ func TestParseDownloadOptionsTrimsProxyValue(t *testing.T) {
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.settings.Proxy != "http://127.0.0.1" {
-		t.Fatalf("proxy = %q, want trimmed value", parsed.options.settings.Proxy)
-	}
 	if parsed.options.settings.ProxyURL == nil || parsed.options.settings.ProxyURL.Host != "127.0.0.1:80" {
-		t.Fatalf("proxyURL = %v, want default port filled in", parsed.options.settings.ProxyURL)
+		t.Fatalf("proxyURL = %v, want trimmed value with default port filled in", parsed.options.settings.ProxyURL)
 	}
 }
 
@@ -164,8 +158,8 @@ func TestParseTUIOptionsHandlesProxy(t *testing.T) {
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.settings.ProxyURL == nil || parsed.options.settings.ProxyURL.Host != "127.0.0.1:1080" {
-		t.Fatalf("proxyURL = %v", parsed.options.settings.ProxyURL)
+	if parsed.options.ProxyURL == nil || parsed.options.ProxyURL.Host != "127.0.0.1:1080" {
+		t.Fatalf("proxyURL = %v", parsed.options.ProxyURL)
 	}
 
 	stderr.Reset()

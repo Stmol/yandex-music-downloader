@@ -176,20 +176,6 @@ func TestGetWithContextLogsRequestAndRedactsAuthorization(t *testing.T) {
 	assert.Contains(t, logs.String(), "***")
 }
 
-func TestPost(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodPost, r.Method)
-		w.Write([]byte(`{"result": "success"}`))
-	}))
-	defer server.Close()
-
-	client := NewHttpClient()
-	resp, err := client.Post(server.URL, []byte(`{"test": "data"}`))
-
-	assert.NoError(t, err)
-	assert.Equal(t, `{"result": "success"}`, string(resp))
-}
-
 type trackingWriter struct {
 	bytes.Buffer
 	closed bool
@@ -293,7 +279,7 @@ func TestDownloadFile(t *testing.T) {
 	tempFile := "test_download.tmp"
 	defer os.Remove(tempFile)
 
-	err := client.DownloadFile(server.URL, tempFile)
+	err := client.DownloadFileWithContext(RequestLogContext{}, server.URL, tempFile)
 	assert.NoError(t, err)
 
 	data, err := os.ReadFile(tempFile)
@@ -311,7 +297,7 @@ func TestDownloadFileError(t *testing.T) {
 	tempFile := "test_download_error.tmp"
 	defer os.Remove(tempFile)
 
-	err := client.DownloadFile(server.URL, tempFile)
+	err := client.DownloadFileWithContext(RequestLogContext{}, server.URL, tempFile)
 	assert.Error(t, err)
 }
 
@@ -364,7 +350,7 @@ func TestDownloadFileCancelRemovesTempFile(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- client.DownloadFile(server.URL, targetFile)
+		errCh <- client.DownloadFileWithContext(RequestLogContext{}, server.URL, targetFile)
 	}()
 
 	<-serverStarted
@@ -397,7 +383,7 @@ func TestDownloadFileWithConfiguredTimeout(t *testing.T) {
 	client.SetDownloadTimeout(50 * time.Millisecond)
 	targetFile := filepath.Join(t.TempDir(), "track.mp3")
 
-	err := client.DownloadFile(server.URL, targetFile)
+	err := client.DownloadFileWithContext(RequestLogContext{}, server.URL, targetFile)
 
 	assert.Error(t, err)
 	assert.ErrorContains(t, err, "context deadline exceeded")
@@ -418,7 +404,7 @@ func TestDownloadFileDoesNotUseRequestTimeout(t *testing.T) {
 	client.requestTimeout = 25 * time.Millisecond
 	targetFile := filepath.Join(t.TempDir(), "track.mp3")
 
-	err := client.DownloadFile(server.URL, targetFile)
+	err := client.DownloadFileWithContext(RequestLogContext{}, server.URL, targetFile)
 
 	assert.NoError(t, err)
 

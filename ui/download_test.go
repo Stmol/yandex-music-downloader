@@ -96,27 +96,27 @@ func TestAddTracks(t *testing.T) {
 	assert.Equal(t, 1, m.downloadableCount)
 }
 
-func TestCycleFocusWalksThroughCommandDeck(t *testing.T) {
+func TestFocusStepWalksThroughCommandDeck(t *testing.T) {
 	m := NewDownloadModel(nil)
 
 	assert.Equal(t, viewList, m.focusedView)
 
-	m.cycleFocus()
+	m.focusStep(1)
 	assert.Equal(t, viewFormatMP3, m.focusedView)
 
-	m.cycleFocus()
+	m.focusStep(1)
 	assert.Equal(t, viewFormatFLAC, m.focusedView)
 
-	m.cycleFocus()
+	m.focusStep(1)
 	assert.Equal(t, viewDownloadButton, m.focusedView)
 
-	m.cycleFocus()
+	m.focusStep(1)
 	assert.Equal(t, viewBackButton, m.focusedView)
 
-	m.cycleFocus()
+	m.focusStep(1)
 	assert.Equal(t, viewQuitButton, m.focusedView)
 
-	m.cycleFocus()
+	m.focusStep(1)
 	assert.Equal(t, viewList, m.focusedView)
 
 	updated, _ := m.Update(keyText("shift+tab"))
@@ -126,23 +126,23 @@ func TestCycleFocusWalksThroughCommandDeck(t *testing.T) {
 	assert.Equal(t, viewBackButton, updated.focusedView)
 }
 
-func TestCycleFocusSkipsBackWhenDownloading(t *testing.T) {
+func TestFocusStepSkipsBackWhenDownloading(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.isDownloading = true
 
-	m.cycleFocus()
+	m.focusStep(1)
 	assert.Equal(t, viewQuitButton, m.focusedView)
 
-	m.cycleFocus()
+	m.focusStep(1)
 	assert.Equal(t, viewList, m.focusedView)
 }
 
-func TestCycleFocusMovesOffDisabledControlWhenDownloadingStarts(t *testing.T) {
+func TestFocusStepMovesOffDisabledControlWhenDownloadingStarts(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.focusedView = viewBackButton
 	m.isDownloading = true
 
-	m.cycleFocus()
+	m.focusStep(1)
 	assert.Equal(t, viewQuitButton, m.focusedView)
 }
 
@@ -752,19 +752,6 @@ func TestCountStatus(t *testing.T) {
 	assert.Equal(t, 1, countStatus(tracks, TrackStatusError))
 	assert.Equal(t, 1, countStatus(tracks, TrackStatusDownloaded))
 	assert.Equal(t, 0, countStatus(tracks, TrackStatusDuplicate))
-}
-
-func TestRenderHeader(t *testing.T) {
-	header := renderHeader(5, 10, 8, 2)
-	assert.Contains(t, header, "Total tracks:")
-	assert.Contains(t, header, "10")
-	assert.Contains(t, header, "To download:")
-	assert.Contains(t, header, "8")
-	assert.Contains(t, header, "Completed:")
-	assert.Contains(t, header, "5")
-	assert.Contains(t, header, "Errors:")
-	assert.Contains(t, header, "2")
-	assert.NotContains(t, header, "\nTo download")
 }
 
 func TestQueueHeaderShowsBrandFormatAndVerboseStats(t *testing.T) {

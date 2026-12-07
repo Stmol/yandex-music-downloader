@@ -2,8 +2,6 @@ package ya
 
 import (
 	"fmt"
-	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"ya-music/ya/model"
@@ -74,22 +72,11 @@ func m4aTagInputForTrack(track model.Track, album model.Album, coverMIME string,
 }
 
 func readM4ACoverData(coverPath string) (string, []byte, bool) {
-	if strings.TrimSpace(coverPath) == "" {
+	mimeType, data, ok := readCoverImage(coverPath)
+	if !ok || (mimeType != "image/jpeg" && mimeType != "image/png") {
 		return "", nil, false
 	}
-
-	data, err := os.ReadFile(coverPath)
-	if err != nil || len(data) == 0 {
-		return "", nil, false
-	}
-
-	mimeType := http.DetectContentType(data)
-	switch mimeType {
-	case "image/jpeg", "image/png":
-		return mimeType, data, true
-	default:
-		return "", nil, false
-	}
+	return mimeType, data, true
 }
 
 func writeM4ATags(path string, tags m4aTagInput) error {

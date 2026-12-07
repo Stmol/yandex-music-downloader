@@ -43,7 +43,7 @@ func (m Model) Init() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
-	utils.NewLogger("").Debug(fmt.Sprintf("Update: %T - %v", msg, msg))
+	utils.Debug(fmt.Sprintf("Update: %T - %v", msg, msg))
 
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -122,7 +122,7 @@ func StartUi(client *ya.Client, options ...ya.DownloadOptions) Model {
 		initState:     UiStateTokenInput,
 		tokenModel:    NewTokenModel(client),
 		sourceModel:   NewSourceModel(client),
-		downloadModel: NewDownloadModel(client, downloadOptionsOrDefault(options)),
+		downloadModel: NewDownloadModel(client, options...),
 	}
 }
 
@@ -157,14 +157,7 @@ func responsiveWidth(windowWidth, horizontalChrome, minimum int) int {
 }
 
 func (m Model) handleShutdown(reason string) (tea.Model, tea.Cmd) {
-	if m.downloadModel.isDownloading {
-		m.downloadModel.requestShutdown(reason, true)
-		return m, nil
-	}
-
-	downloadLogger(m.downloadModel.client).Info("application quit requested",
-		"reason", reason,
-		"is_downloading", false,
-	)
-	return m, tea.Quit
+	downloadModel, cmd := m.downloadModel.quitOrCancelAfter(reason, true)
+	m.downloadModel = downloadModel
+	return m, cmd
 }

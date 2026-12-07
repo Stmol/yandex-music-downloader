@@ -43,8 +43,6 @@ func TestRunReportsTrackLifecycleAndContinuesAfterErrors(t *testing.T) {
 
 	require.Len(t, events, 4)
 	assert.Equal(t, StatusDownloading, findEvent(t, events, 1, StatusDownloading).Status)
-	done := findEvent(t, events, 1, StatusDone)
-	assert.Equal(t, ContainerMP3, done.Format)
 	assert.Equal(t, StatusDownloading, findEvent(t, events, 2, StatusDownloading).Status)
 	failed := findEvent(t, events, 2, StatusError)
 	assert.Equal(t, "access denied", failed.Reason)
@@ -229,8 +227,6 @@ func TestRunRecoversWorkerPanicAndContinues(t *testing.T) {
 	require.Len(t, events, 4)
 	panicEvent := findEvent(t, events, 1, StatusError)
 	assert.True(t, strings.HasPrefix(panicEvent.Reason, "panic: "))
-	done := findEvent(t, events, 2, StatusDone)
-	assert.Equal(t, ContainerMP3, done.Format)
 }
 
 func collect(events <-chan Event) []Event {

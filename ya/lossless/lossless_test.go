@@ -22,10 +22,6 @@ type fakeHTTPClient struct {
 	downloaded   []string
 }
 
-func (f *fakeHTTPClient) GetWithContext(_ utils.RequestLogContext, _ string) ([]byte, error) {
-	return f.getBody, nil
-}
-
 func (f *fakeHTTPClient) GetWithContextAndHeaders(_ utils.RequestLogContext, _ string, headers map[string]string) ([]byte, error) {
 	f.gotHeaders = headers
 	return f.getBody, nil
@@ -106,25 +102,23 @@ func TestDownloadAudioTriesNextURLAfterFailure(t *testing.T) {
 }
 
 func TestParseDownloadInfoSupportsResultWrapper(t *testing.T) {
-	info, err := ParseDownloadInfo([]byte(`{"result":{"download_info":{"quality":"lossless","codec":"flac","urls":["u"],"key":"k","bitrate":1411}}}`))
+	tests := map[string]string{
+		"download_info": `{"result":{"download_info":{"quality":"lossless","codec":"flac","urls":["u"],"key":"k","bitrate":1411}}}`,
+		"downloadInfo":  `{"result":{"downloadInfo":{"quality":"lossless","codec":"flac","urls":["u"],"key":"k","bitrate":1411}}}`,
+	}
 
-	require.NoError(t, err)
-	assert.Equal(t, "lossless", info.Quality)
-	assert.Equal(t, "flac", info.Codec)
-	assert.Equal(t, []string{"u"}, info.URLs)
-	assert.Equal(t, "k", info.Key)
-	assert.Equal(t, 1411, info.Bitrate)
-}
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			info, err := ParseDownloadInfo([]byte(body))
 
-func TestParseDownloadInfoSupportsCamelCaseResultWrapper(t *testing.T) {
-	info, err := ParseDownloadInfo([]byte(`{"result":{"downloadInfo":{"quality":"lossless","codec":"flac","urls":["u"],"key":"k","bitrate":1411}}}`))
-
-	require.NoError(t, err)
-	assert.Equal(t, "lossless", info.Quality)
-	assert.Equal(t, "flac", info.Codec)
-	assert.Equal(t, []string{"u"}, info.URLs)
-	assert.Equal(t, "k", info.Key)
-	assert.Equal(t, 1411, info.Bitrate)
+			require.NoError(t, err)
+			assert.Equal(t, "lossless", info.Quality)
+			assert.Equal(t, "flac", info.Codec)
+			assert.Equal(t, []string{"u"}, info.URLs)
+			assert.Equal(t, "k", info.Key)
+			assert.Equal(t, 1411, info.Bitrate)
+		})
+	}
 }
 
 func encryptAESCTRForTest(t *testing.T, data []byte, key string) []byte {

@@ -10,18 +10,16 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestCreateDirIfNotExists(t *testing.T) {
-	testDir := "test_dir"
-	defer os.RemoveAll(testDir)
+func TestEnsureOutputDirIsIdempotent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "downloads")
 
-	err := CreateDirIfNotExists(testDir)
+	assert.NoError(t, EnsureOutputDir(dir))
+
+	info, err := os.Stat(dir)
 	assert.NoError(t, err)
+	assert.True(t, info.IsDir())
 
-	_, err = os.Stat(testDir)
-	assert.False(t, os.IsNotExist(err))
-
-	err = CreateDirIfNotExists(testDir)
-	assert.NoError(t, err)
+	assert.NoError(t, EnsureOutputDir(dir))
 }
 
 func TestSanitizeFilename(t *testing.T) {

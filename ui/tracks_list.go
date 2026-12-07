@@ -25,13 +25,10 @@ var (
 	selectedTrackNumberStyle      = lipgloss.NewStyle().Foreground(accentColor).PaddingLeft(2).Background(focusSurfaceColor).Bold(true)
 	selectedTrackDescriptionStyle = lipgloss.NewStyle().Foreground(secondaryTextColor).Background(focusSurfaceColor)
 
-	// Status styles for unselected items
-	readyStatusStyle         = greenForeground
-	duplicateStatusStyle     = grayForeground
-	downloadedStatusStyle    = greenForeground
-	errorStatusStyle         = redForeground
-	notAvailableStatusStyle  = redForeground
-	alreadyExistsStatusStyle = greenForeground
+	// Status styles for unselected items: green for finished or ready tracks,
+	// red for failures, gray for duplicates.
+	statusDoneStyle   = greenForeground
+	statusFailedStyle = redForeground
 )
 
 type TrackStatus int
@@ -81,14 +78,6 @@ func (t TrackListItem) FilterValue() string {
 	return t.track.FullTitle()
 }
 
-func (t TrackListItem) Title() string {
-	return t.track.FullTitle()
-}
-
-func (t TrackListItem) Description() string {
-	return t.track.ArtistsString()
-}
-
 func (t TrackListItem) Height() int  { return 1 }
 func (t TrackListItem) Spacing() int { return 0 }
 func (t TrackListItem) Update(msg tea.Msg, m *list.Model) tea.Cmd {
@@ -117,25 +106,22 @@ func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem lis
 		return
 	}
 
-	title := item.Title()
-	desc := item.Description()
+	title := item.track.FullTitle()
+	desc := item.track.ArtistsString()
 
-	statusPlain := formatStatusColumn(item.statusLabel())
+	statusPlain := truncateToWidth(item.statusLabel(), trackStatusColumnWidth)
+	if plainWidth := runewidth.StringWidth(statusPlain); plainWidth < trackStatusColumnWidth {
+		statusPlain += strings.Repeat(" ", trackStatusColumnWidth-plainWidth)
+	}
 	statusStr := statusPlain
 
 	switch item.status {
 	case TrackStatusDuplicate:
-		statusStr = duplicateStatusStyle.Render(statusPlain)
-	case TrackStatusDownloaded:
-		statusStr = downloadedStatusStyle.Render(statusPlain)
-	case TrackStatusError:
-		statusStr = errorStatusStyle.Render(statusPlain)
-	case TrackStatusNotAvailable:
-		statusStr = notAvailableStatusStyle.Render(statusPlain)
-	case TrackStatusAlreadyExists:
-		statusStr = alreadyExistsStatusStyle.Render(statusPlain)
-	case TrackStatusReady:
-		statusStr = readyStatusStyle.Render(statusPlain)
+		statusStr = grayForeground.Render(statusPlain)
+	case TrackStatusDownloaded, TrackStatusReady, TrackStatusAlreadyExists:
+		statusStr = statusDoneStyle.Render(statusPlain)
+	case TrackStatusError, TrackStatusNotAvailable:
+		statusStr = statusFailedStyle.Render(statusPlain)
 	}
 
 	isSelected := index == m.Index()
@@ -171,7 +157,10 @@ func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem lis
 		textWidth = 0
 	}
 
-	combined := trackText(title, desc)
+	combined := title
+	if desc != "" {
+		combined = fmt.Sprintf("%s %s", title, desc)
+	}
 	displayText := truncateToWidth(combined, textWidth)
 	titlePart, descPart := splitTrackText(displayText, title)
 	paddingWidth := m.Width() - numberWidth - lipgloss.Width(displayText) - statusWidth
@@ -192,25 +181,6 @@ func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem lis
 }
 
 const trackStatusColumnWidth = 16
-
-func formatStatusColumn(label string) string {
-	return padToWidth(truncateToWidth(label, trackStatusColumnWidth), trackStatusColumnWidth)
-}
-
-func padToWidth(s string, width int) string {
-	current := runewidth.StringWidth(s)
-	if current >= width {
-		return s
-	}
-	return s + strings.Repeat(" ", width-current)
-}
-
-func trackText(title, desc string) string {
-	if desc == "" {
-		return title
-	}
-	return fmt.Sprintf("%s %s", title, desc)
-}
 
 func splitTrackText(displayText, title string) (string, string) {
 	titleWidth := runewidth.StringWidth(title)

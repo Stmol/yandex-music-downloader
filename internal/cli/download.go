@@ -236,25 +236,6 @@ func awaitDownloadPreflight(
 	}
 }
 
-func consumeDownloadEvents(
-	stdout io.Writer,
-	events <-chan batch.Event,
-	firstInterrupt <-chan struct{},
-	forceInterrupt <-chan struct{},
-	stopScheduling func(),
-	cancelInFlight func(),
-) (batchSummary, bool) {
-	return consumeDownloadEventsWithFlush(
-		stdout,
-		events,
-		firstInterrupt,
-		forceInterrupt,
-		stopScheduling,
-		cancelInFlight,
-		nil,
-	)
-}
-
 func consumeDownloadEventsWithFlush(
 	stdout io.Writer,
 	events <-chan batch.Event,

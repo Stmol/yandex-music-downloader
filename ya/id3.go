@@ -1,8 +1,6 @@
 package ya
 
 import (
-	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"ya-music/ya/model"
@@ -117,17 +115,8 @@ func yearFromDate(date string) string {
 }
 
 func readCoverPicture(coverPath string) (id3v2.PictureFrame, bool) {
-	if strings.TrimSpace(coverPath) == "" {
-		return id3v2.PictureFrame{}, false
-	}
-
-	picture, err := os.ReadFile(coverPath)
-	if err != nil || len(picture) == 0 {
-		return id3v2.PictureFrame{}, false
-	}
-
-	mimeType := http.DetectContentType(picture)
-	if !strings.HasPrefix(mimeType, "image/") {
+	mimeType, picture, ok := readCoverImage(coverPath)
+	if !ok {
 		return id3v2.PictureFrame{}, false
 	}
 

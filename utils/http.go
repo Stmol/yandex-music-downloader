@@ -21,7 +21,6 @@ import (
 const (
 	UserAgent             = "Yandex-Music-API"
 	DefaultRequestTimeout = 30 * time.Second
-	DefaultBufferSize     = 1024 * 1024
 )
 
 type HttpClient struct {
@@ -125,24 +124,13 @@ func (c *HttpClient) Get(url string) ([]byte, error) {
 }
 
 func (c *HttpClient) GetWithContext(reqCtx RequestLogContext, url string) ([]byte, error) {
-	return c.sendRequest(reqCtx, http.MethodGet, url, nil)
+	return c.sendRequestWithHeaders(reqCtx, http.MethodGet, url, nil, nil)
 }
 
 func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url string, headers map[string]string) ([]byte, error) {
 	return c.sendRequestWithHeaders(reqCtx, http.MethodGet, url, nil, headers)
 }
 
-func (c *HttpClient) Post(url string, data []byte) ([]byte, error) {
-	return c.PostWithContext(RequestLogContext{}, url, data)
-}
-
-func (c *HttpClient) PostWithContext(reqCtx RequestLogContext, url string, data []byte) ([]byte, error) {
-	return c.sendRequest(reqCtx, http.MethodPost, url, data)
-}
-
-func (c *HttpClient) sendRequest(reqCtx RequestLogContext, method, url string, data []byte) ([]byte, error) {
-	return c.sendRequestWithHeaders(reqCtx, method, url, data, nil)
-}
 
 func (c *HttpClient) sendRequestWithHeaders(reqCtx RequestLogContext, method, url string, data []byte, extraHeaders map[string]string) ([]byte, error) {
 	ctx, cancel := withOptionalTimeout(c.baseContext(), c.requestTimeout)
@@ -235,9 +223,6 @@ func (c *HttpClient) createRequest(ctx context.Context, method, url string, data
 	return req, nil
 }
 
-func (c *HttpClient) DownloadFile(url, filepath string) error {
-	return c.DownloadFileWithContext(RequestLogContext{}, url, filepath)
-}
 
 func (c *HttpClient) DownloadBytesWithContext(reqCtx RequestLogContext, url string) ([]byte, error) {
 	ctx, cancel := withOptionalTimeout(c.baseContext(), c.downloadTimeout)
@@ -299,8 +284,8 @@ func (c *HttpClient) DownloadToWriterWithContext(reqCtx RequestLogContext, url s
 	return c.downloadResponseToWriter(reqCtx, url, writer, "")
 }
 
-func (c *HttpClient) DownloadFileWithContext(reqCtx RequestLogContext, url, filepath string) error {
-	out, err := c.createTempDownloadFile(filepath)
+func (c *HttpClient) DownloadFileWithContext(reqCtx RequestLogContext, url, destination string) error {
+	out, err := os.CreateTemp(filepath.Dir(destination), filepath.Base(destination)+".*.part")
 	if err != nil {
 		return fmt.Errorf("error creating file: %w", err)
 	}
@@ -315,24 +300,22 @@ func (c *HttpClient) DownloadFileWithContext(reqCtx RequestLogContext, url, file
 		}
 	}()
 
-	written, err := c.downloadResponseToWriter(reqCtx, url, out, filepath)
-	if err != nil {
+	if _, err := c.downloadResponseToWriter(reqCtx, url, out, destination); err != nil {
 		return err
 	}
-	_ = written
 
 	if err := out.Close(); err != nil {
 		c.logRequest(slog.LevelError, reqCtx, "download file save failed", http.MethodGet, url,
-			"destination", filepath,
+			"destination", destination,
 			"error", err,
 		)
 		return fmt.Errorf("error closing temp file: %w", err)
 	}
 	out = nil
 
-	if err := os.Rename(tempPath, filepath); err != nil {
+	if err := os.Rename(tempPath, destination); err != nil {
 		c.logRequest(slog.LevelError, reqCtx, "download file save failed", http.MethodGet, url,
-			"destination", filepath,
+			"destination", destination,
 			"error", err,
 		)
 		return fmt.Errorf("error renaming temp file: %w", err)
@@ -340,6 +323,14 @@ func (c *HttpClient) DownloadFileWithContext(reqCtx RequestLogContext, url, file
 
 	cleanupTempFile = false
 	return nil
+}
+
+// prefixDestination puts the destination attribute first when a file target is set.
+func prefixDestination(destination string, args []any) []any {
+	if destination == "" {
+		return args
+	}
+	return append([]any{"destination", destination}, args...)
 }
 
 func (c *HttpClient) downloadResponseToWriter(reqCtx RequestLogContext, url string, writer io.Writer, destination string) (int64, error) {
@@ -357,10 +348,7 @@ func (c *HttpClient) downloadResponseToWriter(reqCtx RequestLogContext, url stri
 	}
 
 	startedAt := time.Now()
-	startArgs := []any{"headers", SanitizeHeaders(req.Header)}
-	if destination != "" {
-		startArgs = append([]any{"destination", destination}, startArgs...)
-	}
+	startArgs := prefixDestination(destination, []any{"headers", SanitizeHeaders(req.Header)})
 	c.logRequest(slog.LevelInfo, reqCtx, "download request started", http.MethodGet, url, startArgs...)
 
 	resp, err := c.httpClient.Do(req)
@@ -379,29 +367,25 @@ func (c *HttpClient) downloadResponseToWriter(reqCtx RequestLogContext, url stri
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		badArgs := []any{
+		badArgs := prefixDestination(destination, []any{
 			"status_code", resp.StatusCode,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
 			"response_bytes", len(body),
 			"response_preview", responsePreview(resp.Header.Get("Content-Type"), body),
-		}
-		if destination != "" {
-			badArgs = append([]any{"destination", destination}, badArgs...)
-		}
+		})
 		c.logRequest(slog.LevelError, reqCtx, "download request finished with bad status", http.MethodGet, url, badArgs...)
 		return 0, fmt.Errorf("failed to download file: status code %d", resp.StatusCode)
 	}
 
-	buf := make([]byte, DefaultBufferSize)
+	buf := make([]byte, 1024*1024)
 	written, err := io.CopyBuffer(writer, resp.Body, buf)
 	if err != nil {
-		copyArgs := []any{
+		copyArgs := prefixDestination(destination, []any{
 			"status_code", resp.StatusCode,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
 			"error", err,
-		}
+		})
 		if destination != "" {
-			copyArgs = append([]any{"destination", destination}, copyArgs...)
 			c.logRequest(slog.LevelError, reqCtx, "download file save failed", http.MethodGet, url, copyArgs...)
 		} else {
 			c.logRequest(slog.LevelError, reqCtx, "download response copy failed", http.MethodGet, url, copyArgs...)
@@ -409,14 +393,11 @@ func (c *HttpClient) downloadResponseToWriter(reqCtx RequestLogContext, url stri
 		return written, fmt.Errorf("error writing to file: %w", err)
 	}
 
-	finishArgs := []any{
+	finishArgs := prefixDestination(destination, []any{
 		"status_code", resp.StatusCode,
 		"duration_ms", time.Since(startedAt).Milliseconds(),
 		"response_bytes", written,
-	}
-	if destination != "" {
-		finishArgs = append([]any{"destination", destination}, finishArgs...)
-	}
+	})
 	c.logRequest(slog.LevelInfo, reqCtx, "download request finished", http.MethodGet, url, finishArgs...)
 
 	return written, nil
@@ -466,11 +447,6 @@ func (c *HttpClient) logRequest(level slog.Level, reqCtx RequestLogContext, msg,
 	c.logger.LogRequest(level, reqCtx, msg, attrs...)
 }
 
-func (c *HttpClient) createTempDownloadFile(destinationPath string) (*os.File, error) {
-	dir := filepath.Dir(destinationPath)
-	pattern := filepath.Base(destinationPath) + ".*.part"
-	return os.CreateTemp(dir, pattern)
-}
 
 func responsePreview(contentType string, body []byte) string {
 	if len(body) == 0 {

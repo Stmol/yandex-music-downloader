@@ -41,62 +41,54 @@ type Ref struct {
 }
 
 func Parse(input string) (*Ref, error) {
-	ref := parseRef(input)
-	if ref == nil {
-		return nil, fmt.Errorf("invalid URL")
-	}
-	return ref, nil
-}
-
-func parseRef(input string) *Ref {
 	if matches := trackPattern.FindStringSubmatch(input); matches != nil {
 		return &Ref{
 			Kind:    KindTrack,
 			TrackID: matches[2],
-		}
+		}, nil
 	}
 	if matches := albumPattern.FindStringSubmatch(input); matches != nil {
 		return &Ref{
 			Kind:    KindAlbum,
 			AlbumID: matches[1],
-		}
+		}, nil
 	}
 	if matches := playlistPattern.FindStringSubmatch(input); matches != nil {
 		return &Ref{
 			Kind:       KindLegacyPlaylist,
 			PlaylistID: matches[2],
 			Username:   matches[1],
-		}
+		}, nil
 	}
 	if matches := playlistUUIDPattern.FindStringSubmatch(input); matches != nil {
 		playlistID := matches[1]
 		uuidPart := playlistID
 		if prefix, rest, found := strings.Cut(playlistID, "."); found {
 			if len(prefix) != 2 {
-				return nil
+				return nil, fmt.Errorf("invalid URL")
 			}
 			uuidPart = rest
 		}
 		if _, err := uuid.Parse(uuidPart); err != nil {
-			return nil
+			return nil, fmt.Errorf("invalid URL")
 		}
 
 		return &Ref{
 			Kind:         KindPlaylistUUID,
 			PlaylistUUID: playlistID,
-		}
+		}, nil
 	}
 	if matches := chartPattern.FindStringSubmatch(input); matches != nil {
 		return &Ref{
 			Kind:   KindChart,
 			Region: matches[1],
-		}
+		}, nil
 	}
 	if matches := artistPattern.FindStringSubmatch(input); matches != nil {
 		return &Ref{
 			Kind:     KindArtist,
 			ArtistID: matches[1],
-		}
+		}, nil
 	}
-	return nil
+	return nil, fmt.Errorf("invalid URL")
 }

@@ -124,10 +124,6 @@ func (m *SourceModel) handleURL(ref *source.Ref) tea.Cmd {
 	}
 }
 
-func (m SourceModel) View() tea.View {
-	return tea.NewView(m.render())
-}
-
 func (m SourceModel) render() string {
 	s := renderScreenHeader("SOURCE", "Paste a Yandex Music link") + "\n\n"
 	s += sectionLabelStyle.Render("SUPPORTED SOURCES") + "\n"

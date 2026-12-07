@@ -49,41 +49,12 @@ func TestHandleOutputDirErrorKeepsFileExitCode(t *testing.T) {
 	}
 }
 
-func TestConsumeDownloadEventsEmitHelperKeepsOrder(t *testing.T) {
-	tracks := []model.Track{
-		{Title: "First", Artists: []model.Artist{{Name: "One"}}},
-		{Title: "Second", Artists: []model.Artist{{Name: "Two"}}},
-	}
-	events := make(chan batch.Event, 3)
-	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusDownloading}
-	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusDone, Format: batch.ContainerMP3}
-	events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone, Format: batch.ContainerFLAC}
-	close(events)
-
-	var stdout bytes.Buffer
-	summary, interrupted := consumeDownloadEvents(&stdout, events, nil, nil, nil, nil)
-
-	if interrupted {
-		t.Fatal("expected interrupted = false")
-	}
-	if summary != (batchSummary{downloaded: 2}) {
-		t.Fatalf("unexpected summary: %#v", summary)
-	}
-	if got, want := stdout.String(), strings.Join([]string{
-		"[downloading] Two — Second",
-		"[done] Two — Second",
-		"[done] One — First",
-	}, "\n")+"\n"; got != want {
-		t.Fatalf("stdout = %q, want %q", got, want)
-	}
-}
-
 func TestFormatBatchEventAndSummary(t *testing.T) {
 	track := model.Track{
 		Title:   "Track",
 		Artists: []model.Artist{{Name: "Artist"}},
 	}
-	event := batch.Event{Index: 2, Track: track, Status: batch.StatusDone, Format: batch.ContainerM4A}
+	event := batch.Event{Index: 2, Track: track, Status: batch.StatusDone}
 	tests := []struct {
 		event batch.Event
 		want  string
@@ -117,12 +88,12 @@ func TestConsumeDownloadEventsWritesEventsAsTheyArrive(t *testing.T) {
 	}
 	events := make(chan batch.Event, 3)
 	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusDownloading}
-	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusDone, Format: batch.ContainerMP3}
-	events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone, Format: batch.ContainerFLAC}
+	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusDone}
+	events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone}
 	close(events)
 
 	var stdout bytes.Buffer
-	summary, interrupted := consumeDownloadEvents(&stdout, events, nil, nil, nil, nil)
+	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, nil, nil, nil, nil, nil)
 
 	if interrupted {
 		t.Fatal("expected interrupted = false")
@@ -149,16 +120,16 @@ func TestConsumeDownloadEventsDrainsAllEventsWithoutInterrupt(t *testing.T) {
 		{Title: "Third", Artists: []model.Artist{{Name: "Three"}}},
 	}
 	events := make(chan batch.Event, 3)
-	events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone, Format: batch.ContainerMP3}
+	events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone}
 	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusSkipped, Reason: "duplicate"}
 	events <- batch.Event{Index: 3, Track: tracks[2], Status: batch.StatusError, Reason: "access denied"}
 	close(events)
 
 	var stdout bytes.Buffer
 	cancelCalled := false
-	summary, interrupted := consumeDownloadEvents(&stdout, events, make(chan struct{}), nil, func() {
+	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, make(chan struct{}), nil, func() {
 		cancelCalled = true
-	}, nil)
+	}, nil, nil)
 
 	if interrupted {
 		t.Fatal("expected interrupted = false")
@@ -185,15 +156,15 @@ func TestConsumeDownloadEventsCallsCancelAndDrainsOnInterrupt(t *testing.T) {
 	go func() {
 		events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDownloading}
 		close(interrupt)
-		events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone, Format: batch.ContainerMP3}
+		events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone}
 		close(events)
 	}()
 
 	var stdout bytes.Buffer
 	cancelCalled := false
-	summary, interrupted := consumeDownloadEvents(&stdout, events, interrupt, nil, func() {
+	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, interrupt, nil, func() {
 		cancelCalled = true
-	}, nil)
+	}, nil, nil)
 
 	if !interrupted {
 		t.Fatal("expected interrupted = true")
@@ -277,13 +248,14 @@ func TestConsumeDownloadEventsGracefulInterruptDrainsStartedDownload(t *testing.
 	var stdout bytes.Buffer
 
 	go func() {
-		summary, interrupted := consumeDownloadEvents(
+		summary, interrupted := consumeDownloadEventsWithFlush(
 			&stdout,
 			events,
 			firstInterrupt,
 			forceInterrupt,
 			func() { stopSchedulingCalled <- struct{}{} },
 			func() { forceCancelCalled <- struct{}{} },
+			nil,
 		)
 		resultCh <- consumeResult{summary: summary, interrupted: interrupted}
 	}()
@@ -292,7 +264,7 @@ func TestConsumeDownloadEventsGracefulInterruptDrainsStartedDownload(t *testing.
 	close(firstInterrupt)
 	waitForSignalStage(t, stopSchedulingCalled, "stop scheduling callback")
 	assertSignalStagePending(t, forceCancelCalled, "force cancel callback")
-	events <- batch.Event{Index: 1, Track: track, Status: batch.StatusDone, Format: batch.ContainerMP3}
+	events <- batch.Event{Index: 1, Track: track, Status: batch.StatusDone}
 	close(events)
 
 	result := waitForConsumeResult(t, resultCh)
@@ -320,13 +292,14 @@ func TestConsumeDownloadEventsForceInterruptCancelsOnlyInFlightRequests(t *testi
 	resultCh := make(chan consumeResult, 1)
 
 	go func() {
-		summary, interrupted := consumeDownloadEvents(
+		summary, interrupted := consumeDownloadEventsWithFlush(
 			&bytes.Buffer{},
 			events,
 			firstInterrupt,
 			forceInterrupt,
 			func() { stopSchedulingCalled <- struct{}{} },
 			func() { forceCancelCalled <- struct{}{} },
+			nil,
 		)
 		resultCh <- consumeResult{summary: summary, interrupted: interrupted}
 	}()
@@ -413,12 +386,13 @@ func TestConsumeDownloadEventsPreservesSummaryWhileDrainingAfterInterrupt(t *tes
 	close(events)
 
 	var stdout bytes.Buffer
-	summary, interrupted := consumeDownloadEvents(
+	summary, interrupted := consumeDownloadEventsWithFlush(
 		&stdout,
 		events,
 		firstInterrupt,
 		nil,
 		func() {},
+		nil,
 		nil,
 	)
 

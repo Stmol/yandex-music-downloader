@@ -45,9 +45,9 @@ func TestInterruptSignalsRouteFirstAndSecondSIGINTAndSIGTERM(t *testing.T) {
 func TestInterruptSignalsStopIsIdempotent(t *testing.T) {
 	signalCh := make(chan os.Signal, 2)
 	var unregisterCalls atomic.Int32
-	interrupts := routeInterruptSignals(signalCh, func() {
+	interrupts := routeInterruptSignalsWithBeforeRoute(signalCh, func() {
 		unregisterCalls.Add(1)
-	})
+	}, nil)
 
 	interrupts.stop()
 	interrupts.stop()
@@ -59,9 +59,9 @@ func TestInterruptSignalsStopIsIdempotent(t *testing.T) {
 func TestInterruptSignalsFlushKeepsRouterRegisteredAndRunning(t *testing.T) {
 	signalCh := make(chan os.Signal, 1)
 	var unregisterCalls atomic.Int32
-	interrupts := routeInterruptSignals(signalCh, func() {
+	interrupts := routeInterruptSignalsWithBeforeRoute(signalCh, func() {
 		unregisterCalls.Add(1)
-	})
+	}, nil)
 	t.Cleanup(interrupts.stop)
 
 	interrupts.flush()

@@ -43,46 +43,45 @@ func TestBuildCoverURLReturnsEmptyWithoutCover(t *testing.T) {
 	assert.Empty(t, buildCoverURL(model.Track{}))
 }
 
-func TestDownloadCoverFailureIsReturnedForCallerToIgnore(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer server.Close()
+// downloadCover runs startCoverDownload for a track with the given cover
+// download handler and options, and returns the cover download result. A nil
+// handler leaves the track pointing at example.test without a local server.
+func downloadCover(t *testing.T, title string, handler http.HandlerFunc, options DownloadOptions, prepare func(audioPath string)) coverDownloadResult {
+	t.Helper()
 
-	client := NewClient(utils.NewHttpClient())
-	track := model.Track{
-		ID:       model.FlexibleID("1"),
-		Title:    "No Cover",
-		CoverURI: server.URL + "/%%",
+	audioPath := filepath.Join(t.TempDir(), "track.mp3")
+	if prepare != nil {
+		prepare(audioPath)
 	}
 
-	ch := client.startCoverDownload(track, filepath.Join(t.TempDir(), "track.mp3"), DownloadOptions{})
-	result := <-ch
+	track := model.Track{ID: model.FlexibleID("1"), Title: title, CoverURI: "https://example.test/%%"}
+	if handler != nil {
+		server := httptest.NewServer(handler)
+		t.Cleanup(server.Close)
+		track.CoverURI = server.URL + "/%%"
+	}
+
+	return <-NewClient(utils.NewHttpClient()).startCoverDownload(track, audioPath, options)
+}
+
+func TestDownloadCoverFailureIsReturnedForCallerToIgnore(t *testing.T) {
+	result := downloadCover(t, "No Cover", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}, DownloadOptions{}, nil)
 
 	assert.Empty(t, result.filename)
 	assert.Error(t, result.err)
 }
 
 func TestDownloadCoverReplacesStaleCoverFile(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var coverPath string
+	result := downloadCover(t, "Fresh Cover", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("fresh cover"))
-	}))
-	defer server.Close()
-
-	client := NewClient(utils.NewHttpClient())
-	audioPath := filepath.Join(t.TempDir(), "track.mp3")
-	coverPath := buildCoverFilename(audioPath)
-	require.NoError(t, os.WriteFile(coverPath, []byte("stale cover"), 0644))
-
-	track := model.Track{
-		ID:       model.FlexibleID("1"),
-		Title:    "Fresh Cover",
-		CoverURI: server.URL + "/%%",
-	}
-
-	ch := client.startCoverDownload(track, audioPath, DownloadOptions{})
-	result := <-ch
+	}, DownloadOptions{}, func(audioPath string) {
+		coverPath = buildCoverFilename(audioPath)
+		require.NoError(t, os.WriteFile(coverPath, []byte("stale cover"), 0644))
+	})
 
 	require.NoError(t, result.err)
 	assert.Equal(t, coverPath, result.filename)
@@ -92,15 +91,7 @@ func TestDownloadCoverReplacesStaleCoverFile(t *testing.T) {
 }
 
 func TestDownloadCoverSkipReturnsNoError(t *testing.T) {
-	client := NewClient(utils.NewHttpClient())
-	track := model.Track{
-		ID:       model.FlexibleID("1"),
-		Title:    "Skip Cover",
-		CoverURI: "https://example.test/%%",
-	}
-
-	ch := client.startCoverDownload(track, filepath.Join(t.TempDir(), "track.mp3"), DownloadOptions{SkipCover: true})
-	result := <-ch
+	result := downloadCover(t, "Skip Cover", nil, DownloadOptions{SkipCover: true}, nil)
 
 	assert.Empty(t, result.filename)
 	require.NoError(t, result.err)

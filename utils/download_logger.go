@@ -15,7 +15,6 @@ import (
 
 const (
 	DefaultDownloadLogPath = "dl_logs.txt"
-	publicTrackBaseURL     = "https://music.yandex.ru/track"
 )
 
 type DownloadLogger struct {
@@ -87,20 +86,16 @@ func NewTrackLogContext(track model.Track) TrackLogContext {
 		title = strings.TrimSpace(title + " - " + artists)
 	}
 
+	trackURL := ""
+	if id := strings.TrimSpace(track.ID.String()); id != "" {
+		trackURL = "https://music.yandex.ru/track/" + id
+	}
+
 	return TrackLogContext{
 		ID:    track.ID.String(),
 		Title: title,
-		URL:   BuildTrackURL(track.ID.String()),
+		URL:   trackURL,
 	}
-}
-
-func BuildTrackURL(trackID string) string {
-	trackID = strings.TrimSpace(trackID)
-	if trackID == "" {
-		return ""
-	}
-
-	return publicTrackBaseURL + "/" + trackID
 }
 
 func (l *DownloadLogger) Path() string {
@@ -133,29 +128,27 @@ func (l *DownloadLogger) Close() error {
 }
 
 func (l *DownloadLogger) Info(msg string, args ...any) {
-	l.log(context.Background(), slog.LevelInfo, msg, args...)
+	l.log(slog.LevelInfo, msg, args...)
 }
 
 func (l *DownloadLogger) Error(msg string, args ...any) {
-	l.log(context.Background(), slog.LevelError, msg, args...)
+	l.log(slog.LevelError, msg, args...)
 }
 
 func (l *DownloadLogger) LogTrack(level slog.Level, track TrackLogContext, msg string, args ...any) {
-	attrs := append(track.Attrs(), args...)
-	l.log(context.Background(), level, msg, attrs...)
+	l.log(level, msg, append(track.Attrs(), args...)...)
 }
 
 func (l *DownloadLogger) LogRequest(level slog.Level, reqCtx RequestLogContext, msg string, args ...any) {
-	attrs := append(reqCtx.Attrs(), args...)
-	l.log(context.Background(), level, msg, attrs...)
+	l.log(level, msg, append(reqCtx.Attrs(), args...)...)
 }
 
-func (l *DownloadLogger) log(ctx context.Context, level slog.Level, msg string, args ...any) {
+func (l *DownloadLogger) log(level slog.Level, msg string, args ...any) {
 	if l == nil || l.logger == nil {
 		return
 	}
 
-	l.logger.Log(ctx, level, msg, args...)
+	l.logger.Log(context.Background(), level, msg, args...)
 }
 
 func (t TrackLogContext) Attrs() []any {
