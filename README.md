@@ -5,9 +5,9 @@ Download tracks, albums, artist discographies, playlists, and charts from Yandex
 [Quick start](#quick-start) · [Keyboard shortcuts](#keyboard-shortcuts) · [Command-line downloads](#command-line-downloads) · [Scripts and agents](#json-lines) · [Settings](#settings)
 
 <div align="center">
-  <img src="assets/img_download_in_progress.png" title="Download queue" alt="YAMDL terminal showing track statuses, download progress, and keyboard controls" width="100%" />
+  <img src="assets/img_download_in_progress.png" alt="YAMDL v1.17 downloading two FLAC tracks in source order. Four tracks are queued and four have finished." width="100%" />
   <br />
-  <em>Queue in an earlier release. See the <a href="#keyboard-shortcuts">current shortcuts</a> below.</em>
+  <em>Ten selected tracks with <code>--concurrency 2</code>. The other tracks stay ready or are skipped as duplicates.</em>
 </div>
 
 ⚠️ This is an unofficial application and is not affiliated with Yandex or its services.
@@ -42,6 +42,23 @@ On macOS and Linux, run `chmod +x yamdl` once. On Windows, use `.\yamdl.exe` in 
 2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL and press `Enter`.
 3. Move with `↑` and `↓`. Press `Space` to mark a track, then `s` to download your selection. To download the whole list, press uppercase `D`.
 4. Look in `./downloads` under the directory where you started YAMDL.
+
+<details>
+<summary>First launch in pictures</summary>
+
+Enter your token and choose whether to save it for the next launch.
+
+![YAMDL token prompt with an empty input field](assets/img_insert_token.png)
+
+![YAMDL asking whether to save the validated token to token.txt](assets/img_save_token.png)
+
+Copy a link in Yandex Music and paste it into the source screen.
+
+<img src="assets/img_copy_link.png" alt="Share and Copy link in Yandex Music" width="350" />
+
+![YAMDL source screen showing supported links and a pasted album URL](assets/img_paste_link.png)
+
+</details>
 
 | Task | Command |
 | --- | --- |
@@ -112,13 +129,19 @@ Use these keys in the track list. While typing a filter, press `Enter` to apply 
 
 ### Download a selection
 
-To find live versions in a playlist, start with no marks, press `/`, type `live`, press `Enter`, then `a`. The title filter uses fuzzy matching, so review the matches and press `Space` to unmark unwanted tracks. Press `Esc` to see the whole list and check the selected count in the header before pressing `s`.
+This example uses a playlist of fictional tracks. Start with no marks, press `o` once to switch from title to source order, then `2` for FLAC. To find live versions, press `/`, type `live`, press `Enter`, then `a`. The title filter uses fuzzy matching, so review the matches and press `Space` to unmark unwanted tracks.
+
+![Both matching Live tracks marked with a check before the track number](assets/img_filtered_tracks.png)
+
+Press `Esc` to clear the filter. Both tracks stay marked. We marked eight more tracks with `Space` for a total of ten. Check the selected count in the header, then press `s`.
+
+![Ten tracks marked in the full list, with By source and FLAC selected](assets/img_ready_to_download.png)
 
 Filtering, hiding duplicates, and changing the sort order preserve your marks. The next run uses the displayed order. Changing the order while downloading leaves the active queue intact.
 
 ### Read the queue
 
-Starting a download with `s` or `D` clears the marks. With four tracks selected and `--concurrency 1`, pressing `s` starts one track and the other three show `Queued`. The progress bar covers the current run.
+Starting a download with `s` or `D` clears the marks. In the [opening screenshot](#yandex-music-downloader), four of the ten selected tracks have finished, two are downloading, and four show `Queued`. The progress bar covers just those ten tracks.
 
 | Status | Meaning |
 | --- | --- |
@@ -139,15 +162,24 @@ After the run stops, choose the action that matches the problem.
 - **Cancelled run** — unfinished tracks return to `Ready`. Select them again to restart.
 
 <details>
-<summary>Walkthrough screenshots from an earlier version</summary>
+<summary>Retry two failed tracks with <code>r</code></summary>
 
-![Enter an OAuth token](assets/img_insert_token.png)
-![Choose whether to save the token](assets/img_save_token.png)
-<img src="assets/img_copy_link.png" alt="Copy a Yandex Music link" width="350" />
+Eight of the ten selected tracks finished. Move to a failed row to see the error above the list.
 
-![Paste the source URL](assets/img_paste_link.png)
-![Review the track list](assets/img_ready_to_download.png)
-![Review completed downloads](assets/img_download_complete.png)
+![Tracks 10 and 13 show Error and the shortcut bar offers retry failed (2)](assets/img_retry_failed.png)
+
+Press `r` once. When both retries succeed, the header shows `10 done` and `0 errors`.
+
+![All ten selected tracks saved as FLAC after retrying the two failures](assets/img_download_complete.png)
+
+</details>
+
+<details>
+<summary>Check for missing files with <code>Shift+R</code></summary>
+
+Here we moved one of the two live recordings out of the download directory and pressed `Shift+R`. Only the missing track returned to `Ready`. Press `Space` on that row and then `s` to download it again.
+
+![The filtered list after refreshing files. The first live recording is Ready and the second still shows a FLAC check mark.](assets/img_refresh_files.png)
 
 </details>
 
