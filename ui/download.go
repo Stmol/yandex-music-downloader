@@ -1392,14 +1392,9 @@ func renderActionBar(m DownloadModel) string {
 	if m.isFiltering() {
 		return m.renderDownloadHelp(width)
 	}
-	order := "By title"
-	if m.bySource {
-		order = "By source"
-	}
 	formatRow := lipgloss.JoinHorizontal(lipgloss.Center,
 		renderFormatSegment(m, viewFormatMP3, ya.AudioFormatMP3, "MP3", "1"),
 		renderFormatSegment(m, viewFormatFLAC, ya.AudioFormatFLAC, "FLAC", "2"),
-		m.theme.renderControl(downloadKeys.Order.Help().Key+" "+order, false, false, true),
 	)
 	actionRow := lipgloss.JoinHorizontal(lipgloss.Center,
 		renderActionControl(m, viewDownloadButton, "Download all", "D"),

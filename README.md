@@ -177,7 +177,7 @@ Key | Action
 `↑` / `↓` or `k` / `j` | Move between tracks
 `←` / `→` or `Page Up` / `Page Down` | Change pages. `f` also advances
 `/` → `Enter` → `Esc` | Type, apply and clear a title, version or artist filter
-`o` | Toggle title (default) and source order
+`o` | Toggle title (default) and source order. The bottom hints show the current order
 `t` | Show or hide duplicates
 
 #### Selection

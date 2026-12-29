@@ -1,14 +1,42 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 	"ya-music/ya/model"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestOrderHintBelowActions(t *testing.T) {
+	for _, width := range []int{36, 41, 57, 120} {
+		m := NewDownloadModel(nil)
+		addReadyTracks(&m, 20)
+		m.Resize(width, 24)
+		for _, focus := range []focusable{viewList, viewFormatMP3} {
+			height := m.trackList.Height()
+			for _, order := range []string{"o By title", "o By source"} {
+				view := ansi.Strip(m.render())
+				controls, hints, ok := strings.Cut(view, "? help")
+				require.True(t, ok, view)
+				require.Contains(t, controls, "MP3")
+				require.Contains(t, controls, "FLAC")
+				require.NotContains(t, controls, order)
+				require.Contains(t, hints, order)
+				require.Equal(t, focus, m.focusedView)
+				require.Equal(t, height, m.trackList.Height())
+				require.LessOrEqual(t, lipgloss.Width(view), width)
+				require.Equal(t, 24, lipgloss.Height(view))
+				m, _ = m.Update(keyText("o"))
+			}
+			m, _ = m.Update(keyCode(tea.KeyTab))
+		}
+	}
+}
 
 func TestTrackOrderPreservesOccurrencesAndCursor(t *testing.T) {
 	m := NewDownloadModel(nil)

@@ -14,11 +14,16 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 	if m.isFiltering() {
 		return m.help.ShortHelpView([]key.Binding{keys.AcceptWhileFiltering, keys.CancelWhileFiltering})
 	}
-	// The action row already shows q, format, order, download and back.
-	more, tab := downloadKeys.Help, downloadKeys.Next
+	// The action row already shows q, format, download and back.
+	more, tab, order := downloadKeys.Help, downloadKeys.Next, downloadKeys.Order
 	more.SetHelp("?", "help")
 	tab.SetHelp("tab", "controls")
-	hints := []key.Binding{more}
+	// Keep both labels the same width so toggling order never repaginates the list.
+	order.SetHelp("o", "By title ")
+	if m.bySource {
+		order.SetHelp("o", "By source")
+	}
+	hints := []key.Binding{more, order}
 	if !m.isDownloading && m.errorCount > 0 {
 		retry := downloadKeys.RetryFailed
 		retry.SetHelp("r", fmt.Sprintf("retry failed (%d)", m.errorCount))
