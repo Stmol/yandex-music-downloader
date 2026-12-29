@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"ya-music/utils"
 
@@ -46,11 +48,40 @@ func (m DownloadModel) hasDetails() bool {
 func (m DownloadModel) detailContent() string {
 	var lines []string
 	if item, ok := m.trackList.SelectedItem().(TrackListItem); ok && item.track != nil {
-		lines = append(lines,
-			"Title: "+queueText(item.track.FullTitle()),
-			"Artist: "+queueText(item.track.ArtistsString()),
-			"Status: "+item.statusLabel(),
-		)
+		track := item.track
+		field := func(label, value string) {
+			if text := strings.TrimSpace(queueText(value)); text != "" {
+				lines = append(lines, label+": "+text)
+			}
+		}
+		field("Title", track.FullTitle())
+		field("Artist", track.ArtistsString())
+		lines = append(lines, "Status: "+item.statusLabel())
+		year := track.MetaData.Year
+		if len(track.Albums) > 0 {
+			album := track.Albums[0]
+			field("Album", album.Title)
+			if album.Year > 0 {
+				year = album.Year
+			} else if date := strings.TrimSpace(album.ReleaseDate); len(date) >= 4 {
+				if y, err := strconv.Atoi(date[:4]); err == nil && y > 0 {
+					year = y
+				}
+			}
+			field("Genre", album.Genre)
+			var position []string
+			pos := album.TrackPosition
+			if pos.Volume > 0 {
+				position = append(position, fmt.Sprintf("Disc %d", pos.Volume))
+			}
+			if pos.Index > 0 {
+				position = append(position, fmt.Sprintf("Track %d", pos.Index))
+			}
+			field("Position", strings.Join(position, " · "))
+		}
+		if year > 0 {
+			field("Year", strconv.Itoa(year))
+		}
 		for _, row := range m.tracksProgress {
 			if row.uid != item.uid {
 				continue
@@ -91,10 +122,12 @@ func (m *DownloadModel) resizeDetails() {
 		height--
 	}
 	if m.detailsBesideList() {
-		width = min(width-65, width*2/5)
+		panelWidth := min(width-65, width*2/5)
 		frame := m.trackListStyle()
-		m.trackList.SetWidth(m.windowWidth - width - 1 - frame.GetHorizontalFrameSize())
-		m.trackList.SetHeight(max(1, height+1-frame.GetVerticalFrameSize()-lipgloss.Height(m.headerBlock())))
+		width = panelWidth - frame.GetHorizontalFrameSize()
+		height -= lipgloss.Height(m.headerBlock()) + frame.GetVerticalFrameSize()
+		m.trackList.SetWidth(m.windowWidth - panelWidth - 1 - frame.GetHorizontalFrameSize())
+		m.trackList.SetHeight(height + 1) // The panel has a pinned heading.
 	}
 	bottom := !m.detailsPage.AtTop() && m.detailsPage.AtBottom()
 	m.detailsPage.SetWidth(width)
@@ -106,11 +139,15 @@ func (m *DownloadModel) resizeDetails() {
 }
 
 func (m DownloadModel) renderDetails() string {
-	title := m.theme.accent.Bold(true).Render("Track details")
+	heading := "Queue details"
+	if m.trackList.SelectedItem() != nil {
+		heading = fmt.Sprintf("Track details · %02d / %d", m.trackList.Index()+1, len(m.trackList.VisibleItems()))
+	}
+	title := m.theme.active.Render(ansi.Truncate(heading, m.detailsPage.Width(), "…"))
 	view := title + "\n" + m.detailsPage.View()
 	if m.detailsBesideList() {
-		list := m.headerBlock() + "\n" + m.renderTrackList()
-		view = lipgloss.JoinHorizontal(lipgloss.Top, list, " ", view)
+		panel := m.trackListStyle().BorderForeground(m.theme.accent.GetForeground()).Render(view)
+		view = m.headerBlock() + "\n" + lipgloss.JoinHorizontal(lipgloss.Top, m.renderTrackList(), " ", panel)
 	}
 	if m.showProgress() {
 		view += "\n" + m.renderProgress()

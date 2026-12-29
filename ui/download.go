@@ -748,8 +748,15 @@ func (m DownloadModel) fixedDownloadHeight(header, bar string) int {
 	return height
 }
 
+func (m DownloadModel) queueWidth() int {
+	if m.showDetails && m.detailsBesideList() {
+		return m.windowWidth
+	}
+	return m.trackList.Width()
+}
+
 func (m DownloadModel) headerBlock() string {
-	width := m.trackList.Width()
+	width := m.queueWidth()
 	header := m.renderQueueHeader()
 	if m.skippedAlbumsMsg != "" {
 		lines := maxSkippedAlbumsLines
@@ -804,11 +811,11 @@ func (m *DownloadModel) SetSkippedAlbums(skipped []source.SkippedAlbum) {
 }
 
 func (m DownloadModel) trackListStyle() lipgloss.Style {
-	if m.windowWidth < 90 || m.windowHeight < 26 {
+	if !(m.showDetails && m.detailsBesideList()) && (m.windowWidth < 90 || m.windowHeight < 26) {
 		return lipgloss.NewStyle()
 	}
 	borderColor := m.theme.divider.GetForeground()
-	if m.focusedView == viewList {
+	if m.focusedView == viewList && !m.showDetails {
 		borderColor = m.theme.accent.GetForeground()
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(borderColor).Padding(0, 1)
@@ -829,7 +836,8 @@ func (m DownloadModel) renderTrackList() string {
 	if missingRows := m.trackList.Height() - lipgloss.Height(content); missingRows > 0 {
 		content += strings.Repeat("\n ", missingRows)
 	}
-	return m.trackListStyle().Render(content)
+	frame := m.trackListStyle()
+	return frame.Width(m.trackList.Width() + frame.GetHorizontalFrameSize()).Render(content)
 }
 
 // maxSkippedAlbumsLines limits how much of the queue header the skipped-albums warning can take.
@@ -1101,7 +1109,7 @@ func (m *DownloadModel) getTrackInfo(uid string) string {
 }
 
 func (m DownloadModel) renderProgress() string {
-	width := m.trackList.Width()
+	width := m.queueWidth()
 	done, total, saved := m.sessionCompletedCount, m.sessionTotal, m.sessionSavedCount
 	active := total - done - m.queuedCount
 	stats := fmt.Sprintf("%d/%d processed · %d saved · %d active · %d queued", done, total, saved, active, m.queuedCount)
@@ -1147,7 +1155,7 @@ func completedTrackCount(tracks []*TrackProgress) int {
 }
 
 func (m DownloadModel) renderQueueHeader() string {
-	width := m.trackList.Width()
+	width := m.queueWidth()
 
 	format := strings.ToUpper(string(m.downloadOptions.FormatOrDefault()))
 	ready := m.downloadableCount - m.queuedCount

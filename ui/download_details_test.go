@@ -192,11 +192,14 @@ func TestDetailsFollowProgressAndMissingFile(t *testing.T) {
 	row.filename = filepath.Join(m.downloadDir, strings.Repeat("Путь👩‍💻", 10)+".mp3")
 	m, cmd := m.Update(DownloadProgressUpdateMsg{progress: row, completed: true})
 	require.NotNil(t, cmd)
-	m.Resize(120, 34)
-	require.Contains(t, m.render(), "1/1 processed")
-	require.LessOrEqual(t, lipgloss.Height(m.render()), 34)
-	require.LessOrEqual(t, lipgloss.Width(m.render()), 120)
-	require.Contains(t, strings.ReplaceAll(m.detailsPage.GetContent(), "\n", ""), row.filename)
+	for _, sz := range []tea.WindowSizeMsg{{Width: 105, Height: 12}, {Width: 120, Height: 34}} {
+		m.Resize(sz.Width, sz.Height)
+		view := ansi.Strip(m.render())
+		require.Contains(t, view, "1/1 processed")
+		require.Equal(t, sz.Height, lipgloss.Height(view))
+		require.LessOrEqual(t, lipgloss.Width(view), sz.Width)
+		require.Contains(t, strings.ReplaceAll(m.detailsPage.GetContent(), "\n", ""), row.filename)
+	}
 	m, _ = m.Update(DownloadEndMsg{})
 	m, cmd = m.Update(keyText("R"))
 	require.NotNil(t, cmd)
@@ -237,4 +240,48 @@ func TestDetailsDistinguishCredentialsFromNames(t *testing.T) {
 	require.Contains(t, view, "Authorization")
 	require.Contains(t, view, "Bearer of Light")
 	require.Equal(t, "Sign: Love.mp3", queueText("Sign: Love.mp3"))
+}
+
+func TestDetailsPanelLayoutAndMetadata(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "First", MetaData: model.MetaData{Year: 2001}},
+		{ID: "2", Title: "Second", Artists: []model.Artist{{Name: "Artist"}},
+			Albums: []model.Album{{
+				Title: "Album name", Genre: "Rock\nAuthorization: SECRET", Year: 2024,
+				TrackPosition: model.TrackPosition{Volume: 2, Index: 7},
+			}}},
+	})
+	m.Resize(105, 12)
+	m, _ = m.Update(keyText("i"))
+	require.Contains(t, m.detailContent(), "Year: 2001")
+	require.NotContains(t, m.detailContent(), "Album:")
+	require.NotContains(t, m.detailContent(), "Artist:")
+	m, _ = m.Update(keyText("j"))
+	for _, sz := range []tea.WindowSizeMsg{{Width: 105, Height: 12}, {Width: 36, Height: 12}, {Width: 120, Height: 34}} {
+		m, _ = m.Update(sz)
+		view := ansi.Strip(m.render())
+		require.Equal(t, sz.Height, lipgloss.Height(view))
+		require.LessOrEqual(t, lipgloss.Width(view), sz.Width)
+		require.Contains(t, view, "Track details · 02 / 2")
+		require.Contains(t, view, "Title: Second")
+		require.NotContains(t, view, "SECRET")
+		if sz.Width == 36 {
+			require.NotContains(t, view, "╭")
+			continue
+		}
+		lines := strings.Split(view, "\n")
+		require.Contains(t, lines[0], "DOWNLOAD QUEUE")
+		require.Contains(t, lines[2], "╮ ╭")
+		require.Contains(t, lines[3], "│ Track details")
+		require.Contains(t, lines[4], ">   02. Second")
+		require.Contains(t, lines[sz.Height-2], "╯ ╰")
+		for _, line := range lines[2 : sz.Height-1] {
+			require.Equal(t, sz.Width, lipgloss.Width(line), line)
+		}
+	}
+	view := ansi.Strip(m.render())
+	for _, field := range []string{"Album: Album name", "Year: 2024", "Genre: Rock", "Position: Disc 2 · Track 7"} {
+		require.Contains(t, view, field)
+	}
 }

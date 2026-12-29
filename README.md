@@ -139,7 +139,7 @@ Status | Meaning
 
 In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
 
-Press `i` to see the title, artist, status, saved or existing file path, and any download error. Details appear beside the list in wide windows and replace it in smaller ones. Use `↑` / `↓` or `k` / `j` to move between matching tracks across pages. Scroll long details with `Page Up` / `Page Down`. Press `i` again or `Esc` to close details. The current track stays selected and focus returns to the list or control you were using. Downloads continue while you read.
+Press `i` to see the title, artist, status, saved or existing file path, and any download error. When available, the panel also shows the album, year, genre, disc and track number. The number in the heading matches the row in the filtered list. Details appear beside the list in wide windows and replace it in smaller ones. Use `↑` / `↓` or `k` / `j` to move between matching tracks across pages. Scroll long details with `Page Up` / `Page Down`. Press `i` again or `Esc` to close details. The current track stays selected and focus returns to the list or control you were using. Downloads continue while you read.
 
 For artists, a red warning above the list identifies albums that failed to load. Press `i` for the full list. These albums never enter the queue, so `r` cannot retry them.
 
