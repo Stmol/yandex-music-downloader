@@ -72,12 +72,21 @@ Repeat `--link` to download several sources in one batch:
   --link https://music.yandex.ru/artist/170660
 ```
 
-YAMDL checks the account once and loads the sources in the order given before downloading any tracks. If a source fails or contains no tracks, the command reports its number and exits with code 1. An empty `--link` exits with code 2 before any network request. Repeated track IDs across sources count as duplicates in the same summary.
+For a longer list, save one URL per line in a local UTF-8 file and pass it with `--file`:
+
+```bash
+./yamdl download --token TOKEN --file links.txt
+```
+
+Choose either one or more `--link` flags or a single `--file`. Missing or mixed inputs, an empty `--link`, or an unreadable, empty, or invalid list file cause exit code 2 before any network request.
+
+YAMDL checks the account once and loads the sources in order before downloading any tracks. If a source fails or contains no tracks, the command exits with code 1 and identifies the source by its position in a list of flags or its original line number in the file. Repeated track IDs across sources count as duplicates in the same summary.
 
 Available options:
 
 - `--token <token>` is required. Provide your Yandex Music OAuth token.
-- `--link <url>` is required. Provide a Yandex Music track, album, artist, playlist, or chart URL. For an artist, an album that cannot be loaded after several retries is skipped with a warning on stderr, and the summary shows `Albums not loaded: N`.
+- `--link <url>` provides a Yandex Music track, album, artist, playlist, or chart URL. For an artist, an album that cannot be loaded after several retries is skipped with a warning on stderr, and the summary shows `Albums not loaded: N`.
+- `--file <path>` reads the same URLs from a UTF-8 file with LF or CRLF line endings. YAMDL trims surrounding whitespace and ignores blank lines.
 - `--proxy <url>` optionally routes all connections through an HTTP, HTTPS, or SOCKS5 proxy, for example `--proxy socks5://127.0.0.1:1080`. Supported forms are `http://[user:password@]host[:port]`, `https://[user:password@]host[:port]`, and `socks5://[user:password@]host[:port]`; an omitted port defaults to 80, 443, and 1080 respectively. An invalid value makes the command exit with code 2 before any request is sent. Note that credentials passed as a command-line argument are visible in `ps` output and your shell history. HTTPS proxies are verified against the system root CAs; proxies using a custom CA are not supported. To keep credentials out of the command line, set the proxy with `YAMDL_PROXY` or in the config file instead. When no proxy is set by any of these sources, the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables are honored.
 - `--format <mp3|flac>` selects MP3 or lossless download; MP3 is the default.
 - `--download-dir <directory>` selects the destination directory; `./downloads` is the default. `--output` is an alias kept for compatibility.
@@ -85,7 +94,7 @@ Available options:
 - `--skip-cover` skips downloading and embedding cover art. Text metadata is still written. Use `--skip-cover=false` to turn it off when it is enabled elsewhere.
 - `--config <file>` reads settings from another config file.
 
-`--proxy`, `--format`, `--download-dir`, `--timeout`, and `--skip-cover` are settings: they also work in the terminal UI and can come from the config file or environment variables, see [Settings](#settings). `--token` and `--link` are given on the command line only.
+`--proxy`, `--format`, `--download-dir`, `--timeout`, and `--skip-cover` are settings: they also work in the terminal UI and can come from the config file or environment variables, see [Settings](#settings). `--token`, `--link`, and `--file` are given on the command line only.
 
 During the download, each track event is appended to stdout as it happens. A track first prints `[downloading] Artist — Track title`, then a final line such as `[done] Artist — Track title` or `[already exists] Artist — Track title`. Previous lines are never cleared or overwritten. Press `Ctrl+C` to stop scheduling remaining tracks: in-flight downloads can still finish. Press `Ctrl+C` again to force-cancel their active HTTP requests. The command then prints `Interrupted: remaining tracks stayed queued` followed by the partial summary and exits with code 130.
 

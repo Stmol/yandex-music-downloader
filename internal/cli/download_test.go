@@ -205,7 +205,7 @@ func TestDownloadPreflightInterruptCancelsWaitsAndPrintsOnlyCancellation(t *test
 				returned:  make(chan struct{}),
 			}
 			firstInterrupt := make(chan struct{})
-			results := startDownloadPreflight(client, downloadOptions{links: []string{tt.link}}, firstInterrupt)
+			results := startDownloadPreflight(client, downloadOptions{links: []downloadLink{{url: tt.link}}}, firstInterrupt)
 			if got := cap(results); got != 1 {
 				t.Fatalf("preflight result channel capacity = %d, want 1", got)
 			}
@@ -576,11 +576,19 @@ func TestSafePreflightErrorPreservesDNSAndRedactsSecrets(t *testing.T) {
 }
 
 func TestDownloadMultipleLinks(t *testing.T) {
+	t.Run("flags", func(t *testing.T) {
+		checkMultipleLinks(t, "--link", " music.yandex.ru/album/3 ", "--link=music.yandex.ru/album/4")
+	})
+	t.Run("file", func(t *testing.T) {
+		path := writeInputFile(t, "links.txt", "\uFEFF music.yandex.ru/album/3 \r\n\t\n\n music.yandex.ru/album/4\t")
+		checkMultipleLinks(t, "--file", path)
+	})
+}
+
+func checkMultipleLinks(t *testing.T, args ...string) {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
-	parsed := parseDownloadOptions([]string{
-		"--token", "TOKEN", "--download-dir", t.TempDir(),
-		"--link", " music.yandex.ru/album/3 ", "--link=music.yandex.ru/album/4",
-	}, &stderr)
+	parsed := parseDownloadOptions(append([]string{"--token", "TOKEN", "--download-dir", t.TempDir()}, args...), &stderr)
 	if !parsed.proceed {
 		t.Fatal(stderr.String())
 	}
@@ -599,6 +607,21 @@ func TestDownloadMultipleLinks(t *testing.T) {
 	}
 }
 
+func TestDownloadFileReportsPhysicalLineOnResolutionFailure(t *testing.T) {
+	path := writeInputFile(t, "links.txt", "\nmusic.yandex.ru/album/3\r\n \nmusic.yandex.ru/album/5?sign=TOKEN\nmusic.yandex.ru/album/4")
+	var stdout, stderr bytes.Buffer
+	parsed := parseDownloadOptions([]string{"--token", "TOKEN", "--file=" + path}, &stderr)
+	if !parsed.proceed {
+		t.Fatal(stderr.String())
+	}
+	client := &multiLinkClient{}
+	code := runDownloadWithClient(parsed.options, client, nil, interruptSignals{}, &stdout, &stderr)
+	if code != 1 || stdout.Len() != 0 || stderr.String() != "failed to resolve source at --file line 4: request failed\n" ||
+		!slices.Equal(client.albums, []string{"3", "5"}) || len(client.downloads) != 0 {
+		t.Fatalf("exit %d, stdout %q, stderr %q, albums %v, downloads %v", code, stdout.String(), stderr.String(), client.albums, client.downloads)
+	}
+}
+
 func TestDownloadStopsAtSecondSource(t *testing.T) {
 	for _, tt := range []struct {
 		id   string
@@ -611,10 +634,10 @@ func TestDownloadStopsAtSecondSource(t *testing.T) {
 	} {
 		t.Run(tt.id, func(t *testing.T) {
 			client := &multiLinkClient{interrupt: make(chan struct{})}
-			options := downloadOptions{links: []string{
-				"music.yandex.ru/album/3",
-				"music.yandex.ru/album/" + tt.id + "?token=TOKEN",
-				"music.yandex.ru/album/7",
+			options := downloadOptions{links: []downloadLink{
+				{url: "music.yandex.ru/album/3"},
+				{url: "music.yandex.ru/album/" + tt.id + "?token=TOKEN"},
+				{url: "music.yandex.ru/album/7"},
 			}}
 			var stdout, stderr bytes.Buffer
 			code := runDownloadWithClient(options, client, nil, interruptSignals{first: client.interrupt}, &stdout, &stderr)
@@ -632,7 +655,7 @@ func TestDownloadStopsAtSecondSource(t *testing.T) {
 func TestDownloadPartialDiscographyAndRepeatedAlbum(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	client := &multiLinkClient{}
-	options := downloadOptions{links: []string{"music.yandex.ru/artist/1", "music.yandex.ru/album/3", "music.yandex.ru/album/3"}}
+	options := downloadOptions{links: []downloadLink{{url: "music.yandex.ru/artist/1"}, {url: "music.yandex.ru/album/3"}, {url: "music.yandex.ru/album/3"}}}
 	options.settings.DownloadDir = t.TempDir()
 	code := runDownloadWithClient(options, client, nil, interruptSignals{}, &stdout, &stderr)
 	if code != 0 || !strings.Contains(stdout.String(), "Finished: 2 downloaded, 3 skipped, 0 failed\nAlbums not loaded: 1\n") ||
@@ -643,7 +666,7 @@ func TestDownloadPartialDiscographyAndRepeatedAlbum(t *testing.T) {
 
 func TestDownloadSingleArtistKeepsOriginalOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	options := downloadOptions{links: []string{"music.yandex.ru/artist/1"}}
+	options := downloadOptions{links: []downloadLink{{url: "music.yandex.ru/artist/1"}}}
 	options.settings.DownloadDir = t.TempDir()
 	code := runDownloadWithClient(options, &multiLinkClient{}, nil, interruptSignals{}, &stdout, &stderr)
 	want := "[downloading] Dancing Queen\n[done] Dancing Queen\n\n" +

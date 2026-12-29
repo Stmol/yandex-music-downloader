@@ -108,7 +108,9 @@ func runDownloadWithClient(
 		}
 		skippedAlbums += len(result.SkippedAlbums)
 		for _, album := range result.SkippedAlbums {
-			if len(options.links) > 1 {
+			if line := options.links[i].line; line != 0 {
+				fmt.Fprintf(stderr, "--file line %d: ", line)
+			} else if len(options.links) > 1 {
 				fmt.Fprintf(stderr, "Source %d: ", i+1)
 			}
 			album.Err = safePreflightError(album.Err, options.token)
@@ -196,9 +198,9 @@ type downloadPreflightClient interface {
 }
 
 type downloadPreflightResult struct {
-	sources      []source.Result
-	sourceNumber int // One-based for multiple links, zero for single-link output or account validation.
-	err          error
+	sources  []source.Result
+	location string // Empty for a single --link or account validation.
+	err      error
 }
 
 func startDownloadPreflight(client downloadPreflightClient, options downloadOptions, interrupt <-chan struct{}) <-chan downloadPreflightResult {
@@ -228,11 +230,14 @@ func runDownloadPreflight(client downloadPreflightClient, options downloadOption
 		}
 
 		label := "source"
-		if len(options.links) > 1 {
-			preflight.sourceNumber = i + 1
-			label = fmt.Sprintf("source %d", i+1)
+		if link.line != 0 {
+			preflight.location = fmt.Sprintf("--file line %d", link.line)
+			label += " at " + preflight.location
+		} else if len(options.links) > 1 {
+			preflight.location = fmt.Sprintf("source %d", i+1)
+			label = preflight.location
 		}
-		result, err := source.Resolve(client, link)
+		result, err := source.Resolve(client, link.url)
 		if err != nil {
 			preflight.err = fmt.Errorf("failed to resolve %s: %w", label, safePreflightError(err, options.token))
 			return preflight
@@ -290,8 +295,8 @@ func awaitDownloadPreflight(
 		}
 	}
 	fmt.Fprint(stdout, "Interrupted: preflight cancelled")
-	if result.sourceNumber > 0 {
-		fmt.Fprintf(stdout, " (source %d)", result.sourceNumber)
+	if result.location != "" {
+		fmt.Fprintf(stdout, " (%s)", result.location)
 	}
 	fmt.Fprintln(stdout)
 	return result, true
