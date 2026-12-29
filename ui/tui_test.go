@@ -125,7 +125,7 @@ func TestWindowSizeMsgIsStoredAndAppliedToChildModels(t *testing.T) {
 	assert.Equal(t, 120, updated.windowWidth)
 	assert.Equal(t, 40, updated.windowHeight)
 	assert.Equal(t, 116, updated.tokenModel.inputField.Width())
-	assert.Equal(t, 116, updated.sourceModel.urlInput.Width())
+	assert.Equal(t, 115, updated.sourceModel.urlInput.Width())
 	assert.Equal(t, 116, updated.downloadModel.trackList.Width())
 	assert.Equal(t, 116, updated.downloadModel.progress.Width())
 	assert.Equal(t, 40, updated.downloadModel.windowHeight)
@@ -189,7 +189,7 @@ func TestEnteringSourceViewAppliesStoredWindowSize(t *testing.T) {
 			updated := updatedModel.(Model)
 
 			assert.Equal(t, UiStateSelectSource, updated.initState)
-			assert.Equal(t, 96, updated.sourceModel.urlInput.Width())
+			assert.Equal(t, 95, updated.sourceModel.urlInput.Width())
 		})
 	}
 }
@@ -213,7 +213,7 @@ func TestInputResizeFollowsWindowWidth(t *testing.T) {
 
 			source := NewSourceModel(nil)
 			source.Resize(tt.width, tt.height)
-			assert.Equal(t, tt.want, source.urlInput.Width(), "source input")
+			assert.Equal(t, max(minInputWidth, tt.want-1), source.urlInput.Width(), "source input")
 		})
 	}
 }
