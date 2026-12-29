@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"strings"
 	"ya-music/source"
-	"ya-music/ya"
+	"ya-music/utils"
 	"ya-music/ya/model"
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type (
@@ -23,18 +24,19 @@ type (
 
 type SourceModel struct {
 	theme        *theme
-	client       *ya.Client
+	client       source.Client
 	urlInput     textinput.Model
 	errorMsg     string
 	spinner      spinner.Model
 	isProcessing bool
+	showExamples bool
+	width        int
 }
 
-func NewSourceModel(client *ya.Client) SourceModel {
+func NewSourceModel(client source.Client) SourceModel {
 	urlInput := textinput.New()
 	urlInput.Placeholder = "Enter URL"
 	urlInput.CharLimit = 256
-	urlInput.SetWidth(minInputWidth)
 	urlInput.Focus()
 
 	s := spinner.New()
@@ -45,6 +47,7 @@ func NewSourceModel(client *ya.Client) SourceModel {
 		urlInput: urlInput,
 		spinner:  s,
 	}
+	m.Resize(80, 24)
 	m.setTheme(darkTheme)
 	return m
 }
@@ -56,7 +59,8 @@ func (m *SourceModel) setTheme(t *theme) {
 }
 
 func (m *SourceModel) Resize(width, height int) {
-	m.urlInput.SetWidth(responsiveWidth(width, inputHorizontalChrome, minInputWidth))
+	m.width = max(minInputWidth, width-marginLeftStyle.GetHorizontalMargins())
+	resizeInput(&m.urlInput, m.width)
 }
 
 func (m SourceModel) Init() tea.Cmd {
@@ -65,6 +69,7 @@ func (m SourceModel) Init() tea.Cmd {
 
 // Reset clears the URL field and errors so the source screen is ready for a new link (e.g. after Back to URL).
 func (m *SourceModel) Reset() tea.Cmd {
+	m.showExamples = false
 	m.urlInput.SetValue("")
 	m.errorMsg = ""
 	m.isProcessing = false
@@ -72,54 +77,63 @@ func (m *SourceModel) Reset() tea.Cmd {
 }
 
 func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
-	var cmd tea.Cmd
-	var cmds []tea.Cmd
-
-	m.urlInput, cmd = m.urlInput.Update(msg)
-	cmds = append(cmds, cmd)
-
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		if msg.String() == "enter" && !m.isProcessing {
-			return m.handleEnterKey()
+	key, pressed := msg.(tea.KeyPressMsg)
+	if m.showExamples {
+		if pressed && (key.Code == tea.KeyEsc || key.Code == tea.KeyF1) {
+			m.showExamples = false
+			return m, m.urlInput.Focus()
 		}
-
-	case source.Ref:
-		m.isProcessing = true
-		cmds = append(cmds, m.handleURL(&msg))
-
-	case SourceSubmitMsg:
-		m.isProcessing = false
-		cmds = append(cmds, m.urlInput.Focus())
-
-	case URLHandleErrorMsg:
-		m.isProcessing = false
-		m.errorMsg = fmt.Sprintf("Failed to get info: %s", string(msg))
-		cmds = append(cmds, m.urlInput.Focus())
-
-	case spinner.TickMsg:
-		if m.isProcessing {
-			m.spinner, cmd = m.spinner.Update(msg)
-			cmds = append(cmds, cmd)
+		return m, nil
+	}
+	if pressed && !m.isProcessing {
+		switch key.String() {
+		case "f1":
+			m.showExamples = true
+			m.urlInput.Blur()
+			return m, nil
+		case "enter":
+			return m.handleEnterKey()
 		}
 	}
 
-	return m, tea.Batch(cmds...)
+	var cmd tea.Cmd
+	switch msg := msg.(type) {
+	case SourceSubmitMsg:
+		m.isProcessing = false
+		cmd = m.urlInput.Focus()
+	case URLHandleErrorMsg:
+		m.isProcessing = false
+		detail := utils.SanitizeTerminalText(string(msg))
+		if strings.Contains(detail, "://") || strings.Contains(detail, "?") || strings.Contains(detail, "music.yandex.") {
+			detail = "Check the link and try again."
+		}
+		m.errorMsg = fmt.Sprintf("Failed to get info: %s", detail)
+		cmd = m.urlInput.Focus()
+	case spinner.TickMsg:
+		if m.isProcessing {
+			m.spinner, cmd = m.spinner.Update(msg)
+		}
+	default:
+		before := m.urlInput.Value()
+		m.urlInput, cmd = m.urlInput.Update(msg)
+		if before != m.urlInput.Value() {
+			m.errorMsg = ""
+		}
+	}
+	return m, cmd
 }
 
 func (m SourceModel) handleEnterKey() (SourceModel, tea.Cmd) {
 	input := strings.TrimSpace(m.urlInput.Value())
 	ref, err := source.Parse(input)
 	if err != nil {
-		m.errorMsg = "Invalid URL"
+		m.errorMsg = "Invalid URL. Check the link."
 		return m, nil
 	}
+	m.errorMsg = ""
 	m.isProcessing = true
 	m.urlInput.Blur()
-	return m, tea.Batch(
-		func() tea.Msg { return *ref },
-		m.spinner.Tick,
-	)
+	return m, tea.Batch(m.handleURL(ref), m.spinner.Tick)
 }
 
 func (m *SourceModel) handleURL(ref *source.Ref) tea.Cmd {
@@ -132,28 +146,54 @@ func (m *SourceModel) handleURL(ref *source.Ref) tea.Cmd {
 	}
 }
 
-func (m SourceModel) render() string {
-	s := m.theme.renderScreenHeader("SOURCE", "Paste a Yandex Music link") + "\n\n"
-	s += m.theme.muted.Bold(true).Render("SUPPORTED SOURCES") + "\n"
-	s += m.theme.muted.Render("Track  ·  Album  ·  Artist  ·  Playlist  ·  Chart") + "\n\n"
-	s += m.theme.muted.Bold(true).Render("URL EXAMPLES") + "\n"
-	s += m.theme.muted.Render(strings.Join([]string{
-		"· Track: https://music.yandex.ru/album/1231231/track/12312345",
-		"· Album: https://music.yandex.ru/album/1231231",
-		"· Artist: https://music.yandex.ru/artist/170660",
-		"· Playlist: https://music.yandex.ru/playlists/4dc94b2f-e96b-2daf-a53c-ce71846901b3",
-		"· Legacy playlist: https://music.yandex.ru/users/username/playlists/12312311",
-		"· Chart: https://music.yandex.ru/chart (or /chart/world)",
-	}, "\n")) + "\n\n"
-	s += m.urlInput.View()
+var sourceExamples = []struct {
+	kind       source.Kind
+	name, path string
+}{
+	{source.KindTrack, "Track", "/album/1231231/track/12312345"},
+	{source.KindAlbum, "Album", "/album/1231231"},
+	{source.KindArtist, "Artist", "/artist/170660"},
+	{source.KindPlaylistUUID, "Playlist", "/playlists/4dc94b2f-e96b-2daf-a53c-ce71846901b3"},
+	{source.KindLegacyPlaylist, "Legacy playlist", "/users/user/playlists/123"},
+	{source.KindChart, "Chart", "/chart/world"},
+}
 
+func (m SourceModel) renderExamples() string {
+	const host = "https://music.yandex.ru"
+	lines := []string{m.theme.active.Render("URL EXAMPLES")}
+	if m.width < 84 {
+		lines = append(lines, m.theme.key.Render("Start with "+host))
+		for _, example := range sourceExamples {
+			lines = append(lines, m.theme.primary.Render(ansi.Hardwrap(example.path, m.width, false)))
+		}
+	} else {
+		for _, example := range sourceExamples {
+			lines = append(lines, m.theme.muted.Render(example.name+": ")+m.theme.primary.Render(host+example.path))
+		}
+	}
+	return strings.Join(append(lines, m.theme.key.Render("Esc  Back to URL")), "\n")
+}
+
+func (m SourceModel) render() string {
+	if m.showExamples {
+		return m.renderExamples()
+	}
+	s := m.theme.renderScreenHeader("SOURCE", "Paste a Yandex Music link") + "\n\n" + m.urlInput.View()
 	if m.isProcessing {
-		s += "\n\n" + m.spinner.View() + " Loading..."
+		return s + "\n\n" + m.spinner.View() + " Loading..."
 	}
 
 	if m.errorMsg != "" {
-		s += "\n\n" + m.theme.failure.Render(m.errorMsg)
+		s += "\n" + m.theme.failure.Render(ansi.Truncate(m.errorMsg, m.width, "…"))
+	} else if ref, err := source.Parse(strings.TrimSpace(m.urlInput.Value())); err == nil {
+		for _, example := range sourceExamples {
+			if ref.Kind == example.kind {
+				s += "\n" + m.theme.success.Render("Detected: "+example.name)
+				break
+			}
+		}
+	} else {
+		s += "\n" + m.theme.muted.Render(ansi.Wrap("Track · Album · Artist · Playlist · Chart", m.width, ""))
 	}
-
-	return s
+	return s + "\n\n" + m.theme.key.Render("Enter  Load    F1  Examples")
 }

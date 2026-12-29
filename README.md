@@ -38,7 +38,7 @@ The examples below use Bash. In PowerShell, run `.\yamdl.exe` and use PowerShell
 Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmol/yandex-oauth-token), a local QR sign-in helper, or follow the [yandex-music API guide](https://yandex-music.readthedocs.io/en/main/token.html).
 
 1. YAMDL checks `token.txt` in the working directory. If prompted, paste the token into the masked field and press `Enter`. Choose `Y` to save it in plain text or `N` for this session. You can leave the field blank, but downloads may fail or contain only previews.
-2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL and press `Enter`.
+2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL. It detects the source type locally. Press `F1` for examples and `Esc` to return to the same cursor position. Press `Enter` to load the tracks.
 3. Move with `↑` and `↓`, mark tracks with `Space`, then press `s`. For the entire list, press uppercase `D`.
 4. Find your files in `./downloads` where you started YAMDL.
 
@@ -47,7 +47,7 @@ Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmo
 
 ![Masked token prompt](assets/img_insert_token.png)
 
-![Prompt to save the validated token to token.txt](assets/img_save_token.png)
+![Y saves the token in plain text to token.txt. N uses it for this session only.](assets/img_save_token.png)
 
 <img src="assets/img_copy_link.png" alt="Share and Copy link in Yandex Music" width="350" />
 
@@ -58,7 +58,7 @@ Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmo
 <details>
 <summary>Version and help</summary>
 
-This guide covers [v1.17](CHANGELOG.md). Check your binary for available flags or [build from source](#development).
+This guide describes the current [source code](#development). For published versions, see the [changelog](CHANGELOG.md) and run `./yamdl --help` to check the flags in your version.
 
 Task | Command
 --- | ---

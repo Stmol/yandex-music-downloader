@@ -6,7 +6,9 @@ import (
 	"ya-music/utils"
 	"ya-music/ya"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type UiState int
@@ -16,9 +18,8 @@ const (
 	UiStateSelectSource
 	UiStateDownloading
 
-	minInputWidth         = 20
-	inputHorizontalChrome = 4
-	rootTopPadding        = 2
+	minInputWidth  = 20
+	rootTopPadding = 2
 )
 
 // BackToURLMsg is sent when the user chooses to leave the download screen and return to URL input.
@@ -164,12 +165,12 @@ func (m *Model) resizeToWindow() {
 	m.downloadModel.Resize(m.windowWidth, m.windowHeight)
 }
 
-func responsiveWidth(windowWidth, horizontalChrome, minimum int) int {
-	width := windowWidth - horizontalChrome
-	if width < minimum {
-		return minimum
-	}
-	return width
+func resizeInput(field *textinput.Model, width int) {
+	// Bubbles appends a cursor cell and only recomputes the viewport on cursor movement.
+	pos := field.Position()
+	field.SetWidth(max(minInputWidth, width-ansi.StringWidth(field.Prompt)-1))
+	field.CursorEnd()
+	field.SetCursor(pos)
 }
 
 func (m Model) handleShutdown(reason string) (tea.Model, tea.Cmd) {
