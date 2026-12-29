@@ -78,10 +78,10 @@ func TestRetryFailed(t *testing.T) {
 	m, _ = m.Update(keyCode(tea.KeyEnter))
 	assert.Contains(t, ansi.Strip(m.headerBlock()), "old error")
 	m, _ = m.Update(keyText("2"))
-	for range 2 {
-		view := ansi.Strip(renderActionBar(m))
+	for _, hint := range []string{"r retry failed (2)", "r retry failed tracks"} {
+		view := ansi.Strip(m.render())
 		assert.LessOrEqual(t, lipgloss.Width(view), 45)
-		assert.Contains(t, strings.Join(strings.Fields(view), " "), "r retry failed (2)")
+		assert.Contains(t, strings.Join(strings.Fields(view), " "), hint)
 		m, _ = m.Update(keyText("?"))
 	}
 

@@ -101,7 +101,9 @@ YAMDL starts with a dark palette and switches to a light one if the terminal rep
 
 ### Download a selection
 
-To find live recordings in this fictional playlist, start with no marks. Press `o` for source order and `2` for FLAC. Press `/`, type `live`, then press `Enter` and `a`. Review fuzzy title matches and unmark unwanted tracks with `Space`.
+To find live recordings in this fictional playlist, start with no marks. Press `o` for source order and `2` for FLAC. Press `/`, type `live`, then press `Enter` and `a`. Review the results and unmark unwanted tracks with `Space`.
+
+The local filter looks for fuzzy matches in the title, track version or any artist’s name. Matching characters are underlined. When an artist matches, the details line shows their name first.
 
 ![Two matching Live tracks marked with check marks before their numbers](assets/img_filtered_tracks.png)
 
@@ -110,6 +112,8 @@ Press `Esc` to clear the filter. Both marks remain. Here we added eight more wit
 ![Ten tracks selected in source order with FLAC enabled](assets/img_ready_to_download.png)
 
 Filtering, hiding duplicates and sorting preserve marks. Downloads follow the displayed order when started. Sorting during a run leaves its queue unchanged.
+
+`7 selected · 3 hidden` means four marked tracks match the filter across all pages. Press `s` to download all seven or `D` for the whole queue. Even if nothing matches, press `Enter` to apply the filter, then `s` to download your selection or `Esc` to clear the filter.
 
 ### Read the queue
 
@@ -154,7 +158,7 @@ After moving one live recording, press `Shift+R`.
 
 ### Keyboard shortcuts
 
-Press `?` to toggle help. Hints wrap in narrow terminals. Apply filters with `Enter` before using letter shortcuts.
+Press `?` for all shortcuts. Scroll with `↑` / `↓` or `Page Up` / `Page Down`. Press `?` or `Esc` to return to the same track or control without clearing your filter or marks. Progress stays visible and `q` still cancels an active download or quits when idle. While typing a filter, `?` and `q` enter text. Apply it with `Enter` to use shortcuts.
 
 #### Navigation
 
@@ -162,7 +166,7 @@ Key | Action
 --- | ---
 `↑` / `↓` or `k` / `j` | Move between tracks
 `←` / `→` or `Page Up` / `Page Down` | Change pages. `f` also advances
-`/` → `Enter` → `Esc` | Type, apply, clear a title filter
+`/` → `Enter` → `Esc` | Type, apply and clear a title, version or artist filter
 `o` | Toggle title (default) and source order
 `t` | Show or hide duplicates
 

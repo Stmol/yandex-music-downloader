@@ -5,6 +5,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 	"ya-music/ya/model"
 
 	"charm.land/bubbles/v2/list"
@@ -59,7 +60,62 @@ type TrackListItem struct {
 }
 
 func (t TrackListItem) FilterValue() string {
-	return t.track.FullTitle()
+	// Keep fields separate so a fuzzy match cannot span two names.
+	fields := []string{trackText(t.track.FullTitle())}
+	for _, artist := range t.track.Artists {
+		fields = append(fields, trackText(artist.Name))
+	}
+	return strings.Join(fields, "\n")
+}
+
+func trackText(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func filterTracks(query string, targets []string) []list.Rank {
+	var ranks []list.Rank
+	for i, target := range targets {
+		fields := strings.Split(target, "\n")
+		matches := list.UnsortedFilter(query, fields)
+		if len(matches) == 0 {
+			continue
+		}
+		// Prefer a title match. Map the first matching field back to the
+		// rune positions in FilterValue expected by MatchesForItem.
+		match := matches[0]
+		offset := 0
+		for _, field := range fields[:match.Index] {
+			offset += utf8.RuneCountInString(field) + 1
+		}
+		for j := range match.MatchedIndexes {
+			match.MatchedIndexes[j] += offset
+		}
+		match.Index = i
+		ranks = append(ranks, match)
+	}
+	return ranks
+}
+
+func (t TrackListItem) matchedArtist(matches []int) (string, []int) {
+	if len(matches) == 0 {
+		return "", nil
+	}
+	offset := 0
+	for i, field := range strings.Split(t.FilterValue(), "\n") {
+		end := offset + utf8.RuneCountInString(field)
+		if matches[0] < end {
+			if i == 0 {
+				break
+			}
+			local := make([]int, len(matches))
+			for j, index := range matches {
+				local[j] = index - offset
+			}
+			return field, local
+		}
+		offset = end + 1
+	}
+	return "", nil
 }
 
 type trackDelegate struct{ *theme }
@@ -86,8 +142,8 @@ func (t trackDelegate) Render(w io.Writer, m list.Model, index int, listItem lis
 		}
 	}
 
-	title := strings.Join(strings.Fields(item.track.FullTitle()), " ")
-	desc := strings.Join(strings.Fields(item.track.ArtistsString()), " ")
+	title := trackText(item.track.FullTitle())
+	desc := trackText(item.track.ArtistsString())
 
 	statusPlain := lipgloss.NewStyle().Width(trackStatusColumnWidth).Render(ansi.Truncate(item.statusLabel(), trackStatusColumnWidth, "…"))
 	statusStr := statusPlain
@@ -134,19 +190,73 @@ func (t trackDelegate) Render(w io.Writer, m list.Model, index int, listItem lis
 	if textWidth >= 64 {
 		titleWidth = textWidth * 3 / 5
 	}
+	titleMatches := m.MatchesForItem(index)
+	artist, artistMatches := item.matchedArtist(titleMatches)
+	if artist != "" {
+		titleMatches = nil
+		desc = artist
+		// Reserve space for the matching name even when a long title
+		// would normally push the artist off the right edge.
+		titleWidth = min(titleWidth, max(textWidth/3, textWidth-lipgloss.Width(desc)-1))
+	}
 	fmt.Fprint(w, trackNumberRendered,
-		titleStyleToUse.Render(trackColumn(title, titleWidth)),
-		descStyleToUse.Render(trackColumn(desc, textWidth-titleWidth)), statusStr)
+		trackColumn(title, titleWidth, titleMatches, titleStyleToUse),
+		trackColumn(desc, textWidth-titleWidth, artistMatches, descStyleToUse), statusStr)
 }
 
 const trackStatusColumnWidth = 16
 
-func trackColumn(text string, width int) string {
+func trackColumn(text string, width int, matches []int, style lipgloss.Style) string {
 	if width <= 1 {
 		return strings.Repeat(" ", width)
 	}
+	if len(matches) == 0 {
+		text = ansi.Truncate(text, width-1, "…")
+		return style.Render(text + strings.Repeat(" ", width-lipgloss.Width(text)))
+	}
+	text = highlightTrackMatch(text, width-1, matches, style)
 	text = ansi.Truncate(text, width-1, "…")
-	return text + strings.Repeat(" ", width-lipgloss.Width(text))
+	return text + style.Render(strings.Repeat(" ", width-lipgloss.Width(text)))
+}
+
+func highlightTrackMatch(text string, width int, matches []int, style lipgloss.Style) string {
+	// Keep graphemes intact when a match hits part of a joined emoji.
+	var indices []int
+	pos, cells, first, last := 0, 0, 0, 0
+	for rest := text; len(rest) > 0 && len(matches) > 0; {
+		cluster, size := ansi.FirstGraphemeCluster(rest, ansi.GraphemeWidth)
+		end := pos + utf8.RuneCountInString(cluster)
+		if matches[0] < end {
+			if len(indices) == 0 {
+				first = cells
+			}
+			last = cells + size
+			for i := pos; i < end; i++ {
+				indices = append(indices, i)
+			}
+			for len(matches) > 0 && matches[0] < end {
+				matches = matches[1:]
+			}
+		}
+		rest, pos, cells = rest[len(cluster):], end, cells+size
+	}
+	styled := lipgloss.StyleRunes(text, indices, style.Bold(true).Underline(true), style)
+	if last < width || lipgloss.Width(text) <= width {
+		return styled
+	}
+	// In a narrow column the match takes priority over ellipses.
+	if last-first > width-2 {
+		return ansi.Truncate(ansi.TruncateLeft(styled, first, ""), width, "")
+	}
+	// Round the left cut up to a grapheme boundary. TruncateLeft rounds
+	// down inside a wide glyph, pushing the last match past the right edge.
+	cut := 0
+	for cut < last-width+2 {
+		cluster, size := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+		text = text[len(cluster):]
+		cut += size
+	}
+	return style.Render("…") + ansi.TruncateLeft(styled, cut, "")
 }
 
 func (t TrackListItem) statusLabel() string {

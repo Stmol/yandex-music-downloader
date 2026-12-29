@@ -111,7 +111,7 @@ func TestDownloadHelpReflowsOnCancel(t *testing.T) {
 		assert.LessOrEqual(t, lipgloss.Height(view), m.windowHeight, "width %d", width)
 		assert.LessOrEqual(t, lipgloss.Width(view), width)
 		assert.Regexp(t, `[?] (more )?help`, view)
-		assert.Regexp(t, `q (quit/cancel|cancelling\.\.\.)`, view)
+		assert.Contains(t, view, "q Cancelling...")
 	}
 }
 
@@ -137,38 +137,24 @@ func TestDownloadHelpReflows(t *testing.T) {
 	assert.LessOrEqual(t, lipgloss.Height(m.render()), m.windowHeight)
 	assert.Equal(t, m.tracksProgress[0].uid, m.trackList.SelectedItem().(TrackListItem).uid)
 
-	// With five rows, expanded help introduces pagination at 45 columns.
 	m.Reset()
 	addReadyTracks(&m, 5)
 	m.tracksProgress[0].status = TrackStatusError
 	m.tracksProgress[1].status = TrackStatusDownloaded
 	m.recountQueue()
-	for _, width := range []int{45, 80, 125, 145} {
+	for _, width := range []int{36, 45, 80, 125, 145} {
 		m.Resize(width, 24-rootTopPadding)
 		for range 2 {
-			for range 2 {
-				view := ansi.Strip(renderActionBar(m))
-				plain := strings.Join(strings.Fields(view), " ")
-				for _, label := range []string{"R refresh files", "r retry failed (1)", "tab", "q quit"} {
-					require.Contains(t, plain, label, "width %d", width)
-				}
-				if m.help.ShowAll {
-					assert.Contains(t, plain, "shift+tab previous control")
-					assert.Contains(t, plain, "? more help")
-					assert.Contains(t, plain, "q quit/cancel")
-				} else {
-					assert.Regexp(t, `[?] (more )?help`, plain)
-				}
-				if m.focusedView == viewList {
-					assert.Contains(t, plain, "space mark")
-					assert.Contains(t, plain, "s download selected")
-				} else {
-					assert.Contains(t, plain, "enter/space select action")
-				}
-				assert.LessOrEqual(t, lipgloss.Width(m.render()), width)
-				assert.LessOrEqual(t, lipgloss.Height(m.render()), m.windowHeight, "width %d\n%s", width, view)
-				m, _ = m.Update(keyText("?"))
+			view := ansi.Strip(m.render())
+			for _, label := range []string{"R refresh files", "r retry failed (1)", "? help", "q Quit"} {
+				require.Equal(t, 1, strings.Count(view, label), "%s at width %d\n%s", label, width, view)
 			}
+			assert.NotContains(t, view, "space mark")
+			if m.focusedView != viewList {
+				assert.Contains(t, view, "enter/space select action")
+			}
+			assert.LessOrEqual(t, lipgloss.Width(view), width)
+			assert.LessOrEqual(t, lipgloss.Height(view), m.windowHeight)
 			m, _ = m.Update(keyCode(tea.KeyTab))
 		}
 	}

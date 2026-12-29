@@ -28,7 +28,7 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	help := ansi.Strip(renderActionBar(m))
 	assert.Contains(t, help, "space mark")
 	assert.Contains(t, help, "a matches")
-	assert.Contains(t, help, "s download selected")
+	assert.NotContains(t, help, "s download selected")
 	for _, i := range []int{1, 3} {
 		m.trackList.Select(i)
 		m, _ = m.Update(keyCode(tea.KeySpace))
@@ -191,12 +191,17 @@ func TestMarkVisibleAcrossPagesAndOverlappingFilters(t *testing.T) {
 	m, _ = m.Update(list.FilterMatchesMsg{})
 	m, _ = m.Update(keyCode(tea.KeyEnter))
 	require.Empty(t, m.trackList.VisibleItems())
+	require.False(t, m.isFiltering())
+	view := ansi.Strip(m.render())
+	require.Contains(t, view, "Esc clear filter")
+	require.Contains(t, view, "3 selected · 3 hidden")
+	require.Contains(t, view, "s download selected (3)")
+	require.Contains(t, view, "D Download all")
 	m, _ = m.Update(keyText("a"))
 	assert.Equal(t, map[string]bool{a: true, b: true, c: true}, m.marked)
-	m, _ = m.Update(keyCode(tea.KeyEsc))
-	require.False(t, m.trackList.IsFiltered())
 	m, cmd := m.Update(keyText("s"))
 	require.NotNil(t, cmd)
+	require.Equal(t, 3, m.sessionTotal)
 	m, _ = m.Update(keyText("a"))
 	assert.Empty(t, m.marked)
 	var completed []string
@@ -208,6 +213,50 @@ func TestMarkVisibleAcrossPagesAndOverlappingFilters(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, []string{a, b, c}, completed)
+	m, _ = m.Update(keyCode(tea.KeyTab))
+	view = ansi.Strip(m.render())
+	require.Contains(t, view, "No matches")
+	require.Contains(t, view, "esc tracks")
+	require.NotContains(t, view, "Esc clear filter")
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	require.Equal(t, viewList, m.focusedView)
+	require.True(t, m.trackList.IsFiltered())
+	require.Contains(t, ansi.Strip(m.render()), "Esc clear filter")
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	require.False(t, m.trackList.IsFiltered())
+	require.Len(t, m.trackList.VisibleItems(), 6)
+}
+
+func TestHiddenMarksExcludeOtherPages(t *testing.T) {
+	m := NewDownloadModel(nil)
+	tracks := nTracks(7)
+	for i := range tracks {
+		tracks[i].ID = model.FlexibleID(strconv.Itoa(i + 1))
+		if i%2 == 0 {
+			tracks[i].Title = "Live"
+		}
+		tracks[i].Title += strconv.Itoa(i)
+	}
+	m.AddTracks(tracks)
+	m.Resize(36, 10)
+	m, _ = m.Update(keyText("a"))
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(keyText("Live"))
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	require.Greater(t, m.trackList.Paginator.TotalPages, 1)
+	for _, width := range []int{36, 80, 120} {
+		m.Resize(width, 12)
+		m, _ = m.Update(keyText("o"))
+		view := ansi.Strip(m.render())
+		require.Contains(t, view, "7 selected · 3 hidden")
+		require.Contains(t, view, "s download selected (7)")
+		require.LessOrEqual(t, lipgloss.Height(view), m.windowHeight)
+	}
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	require.NotContains(t, ansi.Strip(m.renderQueueHeader()), "hidden")
+	for _, row := range m.sourceTracks {
+		require.True(t, m.marked[row.uid])
+	}
 }
 
 type selectionClient struct {
@@ -268,6 +317,7 @@ func TestDownloadSelectedRunsOnlyMarkedRows(t *testing.T) {
 	m.trackList.ResetFilter()
 	m.trackList.Select(2)
 	m, _ = m.Update(keyCode(tea.KeySpace))
+	m.trackList.SetFilterText("E")
 	m, cmd = m.Update(keyText("D"))
 	require.NotNil(t, cmd)
 	assert.Empty(t, m.marked)
@@ -362,4 +412,34 @@ func TestSessionCountsAcrossFilterAndOrder(t *testing.T) {
 	for cmd != nil {
 		m, cmd = m.Update(cmd())
 	}
+}
+
+func TestArtistFilterPreservesMarksOnSameTitle(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.Resize(45, 16)
+	title := strings.Repeat("Длинное ", 8)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: title, Available: true, Artists: []model.Artist{{Name: "Лето"}}},
+		{ID: "2", Title: title, Available: true, Artists: []model.Artist{{Name: "Лето"}, {Name: "Зима"}}},
+		{ID: "3", Title: "Я", Available: true, Artists: []model.Artist{{Name: "Зима"}}},
+	})
+	filter := func(query string) {
+		m, _ = m.Update(keyText("/"))
+		m, _ = m.Update(keyText(query))
+		m, _ = m.Update(keyCode(tea.KeyEnter))
+	}
+	filter("зима")
+	rows := m.trackList.VisibleItems()
+	require.Len(t, rows, 2)
+	uid := m.sourceTracks[1].uid
+	require.Equal(t, uid, rows[0].(TrackListItem).uid)
+	require.Contains(t, ansi.Strip(m.headerBlock()), "Artist: Зима")
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	rows = m.trackList.VisibleItems()
+	require.False(t, rows[0].(TrackListItem).marked)
+	require.True(t, rows[1].(TrackListItem).marked)
+	filter("летзим")
+	require.Empty(t, m.trackList.VisibleItems())
+	require.Equal(t, map[string]bool{uid: true}, m.marked)
 }
