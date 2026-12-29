@@ -102,14 +102,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch m.initState {
 	case UiStateSelectSource:
+		if detail, ok := msg.(URLHandleErrorMsg); ok {
+			msg = URLHandleErrorMsg(redactToken(string(detail), m.tokenModel.currentToken))
+		}
 		newSourceModel, newCmd := m.sourceModel.Update(msg)
 		m.sourceModel = newSourceModel
 		cmds = append(cmds, newCmd)
 
 	case UiStateDownloading:
-		// A provider error can echo a bare credential without any header.
-		if event, ok := msg.(DownloadProgressUpdateMsg); ok && m.tokenModel.currentToken != "" {
-			event.progress.errMsg = strings.ReplaceAll(event.progress.errMsg, m.tokenModel.currentToken, "[redacted]")
+		if event, ok := msg.(DownloadProgressUpdateMsg); ok && event.progress.errMsg != "" {
+			event.progress.errMsg = redactToken(event.progress.errMsg, m.tokenModel.currentToken)
 			msg = event
 		}
 		newDownloadModel, newCmd := m.downloadModel.Update(msg)
@@ -123,6 +125,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, tea.Batch(cmds...)
+}
+
+// A provider may echo the bare token without whitespace from the input field.
+func redactToken(detail, token string) string {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return detail
+	}
+	return strings.ReplaceAll(detail, token, "[redacted]")
 }
 
 func (m Model) View() tea.View {

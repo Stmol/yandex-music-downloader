@@ -123,7 +123,7 @@ func TestDetailsKeepSearchableTitleWithToken(t *testing.T) {
 
 func TestDetailsDistinguishCredentialsFromNames(t *testing.T) {
 	root := StartUi(nil)
-	root.tokenModel.currentToken = "SECRET"
+	root.tokenModel.currentToken = " SECRET "
 	root.initState = UiStateDownloading
 	m := &root.downloadModel
 	m.AddTracks([]model.Track{{Title: "Authorization", Artists: []model.Artist{{Name: "Bearer of Light"}}, Available: true}})

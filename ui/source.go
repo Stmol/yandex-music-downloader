@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"ya-music/source"
-	"ya-music/utils"
 	"ya-music/ya/model"
 
 	"charm.land/bubbles/v2/spinner"
@@ -103,9 +102,11 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 		cmd = m.urlInput.Focus()
 	case URLHandleErrorMsg:
 		m.isProcessing = false
-		detail := utils.SanitizeTerminalText(string(msg))
+		detail := string(msg)
 		if strings.Contains(detail, "://") || strings.Contains(detail, "?") || strings.Contains(detail, "music.yandex.") {
 			detail = "Check the link and try again."
+		} else {
+			detail = strings.ReplaceAll(queueDiagnostic(detail), "\n", " ")
 		}
 		m.errorMsg = fmt.Sprintf("Failed to get info: %s", detail)
 		cmd = m.urlInput.Focus()
