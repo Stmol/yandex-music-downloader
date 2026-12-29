@@ -178,7 +178,7 @@ func (m SourceModel) renderExamples() string {
 }
 
 func (m SourceModel) render() string {
-	header := m.theme.renderScreenHeader("SOURCE", "Paste a Yandex Music link")
+	header := m.theme.renderScreenHeader("Paste a Yandex Music link")
 	input := m.urlInput.View()
 	if m.isProcessing {
 		return header + "\n\n" + input + "\n\n" + m.spinner.View() + " Loading..."

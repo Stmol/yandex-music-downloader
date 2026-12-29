@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
@@ -14,6 +15,7 @@ var (
 )
 
 type theme struct {
+	logo                                                           string
 	primary, muted, accent, active, key, divider, success, failure lipgloss.Style
 	selected, selectedNumber, selectedArtist, focusedControl       lipgloss.Style
 	surface                                                        color.Color
@@ -26,6 +28,10 @@ func newTheme(dark bool) *theme {
 		return lipgloss.NewStyle().Foreground(pick(lipgloss.Color(light), lipgloss.Color(night)))
 	}
 	t := &theme{
+		logo: renderLogo(
+			pick(lipgloss.Color("#C12778"), lipgloss.Color("#FF91CE")),
+			pick(lipgloss.Color("#7842CB"), lipgloss.Color("#BB9AFF")),
+		),
 		primary: fg("#202434", "#E8EDF5"),
 		muted:   fg("#51596B", "#8E98AA"),
 		accent:  fg("#861566", "#E46AC4"),
@@ -50,11 +56,31 @@ func newTheme(dark bool) *theme {
 	return t
 }
 
-func (t *theme) renderScreenHeader(section, title string) string {
-	return lipgloss.JoinHorizontal(
-		lipgloss.Center,
-		t.accent.Bold(true).Render("yamdl"),
-		t.divider.Render("  //  "),
-		t.muted.Bold(true).Render(section),
-	) + "\n" + t.primary.Bold(true).Render(title)
+func renderLogo(pink, violet color.Color) string {
+	const top = "█▄█ █▀█ █▄ ▄█ █▀▄ █"
+	const bottom = " █  █▀█ █ ▀ █ █▄▀ █▄▄"
+	gradient := lipgloss.Blend1D(lipgloss.Width(bottom), pink, violet)
+	style := lipgloss.NewStyle().Bold(true)
+	var logo strings.Builder
+	for row, line := range []string{top, bottom} {
+		if row > 0 {
+			logo.WriteByte('\n')
+		}
+		for x, ch := range []rune(line) {
+			if ch == ' ' {
+				logo.WriteByte(' ')
+				continue
+			}
+			shade := gradient[x]
+			if row > 0 {
+				shade = lipgloss.Darken(shade, 0.18)
+			}
+			logo.WriteString(style.Foreground(shade).Render(string(ch)))
+		}
+	}
+	return logo.String()
+}
+
+func (t *theme) renderScreenHeader(title string) string {
+	return t.logo + "\n\n" + t.primary.Bold(true).Render(title)
 }

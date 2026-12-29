@@ -26,7 +26,8 @@ func TestMaskedTokenResize(t *testing.T) {
 	root, _ = root.Update(tea.PasteMsg{Content: paste})
 	root, _ = root.Update(keyCode(tea.KeyLeft))
 	for _, size := range []tea.WindowSizeMsg{
-		{Width: 120, Height: 34}, {Width: 36, Height: 12}, {Width: 45, Height: 16},
+		{Width: 120, Height: 34}, {Width: 29, Height: 12}, {Width: 32, Height: 12},
+		{Width: 36, Height: 12}, {Width: 45, Height: 16},
 		{Width: 64, Height: 20}, {Width: 80, Height: 24}, {Width: 120, Height: 34},
 	} {
 		root, _ = root.Update(size)
@@ -48,8 +49,13 @@ func TestMaskedTokenResize(t *testing.T) {
 		failed, _ := checking.Update(TokenIncorrectMsg("TOKEN_"))
 		check(failed, "Invalid token")
 		prompt, _ := checking.Update(TokenCorrectMsg(field.Value()))
-		check(prompt, "Y  Save in plain text to token.txt")
-		check(prompt, "N  Use for this session only")
+		if size.Width < 36 {
+			check(prompt, "Y  Plain text in token.txt")
+			check(prompt, "N  This session only")
+		} else {
+			check(prompt, "Y  Save in plain text to token.txt")
+			check(prompt, "N  Use for this session only")
+		}
 	}
 	log, err := os.ReadFile(utils.DefaultDebugLogPath)
 	require.NoError(t, err)
