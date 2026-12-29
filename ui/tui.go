@@ -132,6 +132,10 @@ func (m Model) View() tea.View {
 
 	view := tea.NewView(content)
 	view.AltScreen = true
+	d := &m.downloadModel
+	if m.initState == UiStateDownloading && d.isDownloading && !d.shutdownRequested && d.sessionTotal > 0 {
+		view.ProgressBar = tea.NewProgressBar(tea.ProgressBarDefault, 100*d.sessionCompletedCount/d.sessionTotal)
+	}
 	return view
 }
 

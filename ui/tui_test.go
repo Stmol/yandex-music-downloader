@@ -77,13 +77,71 @@ func TestShutdownRequestedMsgCancelsDownloadsBeforeQuit(t *testing.T) {
 	model := StartUi(client)
 	model.initState = UiStateDownloading
 	model.downloadModel.isDownloading = true
+	assert.Nil(t, model.View().ProgressBar)
+	model.downloadModel.sessionTotal = 1
+	assert.NotNil(t, model.View().ProgressBar)
 
 	updatedModel, cmd := model.Update(ShutdownRequestedMsg{Reason: "signal_sigterm"})
 	updated := updatedModel.(Model)
 
 	assert.True(t, updated.downloadModel.shutdownRequested)
 	assert.True(t, updated.downloadModel.quitAfterCancel)
+	assert.Nil(t, updated.View().ProgressBar)
 	assert.Nil(t, cmd)
+}
+
+func TestTerminalProgressFollowsOnlyCurrentSession(t *testing.T) {
+	root := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
+	root.initState = UiStateDownloading
+	d := &root.downloadModel
+	d.AddTracks([]model.Track{
+		{ID: "1", Title: "One", Available: true},
+		{ID: "2", Title: "Two", Available: true},
+	})
+	d.client = retryClient{download: func(model.Track, string, ya.DownloadOptions) (string, error) {
+		return "", errors.New("failed")
+	}}
+	update := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	require.Nil(t, root.View().ProgressBar)
+	var stale []tea.Msg
+	for cmd := update(keyText("D")); cmd != nil; {
+		msg := cmd()
+		stale = append(stale, msg)
+		cmd = update(msg)
+	}
+	require.Equal(t, 2, d.errorCount)
+	require.Nil(t, root.View().ProgressBar)
+
+	d.client = selectionClient{}
+	cmd := update(keyText("r"))
+	require.NotNil(t, cmd)
+	for _, msg := range stale {
+		require.Nil(t, update(msg))
+	}
+	require.Equal(t, tea.NewProgressBar(tea.ProgressBarDefault, 0), root.View().ProgressBar)
+	for cmd != nil {
+		cmd = update(cmd())
+		if d.sessionCompletedCount == 1 {
+			require.Equal(t, tea.NewProgressBar(tea.ProgressBarDefault, 50), root.View().ProgressBar)
+		}
+	}
+	require.Equal(t, 2, d.sessionSavedCount)
+	require.Nil(t, root.View().ProgressBar)
+
+	cmd = update(keyText("D"))
+	require.NotNil(t, root.View().ProgressBar)
+	update(keyText("q"))
+	require.Nil(t, root.View().ProgressBar)
+	for cmd != nil {
+		cmd = update(cmd())
+		require.Nil(t, root.View().ProgressBar)
+	}
+	update(BackToURLMsg{})
+	require.Nil(t, root.View().ProgressBar)
 }
 
 func TestShutdownRequestedMsgQuitsImmediatelyWhenIdle(t *testing.T) {

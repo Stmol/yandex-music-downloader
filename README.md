@@ -121,6 +121,8 @@ Filtering, hiding duplicates and sorting preserve marks. Downloads follow the di
 
 `processed` counts finished jobs, including errors and files that already existed. `saved` counts only newly saved files. Duplicates and unavailable tracks are excluded from the run.
 
+Supported terminals also show the percentage of jobs processed in the current run. Retrying failed tracks starts at 0% for those tracks alone. The terminal indicator clears when the run finishes or you cancel it.
+
 Status | Meaning
 --- | ---
 `Ready` | Selectable

@@ -396,6 +396,8 @@ func TestSessionCountsAcrossFilterAndOrder(t *testing.T) {
 	m, _ = m.Update(keyText("o"))
 	assert.Len(t, m.trackList.VisibleItems(), 1)
 	assert.Equal(t, 0.4, m.sessionProgress())
+	root := Model{initState: UiStateDownloading, downloadModel: m}
+	assert.Equal(t, tea.NewProgressBar(tea.ProgressBarDefault, 40), root.View().ProgressBar)
 	assert.Contains(t, ansi.Strip(m.render()), "4/10 processed · 2 saved · 2 active · 4 queued")
 	m.Resize(36, 12)
 	assert.Contains(t, ansi.Strip(m.render()), "4/10 jobs 2 saved 2 active 4 queued")

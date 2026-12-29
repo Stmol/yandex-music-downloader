@@ -163,12 +163,16 @@ type downloadKeyMap struct {
 	Help             key.Binding
 }
 
-type DownloadEndMsg struct{}
-type downloadSessionStartedMsg struct {
+type DownloadEndMsg struct {
 	events <-chan DownloadSessionEvent
+}
+type downloadSessionStartedMsg struct {
+	generation uint64
+	events     <-chan DownloadSessionEvent
 }
 
 type DownloadProgressUpdateMsg struct {
+	events    <-chan DownloadSessionEvent
 	progress  TrackProgress
 	completed bool
 }
@@ -580,10 +584,17 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		}
 
 	case downloadSessionStartedMsg:
+		if !m.isDownloading || m.sessionEvents != nil || msg.generation != m.refreshGeneration {
+			return *m, nil
+		}
 		m.sessionEvents = msg.events
 		cmd = nextDownloadSessionEvent(m.sessionEvents)
 
 	case DownloadProgressUpdateMsg:
+		// Retries reuse row UIDs, but each run has its own event channel.
+		if msg.events != m.sessionEvents {
+			return *m, nil
+		}
 		if m.applyProgress(msg.progress) {
 			if msg.completed {
 				m.sessionCompletedCount++
@@ -598,6 +609,9 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		cmd = nextDownloadSessionEvent(m.sessionEvents)
 
 	case DownloadEndMsg:
+		if msg.events != m.sessionEvents {
+			return *m, nil
+		}
 		if m.cancelSession != nil {
 			m.cancelSession()
 			m.cancelSession = nil
@@ -900,6 +914,7 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 		}
 	}
 	m.refreshGeneration++
+	generation := m.refreshGeneration
 	m.sessionSelection = selection
 	m.isDownloading = true
 	if selection != nil {
@@ -924,7 +939,7 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 		session.concurrency = m.concurrency
 	}
 	return func() tea.Msg {
-		return downloadSessionStartedMsg{events: session.run(ctx, progress)}
+		return downloadSessionStartedMsg{generation: generation, events: session.run(ctx, progress)}
 	}
 }
 
@@ -1432,9 +1447,10 @@ func nextDownloadSessionEvent(events <-chan DownloadSessionEvent) tea.Cmd {
 	return func() tea.Msg {
 		event, ok := <-events
 		if !ok {
-			return DownloadEndMsg{}
+			return DownloadEndMsg{events: events}
 		}
 		return DownloadProgressUpdateMsg{
+			events:    events,
 			progress:  event.Progress,
 			completed: event.Completed,
 		}
