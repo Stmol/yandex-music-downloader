@@ -2,6 +2,7 @@ package utils
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -75,13 +76,53 @@ func TestNewHttpClient(t *testing.T) {
 	assert.Equal(t, "application/json", client.headers["Content-Type"])
 }
 
-func TestSetToken(t *testing.T) {
+func TestAuthorizationOnlySentToHTTPSAPI(t *testing.T) {
+	server := startServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api" {
+			assert.Equal(t, "OAuth TOKEN", r.Header.Get("Authorization"))
+			http.Redirect(w, r, "https://cdn.api.music.yandex.net/cover", http.StatusFound)
+			return
+		}
+		assert.Empty(t, r.Header.Get("Authorization"))
+		assert.Empty(t, r.Referer())
+	})
 	client := NewHttpClient()
-	token := "test-token"
-	client.SetToken(token)
+	client.SetTransport(&hostRewriteTransport{targetHost: server.Listener.Addr().String()})
+	client.SetToken("TOKEN")
+	_, err := client.Get("https://api.music.yandex.net/api")
+	require.NoError(t, err)
+	for _, target := range []string{"http://api.music.yandex.net", "https://api.music.yandex.net:8443", "https://cover.invalid"} {
+		_, err := client.DownloadBytesWithContext(RequestLogContext{}, target)
+		require.NoError(t, err)
+	}
+	client.SetToken("")
+	_, err = client.Get("https://api.music.yandex.net/cleared")
+	require.NoError(t, err)
+}
 
-	expected := "OAuth " + token
-	assert.Equal(t, expected, client.headers["Authorization"])
+func TestSignedURLsStayOutOfDiagnostics(t *testing.T) {
+	var logs bytes.Buffer
+	client := newLoggingClient(&logs, "")
+	server := startServer(t, respondWith(t, "", 200, "application/json", `{"downloadInfoUrl":"https://cdn.invalid/?sig=PRIVATE"}`))
+	_, err := client.Get(server.URL)
+	require.NoError(t, err)
+	assert.NotContains(t, logs.String(), "PRIVATE")
+
+	for _, body := range []string{
+		`{"error":{"name":"expired","message":"https://cdn.invalid/?sig=PRIVATE"}}`,
+		"Expired link https://cdn.invalid/?sig=PRIVATE",
+	} {
+		failed := startServer(t, respondWith(t, "", http.StatusServiceUnavailable, "", body))
+		_, err = client.Get(failed.URL)
+		require.Error(t, err)
+		assert.True(t, IsRetryableHTTPError(err))
+		assert.NotContains(t, err.Error(), "PRIVATE")
+	}
+	client.Cancel()
+	_, err = client.Get(server.URL + "/PRIVATE?sig=PRIVATE")
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotContains(t, err.Error(), "PRIVATE")
+	assert.NotContains(t, logs.String(), "PRIVATE")
 }
 
 func TestSetDownloadTimeout(t *testing.T) {
@@ -135,6 +176,24 @@ func TestGet(t *testing.T) {
 	assert.Equal(t, `{"result": "success"}`, string(resp))
 }
 
+func TestGetWithContextAndHeadersScopesOverridesToOneRequest(t *testing.T) {
+	server := startServer(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, int64(0), r.ContentLength)
+		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		_, _ = w.Write([]byte(r.UserAgent()))
+	})
+	client := NewHttpClient()
+	headers := map[string]string{"User-Agent": "custom"}
+	body, err := client.GetWithContextAndHeaders(RequestLogContext{}, server.URL, headers)
+	require.NoError(t, err)
+	assert.Equal(t, "custom", string(body))
+
+	body, err = client.Get(server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, UserAgent, string(body))
+}
+
 func TestGetUsesConfiguredRequestTimeout(t *testing.T) {
 	server := startServer(t, func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(100 * time.Millisecond)
@@ -178,6 +237,7 @@ func TestGetWithContextLogsRequestAndRedactsAuthorization(t *testing.T) {
 	server := startServer(t, respondWith(t, http.MethodGet, 0, "", `{"result": "success"}`))
 
 	client := newLoggingClient(&logs, "secret-token")
+	client.SetTransport(&hostRewriteTransport{targetHost: server.Listener.Addr().String()})
 
 	trackCtx := TrackLogContext{
 		ID:    "123",
@@ -189,7 +249,7 @@ func TestGetWithContextLogsRequestAndRedactsAuthorization(t *testing.T) {
 		Track:     trackCtx,
 		Stage:     "download_info",
 		Operation: "fetch_download_info",
-	}, server.URL)
+	}, "https://api.music.yandex.net/test")
 
 	assert.NoError(t, err)
 	assert.Equal(t, `{"result": "success"}`, string(resp))

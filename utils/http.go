@@ -1,9 +1,9 @@
 package utils
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -46,7 +46,14 @@ func NewHttpClientWithLogger(logger *DownloadLogger) *HttpClient {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	client := &HttpClient{
-		httpClient:      &http.Client{},
+		httpClient: &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			req.Header.Del("Referer")
+			restrictAuthorization(req)
+			return nil
+		}},
 		headers:         make(map[string]string),
 		logger:          logger,
 		ctx:             ctx,
@@ -94,7 +101,19 @@ func (c *HttpClient) ResetCancel() {
 }
 
 func (c *HttpClient) SetToken(token string) {
-	c.headers["Authorization"] = fmt.Sprintf("OAuth %s", token)
+	if token == "" {
+		delete(c.headers, "Authorization")
+		return
+	}
+	c.headers["Authorization"] = "OAuth " + token
+}
+
+// Resource URLs and redirects can point outside the authenticated API.
+func restrictAuthorization(req *http.Request) {
+	u := req.URL
+	if u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "api.music.yandex.net") || (u.Port() != "" && u.Port() != "443") {
+		req.Header.Del("Authorization")
+	}
 }
 
 func (c *HttpClient) SetProxy(u *url.URL) error {
@@ -124,34 +143,30 @@ func (c *HttpClient) Get(url string) ([]byte, error) {
 }
 
 func (c *HttpClient) GetWithContext(reqCtx RequestLogContext, url string) ([]byte, error) {
-	return c.sendRequestWithHeaders(reqCtx, http.MethodGet, url, nil, nil)
+	return c.GetWithContextAndHeaders(reqCtx, url, nil)
 }
 
 func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url string, headers map[string]string) ([]byte, error) {
-	return c.sendRequestWithHeaders(reqCtx, http.MethodGet, url, nil, headers)
-}
-
-func (c *HttpClient) sendRequestWithHeaders(reqCtx RequestLogContext, method, url string, data []byte, extraHeaders map[string]string) ([]byte, error) {
 	ctx, cancel := withOptionalTimeout(c.baseContext(), c.requestTimeout)
 	defer cancel()
 
-	req, err := c.createRequest(ctx, method, url, data, extraHeaders)
+	req, err := c.newGetRequest(ctx, url, headers)
 	if err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "http request create failed", method, url,
+		c.logRequest(slog.LevelError, reqCtx, "http request create failed", url,
 			"error", err,
 		)
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	startedAt := time.Now()
-	c.logRequest(slog.LevelInfo, reqCtx, "http request started", method, url,
+	c.logRequest(slog.LevelInfo, reqCtx, "http request started", url,
 		"headers", SanitizeHeaders(req.Header),
-		"request_bytes", len(data),
+		"request_bytes", req.ContentLength,
 	)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "http request failed", method, url,
+		c.logRequest(slog.LevelError, reqCtx, "http request failed", url,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
 			"error", err,
 		)
@@ -161,7 +176,7 @@ func (c *HttpClient) sendRequestWithHeaders(reqCtx RequestLogContext, method, ur
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "http response read failed", method, url,
+		c.logRequest(slog.LevelError, reqCtx, "http response read failed", url,
 			"status_code", resp.StatusCode,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
 			"error", err,
@@ -174,19 +189,20 @@ func (c *HttpClient) sendRequestWithHeaders(reqCtx RequestLogContext, method, ur
 		logLevel = slog.LevelError
 	}
 
-	c.logRequest(logLevel, reqCtx, "http request finished", method, url,
+	c.logRequest(logLevel, reqCtx, "http request finished", url,
 		"status_code", resp.StatusCode,
 		"duration_ms", time.Since(startedAt).Milliseconds(),
 		"response_bytes", len(body),
-		"response_preview", responsePreview(resp.Header.Get("Content-Type"), body),
 	)
 
 	var errorResp model.ErrorResponse
 	if err := json.Unmarshal(body, &errorResp); err == nil && errorResp.IsError() {
-		c.logRequest(slog.LevelError, reqCtx, "api returned error payload", method, url,
+		if strings.Contains(errorResp.Error(), "://") {
+			errorResp = model.ErrorResponse{}
+			errorResp.APIError.Name = "API error"
+		}
+		c.logRequest(slog.LevelError, reqCtx, "api returned error payload", url,
 			"status_code", resp.StatusCode,
-			"api_error", errorResp.APIError.Name,
-			"api_message", errorResp.APIError.Message,
 		)
 		if resp.StatusCode >= http.StatusBadRequest {
 			return nil, &HTTPStatusError{StatusCode: resp.StatusCode, APIError: &errorResp}
@@ -196,7 +212,7 @@ func (c *HttpClient) sendRequestWithHeaders(reqCtx RequestLogContext, method, ur
 
 	if resp.StatusCode >= http.StatusBadRequest {
 		httpErr := newHTTPStatusError(resp.StatusCode, body)
-		c.logRequest(slog.LevelError, reqCtx, "http request finished with bad status", method, url,
+		c.logRequest(slog.LevelError, reqCtx, "http request finished with bad status", url,
 			"status_code", resp.StatusCode,
 			"error", httpErr,
 		)
@@ -206,10 +222,10 @@ func (c *HttpClient) sendRequestWithHeaders(reqCtx RequestLogContext, method, ur
 	return body, nil
 }
 
-func (c *HttpClient) createRequest(ctx context.Context, method, url string, data []byte, extraHeaders map[string]string) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewBuffer(data))
+func (c *HttpClient) newGetRequest(ctx context.Context, url string, extraHeaders map[string]string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("invalid request URL")
 	}
 
 	for key, value := range c.headers {
@@ -218,7 +234,7 @@ func (c *HttpClient) createRequest(ctx context.Context, method, url string, data
 	for key, value := range extraHeaders {
 		req.Header.Set(key, value)
 	}
-
+	restrictAuthorization(req)
 	return req, nil
 }
 
@@ -228,20 +244,20 @@ func (c *HttpClient) DownloadBytesWithContext(reqCtx RequestLogContext, url stri
 
 	req, err := c.createDownloadRequest(ctx, url)
 	if err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "download request create failed", http.MethodGet, url,
+		c.logRequest(slog.LevelError, reqCtx, "download request create failed", url,
 			"error", err,
 		)
 		return nil, err
 	}
 
 	startedAt := time.Now()
-	c.logRequest(slog.LevelInfo, reqCtx, "download request started", http.MethodGet, url,
+	c.logRequest(slog.LevelInfo, reqCtx, "download request started", url,
 		"headers", SanitizeHeaders(req.Header),
 	)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "download request failed", http.MethodGet, url,
+		c.logRequest(slog.LevelError, reqCtx, "download request failed", url,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
 			"error", err,
 		)
@@ -251,7 +267,7 @@ func (c *HttpClient) DownloadBytesWithContext(reqCtx RequestLogContext, url stri
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "download response read failed", http.MethodGet, url,
+		c.logRequest(slog.LevelError, reqCtx, "download response read failed", url,
 			"status_code", resp.StatusCode,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
 			"error", err,
@@ -260,16 +276,15 @@ func (c *HttpClient) DownloadBytesWithContext(reqCtx RequestLogContext, url stri
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		c.logRequest(slog.LevelError, reqCtx, "download request finished with bad status", http.MethodGet, url,
+		c.logRequest(slog.LevelError, reqCtx, "download request finished with bad status", url,
 			"status_code", resp.StatusCode,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
 			"response_bytes", len(body),
-			"response_preview", responsePreview(resp.Header.Get("Content-Type"), body),
 		)
 		return nil, fmt.Errorf("failed to download bytes: status code %d", resp.StatusCode)
 	}
 
-	c.logRequest(slog.LevelInfo, reqCtx, "download request finished", http.MethodGet, url,
+	c.logRequest(slog.LevelInfo, reqCtx, "download request finished", url,
 		"status_code", resp.StatusCode,
 		"duration_ms", time.Since(startedAt).Milliseconds(),
 		"response_bytes", len(body),
@@ -303,7 +318,7 @@ func (c *HttpClient) DownloadFileWithContext(reqCtx RequestLogContext, url, dest
 	}
 
 	if err := out.Close(); err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "download file save failed", http.MethodGet, url,
+		c.logRequest(slog.LevelError, reqCtx, "download file save failed", url,
 			"destination", destination,
 			"error", err,
 		)
@@ -312,7 +327,7 @@ func (c *HttpClient) DownloadFileWithContext(reqCtx RequestLogContext, url, dest
 	out = nil
 
 	if err := os.Rename(tempPath, destination); err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "download file save failed", http.MethodGet, url,
+		c.logRequest(slog.LevelError, reqCtx, "download file save failed", url,
 			"destination", destination,
 			"error", err,
 		)
@@ -337,41 +352,32 @@ func (c *HttpClient) downloadResponseToWriter(reqCtx RequestLogContext, url stri
 
 	req, err := c.createDownloadRequest(ctx, url)
 	if err != nil {
-		args := []any{"error", err}
-		if destination != "" {
-			args = append([]any{"destination", destination}, args...)
-		}
-		c.logRequest(slog.LevelError, reqCtx, "download request create failed", http.MethodGet, url, args...)
+		args := prefixDestination(destination, []any{"error", err})
+		c.logRequest(slog.LevelError, reqCtx, "download request create failed", url, args...)
 		return 0, err
 	}
 
 	startedAt := time.Now()
 	startArgs := prefixDestination(destination, []any{"headers", SanitizeHeaders(req.Header)})
-	c.logRequest(slog.LevelInfo, reqCtx, "download request started", http.MethodGet, url, startArgs...)
+	c.logRequest(slog.LevelInfo, reqCtx, "download request started", url, startArgs...)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
-		failArgs := []any{
+		failArgs := prefixDestination(destination, []any{
 			"duration_ms", time.Since(startedAt).Milliseconds(),
 			"error", err,
-		}
-		if destination != "" {
-			failArgs = append([]any{"destination", destination}, failArgs...)
-		}
-		c.logRequest(slog.LevelError, reqCtx, "download request failed", http.MethodGet, url, failArgs...)
+		})
+		c.logRequest(slog.LevelError, reqCtx, "download request failed", url, failArgs...)
 		return 0, fmt.Errorf("failed to download file: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
 		badArgs := prefixDestination(destination, []any{
 			"status_code", resp.StatusCode,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
-			"response_bytes", len(body),
-			"response_preview", responsePreview(resp.Header.Get("Content-Type"), body),
 		})
-		c.logRequest(slog.LevelError, reqCtx, "download request finished with bad status", http.MethodGet, url, badArgs...)
+		c.logRequest(slog.LevelError, reqCtx, "download request finished with bad status", url, badArgs...)
 		return 0, fmt.Errorf("failed to download file: status code %d", resp.StatusCode)
 	}
 
@@ -384,9 +390,9 @@ func (c *HttpClient) downloadResponseToWriter(reqCtx RequestLogContext, url stri
 			"error", err,
 		})
 		if destination != "" {
-			c.logRequest(slog.LevelError, reqCtx, "download file save failed", http.MethodGet, url, copyArgs...)
+			c.logRequest(slog.LevelError, reqCtx, "download file save failed", url, copyArgs...)
 		} else {
-			c.logRequest(slog.LevelError, reqCtx, "download response copy failed", http.MethodGet, url, copyArgs...)
+			c.logRequest(slog.LevelError, reqCtx, "download response copy failed", url, copyArgs...)
 		}
 		return written, fmt.Errorf("error writing to file: %w", err)
 	}
@@ -396,21 +402,16 @@ func (c *HttpClient) downloadResponseToWriter(reqCtx RequestLogContext, url stri
 		"duration_ms", time.Since(startedAt).Milliseconds(),
 		"response_bytes", written,
 	})
-	c.logRequest(slog.LevelInfo, reqCtx, "download request finished", http.MethodGet, url, finishArgs...)
+	c.logRequest(slog.LevelInfo, reqCtx, "download request finished", url, finishArgs...)
 
 	return written, nil
 }
 
 func (c *HttpClient) createDownloadRequest(ctx context.Context, url string) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := c.newGetRequest(ctx, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
-
-	for key, value := range c.headers {
-		req.Header.Set(key, value)
-	}
-
 	return req, nil
 }
 
@@ -436,32 +437,25 @@ func withOptionalTimeout(ctx context.Context, timeout time.Duration) (context.Co
 	return context.WithTimeout(ctx, timeout)
 }
 
-func (c *HttpClient) logRequest(level slog.Level, reqCtx RequestLogContext, msg, method, rawURL string, args ...any) {
+func (c *HttpClient) logRequest(level slog.Level, reqCtx RequestLogContext, msg, rawURL string, args ...any) {
 	attrs := []any{
-		"method", method,
+		"method", http.MethodGet,
 		"url", SanitizeURL(rawURL),
 	}
 	attrs = append(attrs, args...)
 	c.logger.LogRequest(level, reqCtx, msg, attrs...)
 }
 
-func responsePreview(contentType string, body []byte) string {
-	if len(body) == 0 {
-		return ""
+// net/http wraps transport errors with the full request URL, including signatures.
+func (c *HttpClient) do(req *http.Request) (*http.Response, error) {
+	resp, err := c.httpClient.Do(req)
+	if e, ok := err.(*url.Error); ok {
+		if strings.Contains(e.Err.Error(), "://") {
+			return nil, errors.New("HTTP request failed")
+		}
+		return nil, e.Err
 	}
-
-	contentType = strings.ToLower(contentType)
-	if !strings.Contains(contentType, "json") && !strings.Contains(contentType, "xml") && !strings.Contains(contentType, "text") && !isMostlyPrintable(body) {
-		return ""
-	}
-
-	const maxPreviewBytes = 512
-	preview := strings.TrimSpace(string(body))
-	if len(preview) <= maxPreviewBytes {
-		return preview
-	}
-
-	return preview[:maxPreviewBytes] + "...(truncated)"
+	return resp, err
 }
 
 func isMostlyPrintable(body []byte) bool {

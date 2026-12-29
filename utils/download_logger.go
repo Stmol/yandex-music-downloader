@@ -205,21 +205,9 @@ func SanitizeURL(rawURL string) string {
 
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return rawURL
+		return "<redacted>"
 	}
-
-	path := strings.Trim(parsed.EscapedPath(), "/")
-	if path == "" {
-		return parsed.Scheme + "://" + parsed.Host
-	}
-
-	segments := strings.Split(path, "/")
-	redactedPath := "/" + segments[0]
-	if len(segments) > 1 {
-		redactedPath += "/<redacted>"
-	}
-
-	return parsed.Scheme + "://" + parsed.Host + redactedPath
+	return parsed.Scheme + "://" + parsed.Host
 }
 
 func (w *synchronizedWriter) Write(p []byte) (int, error) {

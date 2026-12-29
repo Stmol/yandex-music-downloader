@@ -20,7 +20,7 @@ type HTTPStatusError struct {
 
 func newHTTPStatusError(statusCode int, body []byte) *HTTPStatusError {
 	text := strings.TrimSpace(string(body))
-	if !utf8.ValidString(text) || !isMostlyPrintable(body) {
+	if strings.Contains(text, "://") || !utf8.ValidString(text) || !isMostlyPrintable(body) {
 		text = ""
 	}
 	text = SanitizeTerminalText(text)
