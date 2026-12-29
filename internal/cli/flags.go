@@ -175,6 +175,7 @@ func readLinksFile(path string) ([]downloadLink, error) {
 	defer file.Close()
 
 	var links []downloadLink
+	invalidURLChar := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
 	scanner := bufio.NewScanner(file)
 	line := 0
 	for scanner.Scan() {
@@ -190,7 +191,7 @@ func readLinksFile(path string) ([]downloadLink, error) {
 		if !utf8.ValidString(text) {
 			return nil, fmt.Errorf("--file line %d: invalid UTF-8", line)
 		}
-		if _, err := source.Parse(text); err != nil || strings.IndexFunc(text, unicode.IsSpace) >= 0 {
+		if _, err := source.Parse(text); err != nil || strings.IndexFunc(text, invalidURLChar) >= 0 {
 			return nil, fmt.Errorf("--file line %d: invalid Yandex Music URL", line)
 		}
 		links = append(links, downloadLink{url: text, line: line})

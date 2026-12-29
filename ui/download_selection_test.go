@@ -8,6 +8,7 @@ import (
 
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -127,6 +128,30 @@ func TestSelectionFitsNarrowWindow(t *testing.T) {
 		assert.Contains(t, header, "[ FLAC ]")
 		assert.Contains(t, ansi.Strip(renderActionBar(m)), "s download selected")
 	}
+}
+
+func TestMarkFilteredTrackKeepsPageWithinWindow(t *testing.T) {
+	m := NewDownloadModel(nil)
+	tracks := make([]model.Track, 40)
+	for i := range tracks {
+		id := strconv.Itoa(i + 1)
+		tracks[i] = model.Track{ID: model.FlexibleID(id), Title: "Track " + id, Available: true}
+	}
+	m.AddTracks(tracks)
+	m.Resize(80, 24-rootTopPadding)
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(keyText("Track"))
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	require.Len(t, m.trackList.VisibleItems(), 40)
+	m, _ = m.Update(keyText("f"))
+	require.Equal(t, 1, m.trackList.Paginator.Page)
+	uid := m.trackList.SelectedItem().(TrackListItem).uid
+
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	assert.LessOrEqual(t, lipgloss.Height(m.render()), m.windowHeight)
+	assert.Equal(t, 1, m.trackList.Paginator.Page)
+	assert.Equal(t, uid, m.trackList.SelectedItem().(TrackListItem).uid)
+	assert.True(t, m.marked[uid])
 }
 
 func TestMarkVisibleAcrossPagesAndOverlappingFilters(t *testing.T) {

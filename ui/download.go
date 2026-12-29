@@ -613,11 +613,14 @@ func (m *DownloadModel) resizeToWindow() {
 
 	m.progress.SetWidth(contentWidth)
 	m.trackList.SetWidth(contentWidth)
-	height := m.availableTrackListHeight()
+	m.setTrackListHeight(m.availableTrackListHeight())
+}
+
+func (m *DownloadModel) setTrackListHeight(height int) {
 	hadPagination := m.trackList.Paginator.TotalPages > 1
 	m.trackList.SetHeight(height)
 	if !hadPagination && m.trackList.Paginator.TotalPages > 1 {
-		// Reserve space for the paginator that appeared when the list shrank.
+		// Bubbles uses the previous paginator height when computing page size.
 		m.trackList.SetHeight(height)
 	}
 }
@@ -902,7 +905,7 @@ func (m *DownloadModel) updateTrackList() {
 	if filter := m.trackList.SetItems(items); filter != nil {
 		// SetItems clears filtered rows. Rebuild them before restoring the cursor.
 		m.trackList, _ = m.trackList.Update(filter())
-		m.trackList.SetHeight(m.trackList.Height())
+		m.setTrackListHeight(m.trackList.Height())
 	}
 	visible := m.trackList.VisibleItems()
 	if hadSelection {
