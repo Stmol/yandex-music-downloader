@@ -44,6 +44,7 @@ func TestResolveUsesDefaultsWithoutSources(t *testing.T) {
 
 	assert.Equal(t, ya.AudioFormatMP3, settings.Format)
 	assert.Equal(t, "./downloads", settings.DownloadDir)
+	assert.Equal(t, 3, settings.Concurrency)
 	assert.Equal(t, 0, settings.Timeout)
 	assert.False(t, settings.SkipCover)
 	assert.Nil(t, settings.ProxyURL)
@@ -61,6 +62,7 @@ func TestResolvePrecedenceForEverySetting(t *testing.T) {
 	}{
 		{key: "format", file: "flac", envValue: "mp3", flag: "flac", got: func(s Settings) string { return string(s.Format) }},
 		{key: "download_dir", file: "./file", envValue: "./env", flag: "./flag", got: func(s Settings) string { return s.DownloadDir }},
+		{key: "concurrency", file: "1", envValue: "2", flag: "8", got: func(s Settings) string { return s.Show("concurrency") }},
 		{key: "timeout", file: "10", envValue: "20", flag: "30", got: func(s Settings) string { return s.Show("timeout") }},
 		{key: "skip_cover", file: "true", envValue: "false", flag: "true", got: func(s Settings) string { return s.Show("skip_cover") }},
 		{key: "proxy", file: "http://file.local:1", envValue: "http://env.local:2", flag: "http://flag.local:3", got: func(s Settings) string { return s.ProxyURL.String() }},
@@ -285,7 +287,7 @@ func TestEntriesListEverySettingInOrder(t *testing.T) {
 	for _, entry := range settings.Entries() {
 		keys = append(keys, entry.Key)
 	}
-	assert.Equal(t, []string{"format", "download_dir", "timeout", "skip_cover", "proxy"}, keys)
+	assert.Equal(t, []string{"format", "download_dir", "concurrency", "timeout", "skip_cover", "proxy"}, keys)
 }
 
 func TestNamesAreDerivedFromTheConfigKey(t *testing.T) {

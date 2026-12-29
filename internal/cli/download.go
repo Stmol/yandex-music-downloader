@@ -137,10 +137,11 @@ func runDownloadWithClient(
 	summary, interrupted := consumeDownloadEventsWithFlush(
 		stdout,
 		batch.Run(batch.Config{
-			Client:    client,
-			Tracks:    tracks,
-			OutputDir: settings.DownloadDir,
-			Context:   batchContext,
+			Client:      client,
+			Tracks:      tracks,
+			OutputDir:   settings.DownloadDir,
+			Context:     batchContext,
+			Concurrency: settings.Concurrency,
 			Options: ya.DownloadOptions{
 				SkipCover:   settings.SkipCover,
 				AudioFormat: settings.Format,

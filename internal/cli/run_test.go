@@ -23,6 +23,9 @@ func TestRunDispatchesHelpToTheSelectedCommand(t *testing.T) {
 			if got := Run(tt.args, &stdout, &stderr); got != 0 {
 				t.Fatalf("Run(%q) exit code = %d, want 0; stderr = %q", tt.args, got, stderr.String())
 			}
+			if !strings.Contains(stderr.String(), "YAMDL_CONCURRENCY") {
+				t.Errorf("missing concurrency in help: %q", stderr.String())
+			}
 			if !strings.Contains(stderr.String(), tt.want) {
 				t.Fatalf("stderr = %q, want %q", stderr.String(), tt.want)
 			}

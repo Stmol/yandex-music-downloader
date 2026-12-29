@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -22,7 +23,6 @@ import (
 
 // Global constants.
 const (
-	maxConcurrentDownloads   = 3 // Maximum number of concurrent downloads.
 	defaultTrackListHeight   = 18
 	minTrackListHeight       = 6
 	downloadHorizontalChrome = 5
@@ -182,7 +182,9 @@ type DownloadModel struct {
 	client          downloadClient
 	downloadOptions ya.DownloadOptions
 	// downloadDir is where downloads are saved; empty means utils.DefaultOutputDir.
-	downloadDir string
+	downloadDir   string
+	concurrency   int
+	cancelSession context.CancelFunc
 
 	// Error message.
 	errorMsg string
@@ -488,6 +490,10 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		cmd = nextDownloadSessionEvent(m.sessionEvents)
 
 	case DownloadEndMsg:
+		if m.cancelSession != nil {
+			m.cancelSession()
+			m.cancelSession = nil
+		}
 		m.isDownloading = false
 		if m.shutdownRequested {
 			m.normalizeCanceledTracks()
@@ -680,13 +686,14 @@ func (m *DownloadModel) startDownloadSession(selectedOnly bool) tea.Cmd {
 			progress = append(progress, *item)
 		}
 	}
-	client := m.client
-	logger := downloadLogger(client)
-	options := m.downloadOptions
-
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancelSession = cancel
+	session := NewDownloadSession(m.client, downloadLogger(m.client), m.downloadOptions, targetDir)
+	if m.concurrency > 0 {
+		session.concurrency = m.concurrency
+	}
 	return func() tea.Msg {
-		session := NewDownloadSession(client, logger, options, targetDir)
-		return downloadSessionStartedMsg{events: session.Run(progress)}
+		return downloadSessionStartedMsg{events: session.run(ctx, progress)}
 	}
 }
 
@@ -1348,6 +1355,9 @@ func (m *DownloadModel) requestShutdown(reason string, quitAfterCancel bool) {
 		"is_downloading", m.isDownloading,
 	)
 
+	if m.cancelSession != nil {
+		m.cancelSession()
+	}
 	if m.client != nil {
 		m.client.Cancel()
 	}
