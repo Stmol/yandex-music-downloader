@@ -13,7 +13,7 @@ func TestRunDispatchesHelpToTheSelectedCommand(t *testing.T) {
 		want string
 	}{
 		{name: "tui", args: []string{"--help"}, want: "Usage of yamdl:"},
-		{name: "download", args: []string{"download", "--help"}, want: "Usage: yamdl download --token TOKEN --link URL [options]"},
+		{name: "download", args: []string{"download", "--help"}, want: "Usage: yamdl download --token TOKEN (--link URL [--link URL ...] | --file PATH) [options]"},
 		{name: "config", args: []string{"config", "--help"}, want: "Usage: yamdl config [options]"},
 	}
 
