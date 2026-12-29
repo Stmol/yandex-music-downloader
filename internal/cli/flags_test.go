@@ -99,7 +99,7 @@ func TestParseDownloadOptionsAcceptsCurrentDownloadFlags(t *testing.T) {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
 	options := parsed.options
-	if options.token != "abc123" || options.link != "https://music.yandex.ru/album/123" {
+	if options.token != "abc123" || len(options.links) != 1 || options.links[0] != "https://music.yandex.ru/album/123" {
 		t.Fatalf("unexpected required options: %#v", options)
 	}
 	settings := options.settings
@@ -151,6 +151,7 @@ func TestParseDownloadOptionsRejectsInvalidInput(t *testing.T) {
 	}{
 		{name: "missing --token", args: []string{"--link", "https://music.yandex.ru/album/123"}},
 		{name: "missing --link", args: []string{"--token", "abc123"}},
+		{name: "empty middle --link", args: withDownloadArgs("--link", "  ", "--link=music.yandex.ru/album/1"), wantContains: "--link 2"},
 		{name: "invalid --format", args: withDownloadArgs("--format", "aac")},
 		{name: "negative --timeout", args: withDownloadArgs("--timeout", "-1")},
 		{name: "non-numeric --timeout", args: withDownloadArgs("--timeout", "soon")},
@@ -312,8 +313,8 @@ func TestParseDownloadOptionsAcceptsArtistLink(t *testing.T) {
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.link != "https://music.yandex.ru/artist/170660" {
-		t.Fatalf("link = %q", parsed.options.link)
+	if len(parsed.options.links) != 1 || parsed.options.links[0] != "https://music.yandex.ru/artist/170660" {
+		t.Fatalf("link = %q", parsed.options.links)
 	}
 }
 

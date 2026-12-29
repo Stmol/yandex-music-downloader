@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"ya-music/internal/batch"
@@ -67,9 +68,26 @@ func runDownload(args []string, stdout, stderr io.Writer) int {
 	interrupts := newInterruptSignals()
 	defer interrupts.stop()
 
+	return runDownloadWithClient(options, client, downloadLogger, interrupts, stdout, stderr)
+}
+
+type downloadClient interface {
+	downloadPreflightClient
+	Cancel()
+	DownloadTrackWithOptions(model.Track, string, ya.DownloadOptions) (string, error)
+}
+
+func runDownloadWithClient(
+	options downloadOptions,
+	client downloadClient,
+	downloadLogger *utils.DownloadLogger,
+	interrupts interruptSignals,
+	stdout, stderr io.Writer,
+) int {
+	settings := options.settings
 	preflight, interrupted := awaitDownloadPreflight(
 		stdout,
-		startDownloadPreflight(client, options.link),
+		startDownloadPreflight(client, options, interrupts.first),
 		interrupts.first,
 		client.Cancel,
 	)
@@ -77,13 +95,26 @@ func runDownload(args []string, stdout, stderr io.Writer) int {
 		return 130
 	}
 	if preflight.err != nil {
-		fmt.Fprintln(stderr, preflight.err)
+		fmt.Fprintln(stderr, utils.SanitizeTerminalText(preflight.err.Error()))
 		return 1
 	}
-	tracks := preflight.tracks
-	reportSkippedAlbums(stderr, preflight.skippedAlbums)
-	for _, album := range preflight.skippedAlbums {
-		downloadLogger.Error("album skipped", "album_id", album.ID, "title", album.Title, "error", album.Err)
+	var tracks []model.Track
+	skippedAlbums := 0
+	for i, result := range preflight.sources {
+		if i == 0 {
+			tracks = result.Tracks
+		} else {
+			tracks = append(tracks, result.Tracks...)
+		}
+		skippedAlbums += len(result.SkippedAlbums)
+		for _, album := range result.SkippedAlbums {
+			if len(options.links) > 1 {
+				fmt.Fprintf(stderr, "Source %d: ", i+1)
+			}
+			album.Err = safePreflightError(album.Err, options.token)
+			reportSkippedAlbum(stderr, album)
+			downloadLogger.Error("album skipped", "source_index", i+1, "album_id", album.ID, "title", album.Title, "error", album.Err)
+		}
 	}
 
 	if err := utils.EnsureOutputDir(settings.DownloadDir); err != nil {
@@ -91,7 +122,7 @@ func runDownload(args []string, stdout, stderr io.Writer) int {
 	}
 
 	downloadLogger.Info("batch download started",
-		"source", utils.SanitizeURL(options.link),
+		"source_count", len(options.links),
 		"total_tracks", len(tracks),
 		"format", settings.Format,
 		"output", settings.DownloadDir,
@@ -125,7 +156,7 @@ func runDownload(args []string, stdout, stderr io.Writer) int {
 		summary.skipped,
 		summary.failed,
 	)
-	if skippedAlbums := len(preflight.skippedAlbums); skippedAlbums > 0 {
+	if skippedAlbums > 0 {
 		fmt.Fprintf(stdout, "Albums not loaded: %d\n", skippedAlbums)
 	}
 	fmt.Fprintf(stdout, "Output: %s\n", settings.DownloadDir)
@@ -133,7 +164,7 @@ func runDownload(args []string, stdout, stderr io.Writer) int {
 		"downloaded", summary.downloaded,
 		"skipped", summary.skipped,
 		"failed", summary.failed,
-		"albums_not_loaded", len(preflight.skippedAlbums),
+		"albums_not_loaded", skippedAlbums,
 		"interrupted", interrupted,
 	)
 	if interrupted {
@@ -165,37 +196,74 @@ type downloadPreflightClient interface {
 }
 
 type downloadPreflightResult struct {
-	tracks        []model.Track
-	skippedAlbums []source.SkippedAlbum
-	err           error
+	sources      []source.Result
+	sourceNumber int // One-based for multiple links, zero for single-link output or account validation.
+	err          error
 }
 
-func startDownloadPreflight(client downloadPreflightClient, link string) <-chan downloadPreflightResult {
+func startDownloadPreflight(client downloadPreflightClient, options downloadOptions, interrupt <-chan struct{}) <-chan downloadPreflightResult {
 	results := make(chan downloadPreflightResult, 1)
 	go func() {
 		defer close(results)
-		results <- runDownloadPreflight(client, link)
+		results <- runDownloadPreflight(client, options, interrupt)
 	}()
 	return results
 }
 
-func runDownloadPreflight(client downloadPreflightClient, link string) downloadPreflightResult {
+func runDownloadPreflight(client downloadPreflightClient, options downloadOptions, interrupt <-chan struct{}) downloadPreflightResult {
 	account, err := client.AccountStatus()
 	if err != nil || account == nil || account.Uid == 0 {
 		if err == nil {
 			err = errors.New("account has no user ID")
 		}
-		return downloadPreflightResult{err: fmt.Errorf("failed to validate token: %w", err)}
+		return downloadPreflightResult{err: fmt.Errorf("failed to validate token: %w", safePreflightError(err, options.token))}
 	}
 
-	result, err := source.Resolve(client, link)
-	if err != nil {
-		return downloadPreflightResult{err: fmt.Errorf("failed to resolve source: %w", err)}
+	var preflight downloadPreflightResult
+	for i, link := range options.links {
+		select {
+		case <-interrupt:
+			return preflight
+		default:
+		}
+
+		label := "source"
+		if len(options.links) > 1 {
+			preflight.sourceNumber = i + 1
+			label = fmt.Sprintf("source %d", i+1)
+		}
+		result, err := source.Resolve(client, link)
+		if err != nil {
+			preflight.err = fmt.Errorf("failed to resolve %s: %w", label, safePreflightError(err, options.token))
+			return preflight
+		}
+		if len(result.Tracks) == 0 {
+			preflight.err = fmt.Errorf("failed to resolve %s: no tracks found", label)
+			return preflight
+		}
+		preflight.sources = append(preflight.sources, result)
 	}
-	if len(result.Tracks) == 0 {
-		return downloadPreflightResult{err: errors.New("failed to resolve source: no tracks found")}
+	return preflight
+}
+
+type redactedPreflightError struct{ cause error }
+
+func (e redactedPreflightError) Error() string { return "request failed" }
+func (e redactedPreflightError) Unwrap() error { return e.cause }
+
+// Match schemeless links without hiding bare hostnames in DNS errors.
+var schemelessMusicURL = regexp.MustCompile(`music\.yandex\.[a-z0-9.-]+(:[0-9]+)?[/?#]`)
+
+// Provider and transport errors may include a signed URL or authorization header.
+func safePreflightError(err error, token string) error {
+	message := err.Error()
+	lower := strings.ToLower(message)
+	if (token != "" && strings.Contains(message, token)) || strings.Contains(lower, "://") ||
+		schemelessMusicURL.MatchString(lower) || strings.Contains(lower, "authorization") ||
+		strings.Contains(lower, "oauth ") || strings.Contains(lower, "bearer ") {
+		return redactedPreflightError{err}
 	}
-	return downloadPreflightResult{tracks: result.Tracks, skippedAlbums: result.SkippedAlbums}
+	return err
 }
 
 func awaitDownloadPreflight(
@@ -204,36 +272,29 @@ func awaitDownloadPreflight(
 	firstInterrupt <-chan struct{},
 	cancelInFlight func(),
 ) (downloadPreflightResult, bool) {
-	cancelAndWait := func() (downloadPreflightResult, bool) {
+	var result downloadPreflightResult
+	select {
+	case <-firstInterrupt:
 		if cancelInFlight != nil {
 			cancelInFlight()
 		}
-		result := <-results
-		fmt.Fprintln(stdout, "Interrupted: preflight cancelled")
-		return result, true
-	}
-
-	select {
-	case <-firstInterrupt:
-		return cancelAndWait()
-	default:
-	}
-
-	select {
-	case <-firstInterrupt:
-		return cancelAndWait()
-	case result := <-results:
+		result = <-results
+	case result = <-results:
 		select {
 		case <-firstInterrupt:
 			if cancelInFlight != nil {
 				cancelInFlight()
 			}
-			fmt.Fprintln(stdout, "Interrupted: preflight cancelled")
-			return result, true
 		default:
 			return result, false
 		}
 	}
+	fmt.Fprint(stdout, "Interrupted: preflight cancelled")
+	if result.sourceNumber > 0 {
+		fmt.Fprintf(stdout, " (source %d)", result.sourceNumber)
+	}
+	fmt.Fprintln(stdout)
+	return result, true
 }
 
 func consumeDownloadEventsWithFlush(
@@ -320,11 +381,7 @@ func formatBatchEvent(event batch.Event) string {
 	return fmt.Sprintf("[%s] %s", status, event.Track.DisplayLabel())
 }
 
-// reportSkippedAlbums warns about albums of an artist discography that could
-// not be loaded, so an incomplete download does not look complete.
-func reportSkippedAlbums(w io.Writer, skipped []source.SkippedAlbum) {
-	for _, album := range skipped {
-		fmt.Fprintf(w, "Warning: album %s could not be loaded and was skipped: %s\n",
-			album.Label(), utils.SanitizeTerminalText(album.Err.Error()))
-	}
+func reportSkippedAlbum(w io.Writer, album source.SkippedAlbum) {
+	fmt.Fprintf(w, "Warning: album %s could not be loaded and was skipped: %s\n",
+		album.Label(), utils.SanitizeTerminalText(album.Err.Error()))
 }

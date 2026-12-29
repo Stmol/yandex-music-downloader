@@ -64,6 +64,16 @@ Use the `download` subcommand to fetch a track, album, artist discography, playl
   --download-dir ./downloads
 ```
 
+Repeat `--link` to download several sources in one batch:
+
+```bash
+./yamdl download --token TOKEN \
+  --link https://music.yandex.ru/album/10733135 \
+  --link https://music.yandex.ru/artist/170660
+```
+
+YAMDL checks the account once and loads the sources in the order given before downloading any tracks. If a source fails or contains no tracks, the command reports its number and exits with code 1. An empty `--link` exits with code 2 before any network request. Repeated track IDs across sources count as duplicates in the same summary.
+
 Available options:
 
 - `--token <token>` is required. Provide your Yandex Music OAuth token.

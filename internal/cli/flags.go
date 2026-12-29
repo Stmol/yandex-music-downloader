@@ -18,7 +18,7 @@ type parseOutcome[T any] struct {
 
 type downloadOptions struct {
 	token    string
-	link     string
+	links    []string
 	settings config.Settings
 }
 
@@ -68,9 +68,12 @@ func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[download
 	options := downloadOptions{}
 	flags, settingFlags := newSettingFlagSet("yamdl download", stderr)
 	flags.StringVar(&options.token, "token", "", "Yandex Music authentication token (required)")
-	flags.StringVar(&options.link, "link", "", "Yandex Music track, album, artist, playlist, or chart URL (required)")
+	flags.Func("link", "Yandex Music track, album, artist, playlist, or chart URL (required, repeatable)", func(value string) error {
+		options.links = append(options.links, strings.TrimSpace(value))
+		return nil
+	})
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: yamdl download --token TOKEN --link URL [options]")
+		fmt.Fprintln(stderr, "Usage: yamdl download --token TOKEN --link URL [--link URL ...] [options]")
 		flags.PrintDefaults()
 	}
 	if code, ok := parseFlags(flags, args); !ok {
@@ -84,9 +87,15 @@ func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[download
 		fmt.Fprintln(stderr, "--token is required")
 		return parseOutcome[downloadOptions]{exitCode: 2}
 	}
-	if strings.TrimSpace(options.link) == "" {
+	if len(options.links) == 0 || (len(options.links) == 1 && options.links[0] == "") {
 		fmt.Fprintln(stderr, "--link is required")
 		return parseOutcome[downloadOptions]{exitCode: 2}
+	}
+	for i, link := range options.links {
+		if link == "" {
+			fmt.Fprintf(stderr, "--link %d must not be empty\n", i+1)
+			return parseOutcome[downloadOptions]{exitCode: 2}
+		}
 	}
 	settings, ok := resolveSettings(settingFlags, stderr)
 	if !ok {
@@ -94,7 +103,6 @@ func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[download
 	}
 	options.settings = settings
 	options.token = strings.TrimSpace(options.token)
-	options.link = strings.TrimSpace(options.link)
 	return parseOutcome[downloadOptions]{options: options, proceed: true}
 }
 
