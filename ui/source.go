@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -30,6 +31,7 @@ type SourceModel struct {
 	isProcessing bool
 	showExamples bool
 	width        int
+	height       int
 }
 
 func NewSourceModel(client source.Client) SourceModel {
@@ -58,6 +60,7 @@ func (m *SourceModel) setTheme(t *theme) {
 }
 
 func (m *SourceModel) Resize(width, height int) {
+	m.height = height
 	m.width = max(minInputWidth, width-marginLeftStyle.GetHorizontalMargins())
 	resizeInput(&m.urlInput, m.width)
 }
@@ -77,18 +80,13 @@ func (m *SourceModel) Reset() tea.Cmd {
 
 func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	key, pressed := msg.(tea.KeyPressMsg)
-	if m.showExamples {
-		if pressed && (key.Code == tea.KeyEsc || key.String() == "tab") {
-			m.showExamples = false
-			return m, m.urlInput.Focus()
-		}
-		return m, nil
-	}
 	if pressed && !m.isProcessing {
 		switch key.String() {
 		case "tab":
-			m.showExamples = true
-			m.urlInput.Blur()
+			m.showExamples = !m.showExamples
+			return m, nil
+		case "esc":
+			m.showExamples = false
 			return m, nil
 		case "enter":
 			return m.handleEnterKey()
@@ -161,7 +159,7 @@ var sourceExamples = []struct {
 
 func (m SourceModel) renderExamples() string {
 	const host = "https://music.yandex.ru"
-	lines := []string{m.theme.active.Render("URL EXAMPLES")}
+	var lines []string
 	if m.width < 84 {
 		intro := "Start with " + host
 		if ansi.StringWidth(intro) > m.width {
@@ -176,32 +174,45 @@ func (m SourceModel) renderExamples() string {
 			lines = append(lines, m.theme.muted.Render(example.name+": ")+m.theme.primary.Render(host+example.path))
 		}
 	}
-	back := m.theme.key.Render("Tab") + "/" + m.theme.key.Render("Esc") + "  " + m.theme.primary.Render("Back to URL")
-	return strings.Join(append(lines, back), "\n")
+	return strings.Join(lines, "\n")
 }
 
 func (m SourceModel) render() string {
-	if m.showExamples {
-		return m.renderExamples()
-	}
-	s := m.theme.renderScreenHeader("SOURCE", "Paste a Yandex Music link") + "\n\n" + m.urlInput.View()
+	header := m.theme.renderScreenHeader("SOURCE", "Paste a Yandex Music link")
+	input := m.urlInput.View()
 	if m.isProcessing {
-		return s + "\n\n" + m.spinner.View() + " Loading..."
+		return header + "\n\n" + input + "\n\n" + m.spinner.View() + " Loading..."
 	}
 
+	status := m.theme.muted.Render(ansi.Wrap("Track · Album · Artist · Playlist · Chart", m.width, ""))
 	if m.errorMsg != "" {
-		s += "\n" + m.theme.failure.Render(ansi.Truncate(m.errorMsg, m.width, "…"))
+		status = m.theme.failure.Render(ansi.Truncate(m.errorMsg, m.width, "…"))
 	} else if ref, err := source.Parse(strings.TrimSpace(m.urlInput.Value())); err == nil {
 		for _, example := range sourceExamples {
 			if ref.Kind == example.kind {
-				s += "\n" + m.theme.success.Render("Detected: "+example.name)
+				status = m.theme.success.Render("Detected: " + example.name)
 				break
 			}
 		}
-	} else {
-		s += "\n" + m.theme.muted.Render(ansi.Wrap("Track · Album · Artist · Playlist · Chart", m.width, ""))
 	}
 	load := m.theme.key.Render("Enter") + "  " + m.theme.primary.Render("Load")
-	examples := m.theme.key.Render("Tab") + "  " + m.theme.primary.Render("Examples")
-	return s + "\n\n" + load + "   " + examples
+	keys := load + "   " + m.theme.key.Render("Tab")
+	form := header + "\n\n" + input + "\n" + status + "\n\n" + keys
+	if !m.showExamples {
+		return form + "  " + m.theme.primary.Render("Examples")
+	}
+	hide := "/" + m.theme.key.Render("Esc") + "  " + m.theme.primary.Render("Hide")
+	list := m.renderExamples()
+	height := lipgloss.Height(form) + lipgloss.Height(list)
+	if height < m.height {
+		return form + hide + "\n\n" + list
+	}
+	// The root can reclaim its top padding before we drop the header.
+	if height > m.height+rootTopPadding {
+		if strings.Contains(status, "\n") {
+			status = m.theme.muted.Render("Paste a Yandex Music link")
+		}
+		form = input + "\n" + status + "\n" + keys
+	}
+	return form + hide + "\n" + list
 }

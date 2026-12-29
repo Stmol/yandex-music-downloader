@@ -26,7 +26,6 @@ func TestSourceRecognition(t *testing.T) {
 		view := ansi.Strip(m.render())
 		require.Contains(t, view, "Detected: "+tt.kind)
 		require.Equal(t, 1, strings.Count(view, "?from=test"))
-		require.NotContains(t, view, "URL EXAMPLES")
 	}
 }
 
@@ -36,6 +35,12 @@ func TestSourceResizeAndExamples(t *testing.T) {
 	root, _ = root.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
 	require.LessOrEqual(t, lipgloss.Width(root.View().Content), 29)
 	url := "https://music.yandex.ru/album/1/track/2?from=" + strings.Repeat("x", 39)
+	root, _ = root.Update(keyCode(tea.KeyF1))
+	require.False(t, root.(Model).sourceModel.showExamples)
+	root, _ = root.Update(keyCode(tea.KeyTab))
+	empty := ansi.Strip(root.View().Content)
+	require.LessOrEqual(t, lipgloss.Height(empty), 12)
+	require.LessOrEqual(t, lipgloss.Width(empty), 29)
 	root, _ = root.Update(tea.PasteMsg{Content: url})
 	root, _ = root.Update(keyCode(tea.KeyLeft))
 	for _, size := range []tea.WindowSizeMsg{
@@ -50,39 +55,34 @@ func TestSourceResizeAndExamples(t *testing.T) {
 			require.LessOrEqual(t, lipgloss.Height(view), size.Height)
 			return view
 		}
-		view := checkSize()
-		require.Contains(t, view, "xxx")
-		require.Contains(t, view, "Detected: Track")
-		require.Contains(t, view, "Tab  Examples")
-		require.NotContains(t, view, "F1")
-		root, _ = root.Update(keyCode(tea.KeyF1))
-		require.False(t, root.(Model).sourceModel.showExamples)
-		root, _ = root.Update(keyCode(tea.KeyTab))
 		examples := checkSize()
-		require.Contains(t, examples, "https://music.yandex.ru")
-		joined := strings.Join(strings.Fields(examples), "")
+		require.Contains(t, examples, "xxx")
+		require.Contains(t, examples, "Detected: Track")
+		require.True(t, root.(Model).sourceModel.urlInput.Focused())
+		_, list, found := strings.Cut(examples, "Enter  Load   Tab/Esc  Hide")
+		require.True(t, found)
+		require.Contains(t, list, "https://music.yandex.ru")
+		joined := strings.Join(strings.Fields(list), "")
 		for _, example := range sourceExamples {
 			_, rest, found := strings.Cut(joined, example.path)
 			require.True(t, found, "missing example %s", example.path)
 			joined = rest
 		}
-		require.Contains(t, examples, "Tab/Esc  Back to URL")
-		root, _ = root.Update(keyText("q"))
-		var cmd tea.Cmd
-		root, cmd = root.Update(keyCode(tea.KeyEnter))
-		require.Nil(t, cmd)
-		checkField := func() {
-			t.Helper()
-			field := root.(Model).sourceModel.urlInput
-			require.True(t, field.Focused())
-			require.Equal(t, url, field.Value())
-			require.Equal(t, len(url)-1, field.Position())
-		}
 		root, _ = root.Update(keyCode(tea.KeyEsc))
-		checkField()
+		view := checkSize()
+		require.Contains(t, view, "xxx")
+		require.Contains(t, view, "Detected: Track")
+		require.Contains(t, view, "Tab  Examples")
+		require.NotContains(t, view, "F1")
+		require.NotContains(t, view, "/chart/world")
+		if size.Height >= 20 {
+			require.Equal(t, strings.Split(view, "Enter  Load")[0], strings.Split(examples, "Enter  Load")[0])
+		}
+		field := root.(Model).sourceModel.urlInput
+		require.True(t, field.Focused())
+		require.Equal(t, url, field.Value())
+		require.Equal(t, len(url)-1, field.Position())
 		root, _ = root.Update(keyCode(tea.KeyTab))
-		root, _ = root.Update(keyCode(tea.KeyTab))
-		checkField()
 	}
 }
 
@@ -97,7 +97,7 @@ func TestSourceShortcutStyles(t *testing.T) {
 		require.Contains(t, view, palette.key.Render("Enter")+"  "+palette.primary.Render("Load"))
 		require.Contains(t, view, palette.key.Render("Tab")+"  "+palette.primary.Render("Examples"))
 		m, _ = m.Update(keyCode(tea.KeyTab))
-		require.Contains(t, m.render(), palette.key.Render("Tab")+"/"+palette.key.Render("Esc")+"  "+palette.primary.Render("Back to URL"))
+		require.Contains(t, m.render(), palette.key.Render("Tab")+"/"+palette.key.Render("Esc")+"  "+palette.primary.Render("Hide"))
 		m, _ = m.Update(keyCode(tea.KeyTab))
 		require.False(t, m.showExamples)
 		require.True(t, m.urlInput.Focused())
@@ -142,6 +142,7 @@ func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
 	m := StartUi(nil)
 	m.sourceModel = NewSourceModel(c)
 	root, _ := m.Update(TokenOkMsg{})
+	root, _ = root.Update(keyCode(tea.KeyTab))
 	for _, input := range []string{"", "music.yandex.ru/album/"} {
 		root, _ = root.Update(tea.PasteMsg{Content: input})
 		require.NotContains(t, root.View().Content, "Invalid URL")
@@ -155,6 +156,7 @@ func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
 	root, _ = root.Update(keyText("q"))
 	require.Equal(t, "music.yandex.ru/album/1/track/2?q", root.(Model).sourceModel.urlInput.Value())
 	require.Contains(t, root.View().Content, "Detected: Track")
+	require.Contains(t, root.View().Content, "/chart/world")
 	require.Empty(t, c.calls)
 	root, submit := root.Update(keyCode(tea.KeyEnter))
 	root, _ = root.Update(keyCode(tea.KeyTab))
