@@ -49,6 +49,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	utils.Debug(fmt.Sprintf("Update: %T", msg))
 
 	switch msg := msg.(type) {
+	case tea.BlurMsg:
+		m.downloadModel.windowBlurred = m.downloadModel.notifications
+		return m, nil
+	case tea.FocusMsg, tea.ResumeMsg:
+		m.downloadModel.windowBlurred = false
+		return m, nil
+
 	case tea.BackgroundColorMsg:
 		t := darkTheme
 		if msg.Color != nil && !msg.IsDark() {
@@ -133,6 +140,8 @@ func (m Model) View() tea.View {
 	view := tea.NewView(content)
 	view.AltScreen = true
 	d := &m.downloadModel
+	// OnlyWhenUnfocused alone also allows notifications when focus is unknown.
+	view.ReportFocus = d.notifications
 	if m.initState == UiStateDownloading && d.isDownloading && !d.shutdownRequested && d.sessionTotal > 0 {
 		view.ProgressBar = tea.NewProgressBar(tea.ProgressBarDefault, 100*d.sessionCompletedCount/d.sessionTotal)
 	}

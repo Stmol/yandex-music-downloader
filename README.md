@@ -123,6 +123,8 @@ Filtering, hiding duplicates and sorting preserve marks. Downloads follow the di
 
 Supported terminals also show the percentage of jobs processed in the current run. Retrying failed tracks starts at 0% for those tracks alone. The terminal indicator clears when the run finishes or you cancel it.
 
+Background alerts are off by default. In the queue, open help with `?` and press `n` to toggle alerts for this TUI session. If your terminal supports notifications and reports that it has lost focus, each finished run sends one summary with counts of newly saved files, existing files and failures. Retries have their own summary. Cancelling or quitting sends no alert.
+
 Status | Meaning
 --- | ---
 `Ready` | Selectable
