@@ -7,9 +7,11 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+	"ya-music/utils"
 	"ya-music/ya"
 	"ya-music/ya/model"
 
@@ -46,6 +48,32 @@ func previewModel(tr previewTransport, skip bool) tea.Model {
 	})
 	root, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 	return root
+}
+
+func TestCoverPreviewUsesConfiguredProxy(t *testing.T) {
+	connect := make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		connect <- r.Method + " " + r.Host
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	proxyURL, err := utils.ParseProxyURL(proxy.URL)
+	require.NoError(t, err)
+	client := utils.NewHttpClient()
+	require.NoError(t, client.SetProxy(proxyURL))
+	m := StartUiWithDownloadDir(ya.NewClient(client), ya.DownloadOptions{}, t.TempDir())
+	require.NotNil(t, m.downloadModel.coverTransport) // Never fall back to a live request.
+	m.initState = UiStateDownloading
+	m.downloadModel.AddTracks([]model.Track{{ID: "1", Title: "Alpha", Available: true, CoverURI: trackArt}})
+	root, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+	root, _ = root.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+	root, cmd := root.Update(keyText("i"))
+	require.NotNil(t, cmd)
+	root, _ = root.Update(cmd())
+	require.Len(t, connect, 1)
+	require.Equal(t, "CONNECT avatars.yandex.net:443", <-connect)
+	require.Empty(t, root.View().Images)
+	require.Contains(t, root.View().Content, "Title: Alpha")
 }
 
 func TestCoverPreviewInDetails(t *testing.T) {

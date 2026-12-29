@@ -264,6 +264,7 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 
 	m := DownloadModel{
 		client:            client,
+		coverTransport:    client.Transport(),
 		downloadOptions:   downloadOptionsOrDefault(options),
 		progress:          p,
 		trackList:         l,
