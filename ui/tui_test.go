@@ -126,9 +126,9 @@ func TestWindowSizeMsgIsStoredAndAppliedToChildModels(t *testing.T) {
 	assert.Equal(t, 40, updated.windowHeight)
 	assert.Equal(t, 116, updated.tokenModel.inputField.Width())
 	assert.Equal(t, 116, updated.sourceModel.urlInput.Width())
-	assert.Equal(t, 115, updated.downloadModel.trackList.Width())
-	assert.Equal(t, 115, updated.downloadModel.progress.Width())
-	assert.Equal(t, 38, updated.downloadModel.windowHeight)
+	assert.Equal(t, 116, updated.downloadModel.trackList.Width())
+	assert.Equal(t, 116, updated.downloadModel.progress.Width())
+	assert.Equal(t, 40, updated.downloadModel.windowHeight)
 }
 
 func TestSourceSubmitAppliesStoredWindowSizeToDownloadModel(t *testing.T) {
@@ -147,9 +147,9 @@ func TestSourceSubmitAppliesStoredWindowSizeToDownloadModel(t *testing.T) {
 	updated := updatedModel.(Model)
 
 	assert.Equal(t, UiStateDownloading, updated.initState)
-	assert.Equal(t, 95, updated.downloadModel.trackList.Width())
-	assert.Equal(t, 17, updated.downloadModel.trackList.Height())
-	assert.Equal(t, 95, updated.downloadModel.progress.Width())
+	assert.Equal(t, 96, updated.downloadModel.trackList.Width())
+	assert.Equal(t, 23, updated.downloadModel.trackList.Height())
+	assert.Equal(t, 96, updated.downloadModel.progress.Width())
 }
 
 func TestDownloadViewFitsInsideStoredWindowHeight(t *testing.T) {

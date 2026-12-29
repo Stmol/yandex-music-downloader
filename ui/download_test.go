@@ -183,7 +183,7 @@ func TestFocusedFormatDoesNotLeakNestedANSI(t *testing.T) {
 }
 
 func TestFocusedControlUsesHighlightWithoutUnderline(t *testing.T) {
-	rendered := renderControl("q Quit", true, false, true)
+	rendered := darkTheme.renderControl("q Quit", true, false, true)
 
 	assert.Contains(t, ansi.Strip(rendered), "q Quit")
 	assert.NotContains(t, rendered, "\x1b[4m")
@@ -298,8 +298,8 @@ func TestWindowResizeSetsTrackListDimensions(t *testing.T) {
 		wantWidth     int
 		wantHeight    int
 	}{
-		{"shrinks to available height", 100, 30, 95, 19},
-		{"keeps minimum height", 30, 12, 40, minTrackListHeight},
+		{"shrinks to available height", 100, 30, 96, 23},
+		{"keeps minimum height", 30, 12, 30, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -471,16 +471,8 @@ func TestActionBarMatchesQueueFrameAndKeepsQuitTogether(t *testing.T) {
 		}
 	}
 
-	for _, edge := range []string{
-		borderStyle.TopLeft,
-		borderStyle.TopRight,
-		borderStyle.BottomLeft,
-		borderStyle.BottomRight,
-		borderStyle.Left,
-		borderStyle.Right,
-	} {
-		assert.Contains(t, plainActionBar, edge)
-	}
+	assert.NotContains(t, plainActionBar, "┌")
+	assert.NotContains(t, plainActionBar, "╭")
 }
 
 func TestTabFocusDoesNotChangeTrackListHeight(t *testing.T) {
@@ -692,9 +684,9 @@ func TestQueueHeaderAdaptsStatsToWidth(t *testing.T) {
 		contains []string
 	}{
 		{"verbose stats", ya.DownloadOptions{AudioFormat: ya.AudioFormatFLAC}, 100, 10, 8, 5, 2,
-			[]string{"yamdl", "DOWNLOAD QUEUE", "10 total", "8 ready", "5 done", "2 errors", "[ FLAC ]"}},
+			[]string{"yamdl", "DOWNLOAD QUEUE", "10 total", "8 ready", "5 files", "2 errors", "[ FLAC ]"}},
 		{"compact stats", ya.DownloadOptions{}, 40, 120, 80, 35, 5,
-			[]string{"Q", "120t/80r/35d/5e"}},
+			[]string{"Q", "120t/80r/35f/5e"}},
 		{"truncated stats", ya.DownloadOptions{}, 40, 1000, 1000, 1000, 1000,
 			[]string{"yamdl"}},
 	}

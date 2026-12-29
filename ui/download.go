@@ -22,27 +22,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// Global constants.
-const (
-	defaultTrackListHeight   = 18
-	minTrackListHeight       = 4
-	downloadHorizontalChrome = 5
-)
+const defaultTrackListHeight = 18
 
-// Global style variables.
-var (
-	marginLeftStyle     = lipgloss.NewStyle().MarginLeft(2)
-	baseTrackListStyle  = lipgloss.NewStyle().PaddingRight(3)
-	borderStyle         = lipgloss.NormalBorder()
-	actionBarFocusStyle = lipgloss.NewStyle().Border(borderStyle).BorderForeground(accentColor).Padding(0, 1)
-	actionBarBlurStyle  = lipgloss.NewStyle().Border(borderStyle).BorderForeground(queueBorderColor).Padding(0, 1)
-	controlBaseStyle    = lipgloss.NewStyle()
-	controlFocusStyle   = controlBaseStyle.Foreground(lipgloss.Color("#FFF7FF")).Background(focusSurfaceColor).Bold(true)
-	controlActiveStyle  = controlBaseStyle.Foreground(activeColor).Bold(true)
-	controlDimStyle     = controlBaseStyle.Foreground(mutedColor)
-	commandLabelStyle   = lipgloss.NewStyle().Foreground(mutedColor).Bold(true)
-	commandKeyStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#D5B7D0")).Bold(true)
-)
+var marginLeftStyle = lipgloss.NewStyle().MarginLeft(2)
 
 // Focusable represents which view element is currently focused.
 type focusable int
@@ -208,6 +190,7 @@ type DownloadModel struct {
 	skippedAlbumsMsg string
 
 	// UI components.
+	theme     *theme
 	progress  progress.Model
 	trackList list.Model
 	help      help.Model
@@ -227,6 +210,7 @@ type DownloadModel struct {
 	queuedCount           int
 	sessionTotal          int
 	sessionCompletedCount int
+	sessionSavedCount     int
 	errorCount            int
 
 	// UI state.
@@ -249,10 +233,13 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 		progress.WithoutPercentage(),
 	)
 
-	l := list.New([]list.Item{}, TrackListItem{}, 60, defaultTrackListHeight)
+	l := list.New([]list.Item{}, trackDelegate{darkTheme}, 60, defaultTrackListHeight)
 	l.Filter = list.UnsortedFilter
 	l.DisableQuitKeybindings()
 	l.SetShowTitle(false)
+	// Show the filter and page number in the header, without blank list rows.
+	l.SetShowFilter(false)
+	l.SetShowPagination(false)
 	l.SetShowStatusBar(false)
 	l.SetShowHelp(false)
 	l.KeyMap.ShowFullHelp.SetEnabled(false)
@@ -268,12 +255,12 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 		}
 	}
 
-	return DownloadModel{
+	m := DownloadModel{
 		client:            client,
 		downloadOptions:   downloadOptionsOrDefault(options),
 		progress:          p,
 		trackList:         l,
-		help:              newDownloadHelp(),
+		help:              help.New(),
 		tracksProgress:    []*TrackProgress{},
 		marked:            make(map[string]bool),
 		focusedView:       viewList,
@@ -282,19 +269,22 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 		shutdownRequested: false,
 		selectedTrackInfo: "",
 	}
+	m.help.ShortSeparator = "  "
+	m.help.FullSeparator = "    "
+	m.setTheme(darkTheme)
+	return m
 }
 
-func newDownloadHelp() help.Model {
-	h := help.New()
-	h.ShortSeparator = "  "
-	h.FullSeparator = "    "
-	h.Styles.ShortKey = commandKeyStyle
-	h.Styles.ShortDesc = lipgloss.NewStyle().Foreground(mutedColor)
-	h.Styles.ShortSeparator = lipgloss.NewStyle().Foreground(queueBorderColor)
-	h.Styles.FullKey = commandKeyStyle
-	h.Styles.FullDesc = lipgloss.NewStyle().Foreground(mutedColor)
-	h.Styles.FullSeparator = lipgloss.NewStyle().Foreground(queueBorderColor)
-	return h
+func (m *DownloadModel) setTheme(t *theme) {
+	m.theme = t
+	m.trackList.SetDelegate(trackDelegate{t})
+	m.trackList.FilterInput.SetStyles(t.input)
+	m.trackList.Styles.NoItems = t.muted
+	h := &m.help.Styles
+	h.ShortKey, h.FullKey = t.key, t.key
+	h.ShortDesc, h.FullDesc = t.muted, t.muted
+	h.ShortSeparator, h.FullSeparator = t.divider, t.divider
+	h.Ellipsis = t.muted
 }
 
 // targetDir is the directory downloads are saved to.
@@ -330,6 +320,7 @@ func (m *DownloadModel) Reset() {
 	m.downloadableCount = 0
 	m.queuedCount = 0
 	m.sessionCompletedCount = 0
+	m.sessionSavedCount = 0
 	m.errorCount = 0
 	m.isDownloading = false
 	m.shutdownRequested = false
@@ -391,6 +382,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 				}
 			}
 			m.recountQueue()
+			m.resizeToWindow()
 		}
 		return *m, nil
 	}
@@ -457,7 +449,6 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		}
 	}
 
-	hadPagination := m.trackList.Paginator.TotalPages > 1
 	if m.focusedView == viewList {
 		previousIndex := m.trackList.Index()
 		m.trackList, cmd = m.trackList.Update(msg)
@@ -534,9 +525,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 				m.updateTrackList()
 			}
 		}
-		// Bubbles computes page size using the previous paginator height.
-		hasPagination := m.trackList.Paginator.TotalPages > 1
-		if previousFocus != m.focusedView || m.isFiltering() || hadPagination != hasPagination {
+		if previousFocus != m.focusedView || m.isFiltering() || key.Matches(msg, downloadKeys.FocusList) {
 			m.resizeToWindow()
 		}
 
@@ -548,6 +537,9 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		if m.applyProgress(msg.progress) {
 			if msg.completed {
 				m.sessionCompletedCount++
+				if msg.progress.status == TrackStatusDownloaded {
+					m.sessionSavedCount++
+				}
 			}
 			m.refreshQueueCounts()
 			m.updateTrackList()
@@ -597,73 +589,85 @@ func (m *DownloadModel) Resize(width, height int) {
 }
 
 func (m DownloadModel) render() string {
-	viewStr := m.headerBlock()
-	viewStr += "\n" + m.renderTrackList()
-	viewStr += "\n" + marginLeftStyle.Render(m.renderProgress())
-	viewStr += "\n" + renderActionBar(m)
-	return viewStr
+	width := m.trackList.Width()
+	header, bar := m.headerBlock(), renderActionBar(m)
+	if m.windowHeight > 0 && (width < 30 || m.fixedDownloadHeight(header, bar) >= m.windowHeight) {
+		hint := "? help  q " + strings.ToLower(quitControlLabel(m))
+		if m.isFiltering() {
+			hint = "esc cancel"
+		} else if m.help.ShowAll {
+			hint += "\n" + m.renderDownloadHelp(width)
+		}
+		if lipgloss.Height(hint) < m.windowHeight {
+			hint += "\nResize window"
+		}
+		return lipgloss.NewStyle().MaxWidth(width).MaxHeight(m.windowHeight).Render(hint)
+	}
+	view := header + "\n" + m.renderTrackList()
+	if m.showProgress() {
+		view += "\n" + m.renderProgress()
+	}
+	return view + "\n" + bar
+}
+
+func (m DownloadModel) showProgress() bool {
+	return m.sessionTotal > 0 && (m.isDownloading || m.sessionCompletedCount > 0)
 }
 
 func (m *DownloadModel) resizeToWindow() {
 	if m.windowWidth <= 0 || m.windowHeight <= 0 {
 		return
 	}
-
-	contentWidth := responsiveWidth(m.windowWidth, downloadHorizontalChrome, 40)
-
-	m.progress.SetWidth(contentWidth)
-	m.trackList.SetWidth(contentWidth)
-	m.setTrackListHeight(m.availableTrackListHeight())
-}
-
-func (m *DownloadModel) setTrackListHeight(height int) {
-	hadPagination := m.trackList.Paginator.TotalPages > 1
-	m.trackList.SetHeight(height)
-	if !hadPagination && m.trackList.Paginator.TotalPages > 1 {
-		// Bubbles uses the previous paginator height when computing page size.
-		m.trackList.SetHeight(height)
-	}
+	width := max(1, m.windowWidth-m.trackListStyle().GetHorizontalFrameSize())
+	m.progress.SetWidth(width)
+	m.trackList.SetWidth(width)
+	m.trackList.SetHeight(m.availableTrackListHeight())
 }
 
 func (m DownloadModel) availableTrackListHeight() int {
-	if m.windowHeight <= 0 {
-		return defaultTrackListHeight
-	}
+	return max(1, m.windowHeight-m.fixedDownloadHeight(m.headerBlock(), renderActionBar(m)))
+}
 
-	height := m.windowHeight - m.fixedDownloadHeight()
-	if height < minTrackListHeight {
-		return minTrackListHeight
+func (m DownloadModel) fixedDownloadHeight(header, bar string) int {
+	height := lipgloss.Height(header) + m.trackListStyle().GetVerticalFrameSize() + lipgloss.Height(bar)
+	if m.showProgress() {
+		height++
 	}
 	return height
 }
 
-func (m DownloadModel) fixedDownloadHeight() int {
-	return lipgloss.Height(m.headerBlock()) +
-		m.trackListStyle().GetVerticalFrameSize() +
-		lipgloss.Height(marginLeftStyle.Render(m.renderProgress())) +
-		lipgloss.Height(renderActionBar(m))
-}
-
 func (m DownloadModel) headerBlock() string {
+	width := m.trackList.Width()
 	header := m.renderQueueHeader()
+	if m.skippedAlbumsMsg != "" {
+		lines := maxSkippedAlbumsLines
+		if m.windowHeight > 0 && m.windowHeight < 18 {
+			lines = 1
+		}
+		header += "\n" + m.theme.failure.Render(wrapToLines(m.skippedAlbumsMsg, width, lines))
+	}
+	if m.isFiltering() {
+		return header + "\n" + capLinesToWidth(m.trackList.FilterInput.View(), width)
+	}
 	info := m.selectedTrackInfo
 	if m.errorMsg != "" {
-		info = redForeground.Render(m.errorMsg)
+		info = m.theme.failure.Render(m.errorMsg)
 	}
 	if info == "" {
-		info = dimGrayForeground.Render("Select a track to inspect its details")
+		info = m.theme.muted.Render("Select a track to inspect its details")
 	}
-	info = capLinesToWidth(info, m.trackList.Width())
-	if m.skippedAlbumsMsg != "" {
-		warning := wrapToLines(m.skippedAlbumsMsg, m.trackList.Width(), maxSkippedAlbumsLines)
-		header += "\n" + redForeground.Render(warning)
+	page := ""
+	if p := m.trackList.Paginator; p.TotalPages > 1 {
+		page = m.theme.muted.Render(fmt.Sprintf("  %d/%d", p.Page+1, p.TotalPages))
 	}
-	return marginLeftStyle.Render(header) + "\n\n" + marginLeftStyle.Render(info)
+	space := max(1, width-lipgloss.Width(page))
+	return header + "\n" + lipgloss.NewStyle().Width(space).Render(ansi.Truncate(info, space, "…")) + page
 }
 
 // SetSkippedAlbums shows a warning for albums that could not be loaded,
 // so an incomplete artist discography is visible before the download starts.
 func (m *DownloadModel) SetSkippedAlbums(skipped []source.SkippedAlbum) {
+	defer m.resizeToWindow()
 	if len(skipped) == 0 {
 		m.skippedAlbumsMsg = ""
 		return
@@ -681,12 +685,14 @@ func (m *DownloadModel) SetSkippedAlbums(skipped []source.SkippedAlbum) {
 }
 
 func (m DownloadModel) trackListStyle() lipgloss.Style {
-	borderColor := queueBorderColor
-	if m.focusedView == viewList {
-		borderColor = accentColor
+	if m.windowWidth < 90 || m.windowHeight < 26 {
+		return lipgloss.NewStyle()
 	}
-
-	return baseTrackListStyle.Border(borderStyle).BorderForeground(borderColor)
+	borderColor := m.theme.divider.GetForeground()
+	if m.focusedView == viewList {
+		borderColor = m.theme.accent.GetForeground()
+	}
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(borderColor).Padding(0, 1)
 }
 
 func (m DownloadModel) renderTrackList() string {
@@ -847,8 +853,7 @@ func (m *DownloadModel) resetState() {
 		if tp.status == TrackStatusDuplicate || tp.status == TrackStatusNotAvailable {
 			continue
 		}
-		tp.status = TrackStatusReady
-		tp.format = ""
+		*tp = TrackProgress{uid: tp.uid, track: tp.track, status: TrackStatusReady}
 	}
 
 	m.recountQueue()
@@ -905,7 +910,7 @@ func (m *DownloadModel) updateTrackList() {
 	if filter := m.trackList.SetItems(items); filter != nil {
 		// SetItems clears filtered rows. Rebuild them before restoring the cursor.
 		m.trackList, _ = m.trackList.Update(filter())
-		m.setTrackListHeight(m.trackList.Height())
+		m.trackList.SetHeight(m.trackList.Height())
 	}
 	visible := m.trackList.VisibleItems()
 	if hadSelection {
@@ -935,14 +940,26 @@ func (m *DownloadModel) getTrackInfo(uid string) string {
 		}
 	}
 
-	if len(info) > 70 {
-		info = info[:67] + "..."
-	}
-	return strings.TrimSpace(info)
+	return strings.Join(strings.Fields(info), " ")
 }
 
 func (m DownloadModel) renderProgress() string {
-	return m.progress.ViewAs(m.sessionProgress())
+	width := m.trackList.Width()
+	done, total, saved := m.sessionCompletedCount, m.sessionTotal, m.sessionSavedCount
+	active := total - done - m.queuedCount
+	stats := fmt.Sprintf("%d/%d processed · %d saved · %d active · %d queued", done, total, saved, active, m.queuedCount)
+	if lipgloss.Width(stats) > width {
+		stats = fmt.Sprintf("%d/%d jobs %d saved %d active %d queued", done, total, saved, active, m.queuedCount)
+	}
+	if lipgloss.Width(stats) > width {
+		stats = fmt.Sprintf("%d/%d jobs %d saved %da %dq", done, total, saved, active, m.queuedCount)
+	}
+	remaining := width - lipgloss.Width(stats) - 2
+	if remaining < 6 {
+		return ansi.Truncate(stats, width, "…")
+	}
+	m.progress.SetWidth(remaining)
+	return stats + "  " + m.progress.ViewAs(m.sessionProgress())
 }
 
 func (m DownloadModel) sessionProgress() float64 {
@@ -974,49 +991,29 @@ func completedTrackCount(tracks []*TrackProgress) int {
 
 func (m DownloadModel) renderQueueHeader() string {
 	width := m.trackList.Width()
-	if width <= 0 {
-		width = responsiveWidth(m.windowWidth, downloadHorizontalChrome, 40)
-	}
 
 	format := strings.ToUpper(string(m.downloadOptions.FormatOrDefault()))
 	ready := m.downloadableCount - m.queuedCount
-	queued, compactQueued := "", ""
-	if m.queuedCount > 0 {
-		queued = fmt.Sprintf(" · %d queued", m.queuedCount)
-		compactQueued = fmt.Sprintf("/%dq", m.queuedCount)
-	}
-	verboseStats := fmt.Sprintf(
-		"%d total · %d ready%s · %d done · %d errors",
-		m.tracksTotalCount,
-		ready,
-		queued,
-		m.downloadedCount,
-		m.errorCount,
-	)
-	compactStats := fmt.Sprintf(
-		"%dt/%dr%s/%dd/%de",
-		m.tracksTotalCount,
-		ready,
-		compactQueued,
-		m.downloadedCount,
-		m.errorCount,
-	)
+	verboseStats := fmt.Sprintf("%d total · %d ready · %d files · %d errors",
+		m.tracksTotalCount, ready, m.downloadedCount, m.errorCount)
+	compactStats := fmt.Sprintf("%dt/%dr/%df/%de",
+		m.tracksTotalCount, ready, m.downloadedCount, m.errorCount)
 
 	if n := len(m.marked); n > 0 {
 		verboseStats = fmt.Sprintf("%d selected · %s", n, verboseStats)
 		compactStats = fmt.Sprintf("%d selected · %s", n, compactStats)
 	}
 
-	formatLabel := headerFormatStyle.Render("[ " + format + " ]")
+	formatLabel := m.theme.active.Render("[ " + format + " ]")
 	render := func(section, stats string) string {
 		return lipgloss.JoinHorizontal(
 			lipgloss.Center,
-			appBrandStyle.Render("yamdl"),
-			headerDividerStyle.Render("  //  "),
-			sectionLabelStyle.Render(section),
-			headerDividerStyle.Render("  "),
-			headerValueStyle.Render(stats),
-			headerDividerStyle.Render("  "),
+			m.theme.accent.Bold(true).Render("yamdl"),
+			m.theme.divider.Render("  //  "),
+			m.theme.muted.Bold(true).Render(section),
+			m.theme.divider.Render("  "),
+			m.theme.primary.Bold(true).Render(stats),
+			m.theme.divider.Render("  "),
 			formatLabel,
 		)
 	}
@@ -1032,9 +1029,9 @@ func (m DownloadModel) renderQueueHeader() string {
 	}
 
 	header = render("Q", compactStats)
-	if (len(m.marked) > 0 || m.queuedCount > 0) && lipgloss.Width(header) > width {
-		stats := ansi.Truncate(compactStats, width-lipgloss.Width(formatLabel)-2, "…")
-		return headerValueStyle.Render(stats) + "  " + formatLabel
+	if (len(m.marked) > 0 || m.isDownloading) && lipgloss.Width(header) > width {
+		stats := ansi.Truncate(compactStats, max(1, width-lipgloss.Width(formatLabel)-2), "…")
+		return m.theme.primary.Bold(true).Render(stats) + "  " + formatLabel
 	}
 	return ansi.Truncate(header, width, "…")
 }
@@ -1057,6 +1054,7 @@ func (m *DownloadModel) refreshQueueCounts() {
 func (m *DownloadModel) recountQueue() {
 	m.refreshQueueCounts()
 	m.sessionCompletedCount = 0
+	m.sessionSavedCount = 0
 	m.sessionTotal = m.downloadableCount
 	m.updateTrackList()
 }
@@ -1213,61 +1211,46 @@ func (m DownloadModel) controlEnabled(control focusable) bool {
 }
 
 func renderActionBar(m DownloadModel) string {
-	style := actionBarBlurStyle
-	if m.focusedView != viewList {
-		style = actionBarFocusStyle
-	}
-
+	width := m.trackList.Width() + m.trackListStyle().GetHorizontalFrameSize()
 	order := "By title"
 	if m.bySource {
 		order = "By source"
 	}
 	formatRow := lipgloss.JoinHorizontal(lipgloss.Center,
-		renderCommandLabel("FORMAT"),
 		renderFormatSegment(m, viewFormatMP3, ya.AudioFormatMP3, "MP3", "1"),
 		renderFormatSegment(m, viewFormatFLAC, ya.AudioFormatFLAC, "FLAC", "2"),
-		renderControl(downloadKeys.Order.Help().Key+" "+order, false, false, !m.isFiltering()),
+		m.theme.renderControl(downloadKeys.Order.Help().Key+" "+order, false, false, !m.isFiltering()),
 	)
 	actionRow := lipgloss.JoinHorizontal(lipgloss.Center,
-		renderCommandLabel("ACTIONS"),
 		renderActionControl(m, viewDownloadButton, "Download all", "D"),
 		renderActionControl(m, viewBackButton, "Back", "b"),
 		renderActionControl(m, viewQuitButton, quitControlLabel(m), "q"),
 	)
 
-	barWidth := m.trackList.Width()
-	if barWidth <= 0 {
-		barWidth = responsiveWidth(m.windowWidth, downloadHorizontalChrome, 40)
-	}
-	barWidth += m.trackListStyle().GetHorizontalFrameSize()
-
-	styleWidth := barWidth
-	if styleWidth < 1 {
-		styleWidth = 1
-	}
-	textWidth := styleWidth - style.GetHorizontalPadding() - style.GetHorizontalBorderSize()
-	if textWidth < 1 {
-		textWidth = 1
-	}
-
+	formatRow = m.theme.withCommandLabel("FORMAT", formatRow, width)
+	actionRow = m.theme.withCommandLabel("ACTIONS", actionRow, width)
 	content := formatRow + "\n" + actionRow
-	if lipgloss.Width(formatRow)+lipgloss.Width(actionRow)+4 <= textWidth {
-		gap := textWidth - lipgloss.Width(formatRow) - lipgloss.Width(actionRow)
+	if lipgloss.Width(formatRow)+lipgloss.Width(actionRow)+4 <= width {
+		gap := width - lipgloss.Width(formatRow) - lipgloss.Width(actionRow)
 		content = formatRow + strings.Repeat(" ", gap) + actionRow
 	}
 
-	helpView := m.renderDownloadHelp(textWidth)
+	helpView := m.renderDownloadHelp(width)
 	if helpView != "" {
 		content += "\n" + helpView
 	}
 
-	style = style.Width(styleWidth)
-
-	return style.Render(content)
+	if m.trackListStyle().GetVerticalFrameSize() == 0 {
+		content = m.theme.divider.Render(strings.Repeat("─", width)) + "\n" + content
+	}
+	return lipgloss.NewStyle().Width(width).Render(content)
 }
 
-func renderCommandLabel(label string) string {
-	return commandLabelStyle.Render(label + " ")
+func (t *theme) withCommandLabel(label, controls string, width int) string {
+	if lipgloss.Width(label)+1+lipgloss.Width(controls) > width {
+		return controls
+	}
+	return t.muted.Bold(true).Render(label+" ") + controls
 }
 
 func renderFormatSegment(m DownloadModel, control focusable, format ya.AudioFormat, label, shortcut string) string {
@@ -1278,22 +1261,22 @@ func renderFormatSegment(m DownloadModel, control focusable, format ya.AudioForm
 	if active {
 		marker = "●"
 	}
-	return renderControl(fmt.Sprintf("%s %s %s", shortcut, marker, label), focused, active, enabled)
+	return m.theme.renderControl(fmt.Sprintf("%s %s %s", shortcut, marker, label), focused, active, enabled)
 }
 
 func renderActionControl(m DownloadModel, control focusable, label, shortcut string) string {
-	return renderControl(fmt.Sprintf("%s %s", shortcut, label), m.focusedView == control, false, m.controlEnabled(control))
+	return m.theme.renderControl(fmt.Sprintf("%s %s", shortcut, label), m.focusedView == control, false, m.controlEnabled(control))
 }
 
-func renderControl(label string, focused bool, active bool, enabled bool) string {
-	style := controlBaseStyle
+func (t *theme) renderControl(label string, focused bool, active bool, enabled bool) string {
+	style := lipgloss.NewStyle()
 	switch {
 	case !enabled:
-		style = controlDimStyle
+		style = t.muted
 	case focused:
-		style = controlFocusStyle
+		style = t.focusedControl
 	case active:
-		style = controlActiveStyle
+		style = t.active
 	}
 
 	parts := strings.SplitN(label, " ", 2)
@@ -1301,12 +1284,13 @@ func renderControl(label string, focused bool, active bool, enabled bool) string
 		return style.Padding(0, 1).Render(label)
 	}
 
-	shortcutStyle := commandKeyStyle.PaddingLeft(1)
+	shortcutStyle := t.key.PaddingLeft(1)
 	if !enabled {
-		shortcutStyle = lipgloss.NewStyle().Foreground(mutedColor).Bold(true).PaddingLeft(1)
+		shortcutStyle = t.muted.Bold(true).PaddingLeft(1)
 	}
 	if focused {
-		shortcutStyle = shortcutStyle.Background(focusSurfaceColor)
+		shortcutStyle = shortcutStyle.Background(t.surface).PaddingLeft(0)
+		parts[0] = "▶" + parts[0]
 	}
 
 	return lipgloss.JoinHorizontal(lipgloss.Top,

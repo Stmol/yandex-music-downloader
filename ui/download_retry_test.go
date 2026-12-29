@@ -31,7 +31,7 @@ func TestPagePastFailedTrack(t *testing.T) {
 		{ID: "1", Title: "Alpha", Available: true},
 		{ID: "2", Title: "Bravo", Available: true},
 	})
-	m.trackList.SetHeight(2)
+	m.trackList.SetHeight(1)
 	m.tracksProgress[0].status = TrackStatusError
 	m.tracksProgress[0].errMsg = "Network failure"
 	m.recountQueue()
@@ -57,7 +57,7 @@ func TestRetryFailed(t *testing.T) {
 		{ID: "6", Title: "Green", Available: true},
 	})
 	m, _ = m.Update(keyCode(tea.KeySpace))
-	m.trackList.SetHeight(2)
+	m.trackList.SetHeight(1)
 	m, _ = m.Update(keyText("f"))
 	require.Equal(t, 1, m.trackList.Paginator.Page)
 	rows := m.tracksProgress

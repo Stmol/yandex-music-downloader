@@ -22,6 +22,7 @@ type (
 )
 
 type SourceModel struct {
+	theme        *theme
 	client       *ya.Client
 	urlInput     textinput.Model
 	errorMsg     string
@@ -38,13 +39,20 @@ func NewSourceModel(client *ya.Client) SourceModel {
 
 	s := spinner.New()
 	s.Spinner = spinner.Dot
-	s.Style = spinnerStyle
 
-	return SourceModel{
+	m := SourceModel{
 		client:   client,
 		urlInput: urlInput,
 		spinner:  s,
 	}
+	m.setTheme(darkTheme)
+	return m
+}
+
+func (m *SourceModel) setTheme(t *theme) {
+	m.theme = t
+	m.urlInput.SetStyles(t.input)
+	m.spinner.Style = t.accent
 }
 
 func (m *SourceModel) Resize(width, height int) {
@@ -125,11 +133,11 @@ func (m *SourceModel) handleURL(ref *source.Ref) tea.Cmd {
 }
 
 func (m SourceModel) render() string {
-	s := renderScreenHeader("SOURCE", "Paste a Yandex Music link") + "\n\n"
-	s += sectionLabelStyle.Render("SUPPORTED SOURCES") + "\n"
-	s += dimGrayForeground.Render("Track  ·  Album  ·  Artist  ·  Playlist  ·  Chart") + "\n\n"
-	s += sectionLabelStyle.Render("URL EXAMPLES") + "\n"
-	s += dimGrayForeground.Render(strings.Join([]string{
+	s := m.theme.renderScreenHeader("SOURCE", "Paste a Yandex Music link") + "\n\n"
+	s += m.theme.muted.Bold(true).Render("SUPPORTED SOURCES") + "\n"
+	s += m.theme.muted.Render("Track  ·  Album  ·  Artist  ·  Playlist  ·  Chart") + "\n\n"
+	s += m.theme.muted.Bold(true).Render("URL EXAMPLES") + "\n"
+	s += m.theme.muted.Render(strings.Join([]string{
 		"· Track: https://music.yandex.ru/album/1231231/track/12312345",
 		"· Album: https://music.yandex.ru/album/1231231",
 		"· Artist: https://music.yandex.ru/artist/170660",
@@ -144,7 +152,7 @@ func (m SourceModel) render() string {
 	}
 
 	if m.errorMsg != "" {
-		s += "\n\n" + redForeground.Render(m.errorMsg)
+		s += "\n\n" + m.theme.failure.Render(m.errorMsg)
 	}
 
 	return s

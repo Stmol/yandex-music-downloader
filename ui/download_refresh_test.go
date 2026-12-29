@@ -36,7 +36,7 @@ func TestRefreshFilesAcrossPagesAndFilter(t *testing.T) {
 	m.marked[rows[4].uid] = true
 	m.recountQueue()
 	m.sessionCompletedCount, m.sessionTotal = 3, 3
-	m.trackList.SetHeight(2)
+	m.trackList.SetHeight(1)
 	m.trackList.SetFilterText("Blue")
 	m.trackList.Select(1)
 	require.Equal(t, 1, m.trackList.Paginator.Page)

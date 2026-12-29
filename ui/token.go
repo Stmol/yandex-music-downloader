@@ -11,6 +11,7 @@ import (
 )
 
 type TokenModel struct {
+	theme           *theme
 	client          *ya.Client      // Yandex client for token validation
 	inputField      textinput.Model // Text input field for token entry
 	loadingSpinner  spinner.Model   // Spinner for loading indication
@@ -41,15 +42,22 @@ func NewTokenModel(client *ya.Client) TokenModel {
 
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
-	sp.Style = spinnerStyle
 
-	return TokenModel{
+	m := TokenModel{
 		client:          client,
 		inputField:      input,
 		loadingSpinner:  sp,
 		displayInput:    false,
 		isCheckingToken: true,
 	}
+	m.setTheme(darkTheme)
+	return m
+}
+
+func (m *TokenModel) setTheme(t *theme) {
+	m.theme = t
+	m.inputField.SetStyles(t.input)
+	m.loadingSpinner.Style = t.accent
 }
 
 func (m *TokenModel) Resize(width, height int) {
@@ -139,7 +147,7 @@ func (m *TokenModel) handleTokenFile(msg TokenReadFromFileMsg) tea.Cmd {
 }
 
 func (m TokenModel) render() string {
-	header := renderScreenHeader("AUTH", "Connect to Yandex Music")
+	header := m.theme.renderScreenHeader("AUTH", "Connect to Yandex Music")
 
 	switch {
 	case m.isCheckingToken:
@@ -185,27 +193,27 @@ func (m TokenModel) readTokenFromFile() tea.Cmd {
 }
 
 func (m TokenModel) renderSaveConfirmation() string {
-	fileName := boldStyle.Render(utils.TokenFileName)
-	yesOption := boldRedStyle.Render("Y")
-	noOption := boldRedStyle.Render("N")
+	fileName := m.theme.primary.Bold(true).Render(utils.TokenFileName)
+	yesOption := m.theme.accent.Bold(true).Render("Y")
+	noOption := m.theme.accent.Bold(true).Render("N")
 
 	status := "Valid token."
 	if m.errorMessage != "" {
-		status = redForeground.Render(m.errorMessage)
+		status = m.theme.failure.Render(m.errorMessage)
 	}
 	return fmt.Sprintf("%s\n\nSave token to %s for future use? (%s)es/(%s)o",
 		status, fileName, yesOption, noOption)
 }
 
 func (m TokenModel) renderInputField() string {
-	s := sectionLabelStyle.Render("YANDEX MUSIC OAUTH TOKEN") + "\n\n"
+	s := m.theme.muted.Bold(true).Render("YANDEX MUSIC OAUTH TOKEN") + "\n\n"
 	s += m.inputField.View()
 
 	if m.errorMessage != "" {
-		s += "\n\n" + redForeground.Render(m.errorMessage)
+		s += "\n\n" + m.theme.failure.Render(m.errorMessage)
 	}
 
-	s += "\n\n" + dimGrayForeground.Render("You can leave it empty, but some features may not work")
+	s += "\n\n" + m.theme.muted.Render("You can leave it empty, but some features may not work")
 
 	return s
 }

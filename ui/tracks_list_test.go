@@ -15,9 +15,9 @@ import (
 // renderItemAt renders items[index] through a throwaway list of the given
 // width and returns the ANSI-stripped row.
 func renderItemAt(items []list.Item, width, index int) string {
-	modelList := list.New(items, TrackListItem{}, width, 20)
+	modelList := list.New(items, trackDelegate{darkTheme}, width, 20)
 	var row bytes.Buffer
-	TrackListItem{}.Render(&row, modelList, index, items[index])
+	trackDelegate{darkTheme}.Render(&row, modelList, index, items[index])
 	return ansi.Strip(row.String())
 }
 
@@ -116,7 +116,7 @@ func TestTrackListItemKeepsNumberAndTitleColumnsStableWhenHidingDuplicates(t *te
 	renderFirstRow := func() string {
 		items := m.trackList.Items()
 		var row bytes.Buffer
-		TrackListItem{}.Render(&row, m.trackList, 0, items[0])
+		trackDelegate{darkTheme}.Render(&row, m.trackList, 0, items[0])
 		return ansi.Strip(row.String())
 	}
 
@@ -151,4 +151,21 @@ func TestTrackListItemRenderHandlesWideTitleCharacters(t *testing.T) {
 	}, 80)
 
 	assert.LessOrEqual(t, ansi.StringWidth(row), 80)
+}
+
+func TestTrackStatusKeepsGapAfterLongText(t *testing.T) {
+	item := TrackListItem{
+		track: &model.Track{
+			Title:   strings.Repeat("Длинное", 15),
+			Artists: []model.Artist{{Name: strings.Repeat("Artist", 12)}},
+		},
+		status: TrackStatusQueued,
+	}
+	narrow := renderRow(item, 36)
+	assert.Contains(t, narrow, "… Queued")
+	assert.Equal(t, 36, ansi.StringWidth(narrow))
+	wide := renderRow(item, 116)
+	assert.Contains(t, wide, "… Artist")
+	assert.Contains(t, wide, "… Queued")
+	assert.Equal(t, 116, ansi.StringWidth(wide))
 }
