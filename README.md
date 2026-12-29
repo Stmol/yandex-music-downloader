@@ -152,7 +152,7 @@ For artists, a red warning above the list identifies albums that failed to load.
 Wait for the queue to stop.
 
 - **Failed tracks** — press `r` when you see `retry failed (N)` to retry all failed tracks, including those hidden by the filter. Retries use the current format and directory, preserving other marks and results.
-- **Moved or deleted files** — `Shift+R` checks completed and `Already Exists` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `D` to download again.
+- **Moved or deleted files** — press `Shift+R` or select `R Refresh` in Actions to check completed and `Already Exists` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `D` to download again.
 - **Cancelled downloads** — select unfinished tracks again once they return to `Ready`.
 
 <details>
