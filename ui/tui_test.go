@@ -124,7 +124,7 @@ func TestWindowSizeMsgIsStoredAndAppliedToChildModels(t *testing.T) {
 
 	assert.Equal(t, 120, updated.windowWidth)
 	assert.Equal(t, 40, updated.windowHeight)
-	assert.Equal(t, 116, updated.tokenModel.inputField.Width())
+	assert.Equal(t, 113, updated.tokenModel.inputField.Width())
 	assert.Equal(t, 115, updated.sourceModel.urlInput.Width())
 	assert.Equal(t, 116, updated.downloadModel.trackList.Width())
 	assert.Equal(t, 116, updated.downloadModel.progress.Width())
@@ -202,18 +202,18 @@ func TestInputResizeFollowsWindowWidth(t *testing.T) {
 		width, height int
 		want          int
 	}{
-		{"expands to window width", 120, 40, 116},
+		{"expands to window width", 120, 40, 115},
 		{"keeps minimum input width", 10, 40, minInputWidth},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			token := NewTokenModel(nil)
 			token.Resize(tt.width, tt.height)
-			assert.Equal(t, tt.want, token.inputField.Width(), "token input")
+			assert.Equal(t, max(minInputWidth, tt.want-2), token.inputField.Width(), "framed token input")
 
 			source := NewSourceModel(nil)
 			source.Resize(tt.width, tt.height)
-			assert.Equal(t, max(minInputWidth, tt.want-1), source.urlInput.Width(), "source input")
+			assert.Equal(t, tt.want, source.urlInput.Width(), "source input")
 		})
 	}
 }

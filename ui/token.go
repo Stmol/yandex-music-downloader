@@ -8,6 +8,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 type TokenModel struct {
@@ -36,9 +37,7 @@ type (
 func NewTokenModel(client *ya.Client) TokenModel {
 	input := textinput.New()
 	input.EchoMode = textinput.EchoPassword
-	input.Placeholder = "Enter your token..."
-	input.SetWidth(minInputWidth)
-	input.Focus()
+	input.Placeholder = "Paste OAuth token"
 
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
@@ -51,6 +50,7 @@ func NewTokenModel(client *ya.Client) TokenModel {
 		isCheckingToken: true,
 	}
 	m.setTheme(darkTheme)
+	m.Resize(80, 24)
 	return m
 }
 
@@ -60,8 +60,12 @@ func (m *TokenModel) setTheme(t *theme) {
 	m.loadingSpinner.Style = t.accent
 }
 
+func (m TokenModel) inputFrame() lipgloss.Style {
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(m.theme.accent.GetForeground())
+}
+
 func (m *TokenModel) Resize(width, height int) {
-	m.inputField.SetWidth(responsiveWidth(width, inputHorizontalChrome, minInputWidth))
+	resizeInput(&m.inputField, width-marginLeftStyle.GetHorizontalMargins()-m.inputFrame().GetHorizontalFrameSize())
 }
 
 func (m TokenModel) Init() tea.Cmd {
@@ -73,17 +77,24 @@ func (m TokenModel) Init() tea.Cmd {
 
 func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 	var cmd, fieldCmd tea.Cmd
-	m.inputField, fieldCmd = m.inputField.Update(msg)
+	if m.inputField.Focused() {
+		before := m.inputField.Value()
+		m.inputField, fieldCmd = m.inputField.Update(msg)
+		if before != m.inputField.Value() {
+			m.errorMessage = ""
+		}
+	}
 
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		cmd = m.handleKey(msg)
 	case TokenIncorrectMsg:
 		m.isCheckingToken = false
-		m.errorMessage = string(msg)
 		if m.confirmSave {
+			m.errorMessage = "Failed to save token"
 			break
 		}
+		m.errorMessage = "Invalid token"
 		if m.tokenFromFile {
 			m.errorMessage = "Token from file is invalid"
 		}
@@ -151,7 +162,10 @@ func (m TokenModel) render() string {
 
 	switch {
 	case m.isCheckingToken:
-		return header + "\n\n" + fmt.Sprintf("%s Checking token...", m.loadingSpinner.View())
+		if m.displayInput && m.inputField.Value() != "" {
+			header += "\n\n" + m.inputFrame().Render(m.inputField.View())
+		}
+		return header + "\n\n" + m.loadingSpinner.View() + " Checking token..."
 	case m.confirmSave:
 		return header + "\n\n" + m.renderSaveConfirmation()
 	case m.displayInput:
@@ -201,19 +215,17 @@ func (m TokenModel) renderSaveConfirmation() string {
 	if m.errorMessage != "" {
 		status = m.theme.failure.Render(m.errorMessage)
 	}
-	return fmt.Sprintf("%s\n\nSave token to %s for future use? (%s)es/(%s)o",
-		status, fileName, yesOption, noOption)
+	return fmt.Sprintf("%s\n\n%s  Save in plain text to %s\n%s  Use for this session only",
+		status, yesOption, fileName, noOption)
 }
 
 func (m TokenModel) renderInputField() string {
-	s := m.theme.muted.Bold(true).Render("YANDEX MUSIC OAUTH TOKEN") + "\n\n"
-	s += m.inputField.View()
+	s := m.inputFrame().Render(m.inputField.View())
 
 	if m.errorMessage != "" {
-		s += "\n\n" + m.theme.failure.Render(m.errorMessage)
+		s += "\n" + m.theme.failure.Render(m.errorMessage)
 	}
 
-	s += "\n\n" + m.theme.muted.Render("You can leave it empty, but some features may not work")
-
-	return s
+	s += "\n" + m.theme.muted.Render("A blank token may limit downloads.")
+	return s + "\n\n" + m.theme.key.Render("Enter  Continue")
 }

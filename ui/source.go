@@ -60,11 +60,7 @@ func (m *SourceModel) setTheme(t *theme) {
 
 func (m *SourceModel) Resize(width, height int) {
 	m.width = max(minInputWidth, width-marginLeftStyle.GetHorizontalMargins())
-	// Bubbles appends a cursor cell and only recomputes the viewport on cursor movement.
-	pos := m.urlInput.Position()
-	m.urlInput.SetWidth(responsiveWidth(m.width, ansi.StringWidth(m.urlInput.Prompt)+1, minInputWidth))
-	m.urlInput.CursorEnd()
-	m.urlInput.SetCursor(pos)
+	resizeInput(&m.urlInput, m.width)
 }
 
 func (m SourceModel) Init() tea.Cmd {

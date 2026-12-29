@@ -47,7 +47,7 @@ chmod +x yamdl
 
 ![Запрос токена с полем скрытого ввода](assets/img_insert_token.png)
 
-![Предложение сохранить проверенный токен в token.txt](assets/img_save_token.png)
+![Y сохраняет токен открытым текстом в token.txt. N использует его только в этом сеансе.](assets/img_save_token.png)
 
 <img src="assets/img_copy_link.png" alt="Команды «Поделиться» и «Скопировать ссылку» в Яндекс Музыке" width="350" />
 

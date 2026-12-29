@@ -47,7 +47,7 @@ Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmo
 
 ![Masked token prompt](assets/img_insert_token.png)
 
-![Prompt to save the validated token to token.txt](assets/img_save_token.png)
+![Y saves the token in plain text to token.txt. N uses it for this session only.](assets/img_save_token.png)
 
 <img src="assets/img_copy_link.png" alt="Share and Copy link in Yandex Music" width="350" />
 
