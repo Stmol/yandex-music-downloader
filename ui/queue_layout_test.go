@@ -75,6 +75,28 @@ func TestQueueLayout(t *testing.T) {
 	}
 }
 
+func TestProgressMatchesQueueEdgesOnResize(t *testing.T) {
+	m := NewDownloadModel(nil)
+	addReadyTracks(&m, 2)
+	m.sessionTotal = 2
+	for _, width := range []int{120, 80, 30, 120} {
+		m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: 34})
+		for _, done := range []int{1, 2} {
+			m.sessionCompletedCount, m.sessionSavedCount = done, done
+			line := ansi.Strip(m.renderProgress())
+			require.Equal(t, width, lipgloss.Width(line))
+			if width == 30 {
+				require.Contains(t, line, fmt.Sprintf("%d/2 jobs %d saved %da 0q", done, done, 2-done))
+			}
+			require.Equal(t, lipgloss.Width(m.renderTrackList()), lipgloss.Width(line))
+			require.Equal(t, lipgloss.Width(renderActionBar(m)), lipgloss.Width(line))
+			if done == 2 {
+				require.True(t, strings.HasSuffix(line, string(m.progress.Full)))
+			}
+		}
+	}
+}
+
 func TestQueueFocusWithoutColor(t *testing.T) {
 	m := NewDownloadModel(nil)
 	addReadyTracks(&m, 1)

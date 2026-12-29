@@ -1182,7 +1182,10 @@ func (m *DownloadModel) getTrackInfo(uid string) string {
 }
 
 func (m DownloadModel) renderProgress() string {
-	width := m.queueWidth()
+	width := m.windowWidth
+	if width <= 0 {
+		width = m.trackList.Width()
+	}
 	done, total, saved := m.sessionCompletedCount, m.sessionTotal, m.sessionSavedCount
 	active := total - done - m.queuedCount
 	stats := fmt.Sprintf("%d/%d processed · %d saved · %d active · %d queued", done, total, saved, active, m.queuedCount)
