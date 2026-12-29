@@ -111,6 +111,8 @@ Press `Esc` to clear the filter. Both marks remain. Here we added eight more wit
 
 Filtering, hiding duplicates and sorting preserve marks. Downloads follow the displayed order when started. Sorting during a run leaves its queue unchanged.
 
+`7 selected · 3 hidden` means four marked tracks match the filter across all pages. Press `s` to download all seven or `D` for the whole queue. Even if nothing matches, press `Enter` to apply the filter, then `s` to download your selection or `Esc` to clear the filter.
+
 ### Read the queue
 
 `s` and `D` clear marks when downloads start. The header counts the entire list, including files already on disk. The progress bar covers only the current run, even under a filter. In the [opening screenshot](#yandex-music-downloader), four of ten jobs have finished, two are active and four are queued.

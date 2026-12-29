@@ -430,10 +430,12 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 					m.marked[item.uid] = true
 				}
 				m.updateTrackList()
+				m.resizeToWindow()
 			}
 			return *m, nil
 		case key.Matches(keyMsg, downloadKeys.MarkVisible):
 			m.toggleVisibleMarks()
+			m.resizeToWindow()
 			return *m, nil
 		case key.Matches(keyMsg, downloadKeys.DownloadSelected):
 			cmd = m.startDownloadSession(downloadSelected)
@@ -650,6 +652,9 @@ func (m DownloadModel) headerBlock() string {
 		return header + "\n" + capLinesToWidth(m.trackList.FilterInput.View(), width)
 	}
 	info := m.selectedTrackInfo
+	if m.trackList.IsFiltered() && m.trackList.SelectedItem() == nil {
+		info = m.theme.muted.Render("Filter applied")
+	}
 	if m.errorMsg != "" {
 		info = m.theme.failure.Render(m.errorMsg)
 	}
@@ -696,7 +701,17 @@ func (m DownloadModel) trackListStyle() lipgloss.Style {
 }
 
 func (m DownloadModel) renderTrackList() string {
-	content := capLinesToWidth(m.trackList.View(), m.trackList.Width())
+	var content string
+	if m.trackList.IsFiltered() && len(m.trackList.VisibleItems()) == 0 {
+		message := "No matches"
+		if m.focusedView == viewList {
+			message += " · Esc clear filter"
+		}
+		content = m.theme.muted.Render(message)
+	} else {
+		content = m.trackList.View()
+	}
+	content = capLinesToWidth(content, m.trackList.Width())
 	if missingRows := m.trackList.Height() - lipgloss.Height(content); missingRows > 0 {
 		content += strings.Repeat("\n ", missingRows)
 	}
@@ -1000,8 +1015,20 @@ func (m DownloadModel) renderQueueHeader() string {
 		m.tracksTotalCount, ready, m.downloadedCount, m.errorCount)
 
 	if n := len(m.marked); n > 0 {
-		verboseStats = fmt.Sprintf("%d selected · %s", n, verboseStats)
-		compactStats = fmt.Sprintf("%d selected · %s", n, compactStats)
+		selection := fmt.Sprintf("%d selected", n)
+		if m.trackList.FilterState() != list.Unfiltered {
+			hidden := n
+			for _, row := range m.trackList.VisibleItems() {
+				if m.marked[row.(TrackListItem).uid] {
+					hidden--
+				}
+			}
+			if hidden > 0 {
+				selection += fmt.Sprintf(" · %d hidden", hidden)
+			}
+		}
+		verboseStats = selection + " · " + verboseStats
+		compactStats = selection + " · " + compactStats
 	}
 
 	formatLabel := m.theme.active.Render("[ " + format + " ]")
@@ -1368,7 +1395,11 @@ func (m DownloadModel) downloadHelpGroups(compact bool) [][]key.Binding {
 			if compact {
 				visible.SetHelp("a", "matches")
 			}
-			actions = append(actions, downloadKeys.Mark, visible, downloadKeys.DownloadSelected)
+			selected := downloadKeys.DownloadSelected
+			if n := len(m.marked); n > 0 {
+				selected.SetHelp(selected.Help().Key, fmt.Sprintf("%s (%d)", selected.Help().Desc, n))
+			}
+			actions = append(actions, downloadKeys.Mark, visible, selected)
 		}
 		keys := m.trackList.KeyMap
 		navigation = []key.Binding{keys.CursorUp, keys.CursorDown, keys.Filter, downloadKeys.Duplicates}
