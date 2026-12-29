@@ -25,7 +25,10 @@ const (
 )
 
 // BackToURLMsg is sent when the user chooses to leave the download screen and return to URL input.
-type BackToURLMsg struct{}
+type BackToURLMsg struct {
+	generation uint64
+}
+
 type ShutdownRequestedMsg struct {
 	Reason string
 }
@@ -85,6 +88,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case BackToURLMsg:
+		if m.initState != UiStateDownloading || msg.generation != m.downloadModel.sessionGeneration {
+			return m, nil
+		}
 		m.initState = UiStateSelectSource
 		m.downloadModel.Reset()
 		m.resizeToWindow()
