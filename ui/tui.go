@@ -106,7 +106,7 @@ func (m Model) View() tea.View {
 
 	switch m.initState {
 	case UiStateDownloading:
-		content = "\n\n" + m.downloadModel.render()
+		content = m.downloadModel.render()
 	case UiStateSelectSource:
 		content = "\n\n" + marginLeftStyle.Render(m.sourceModel.render())
 	case UiStateTokenInput:
@@ -151,7 +151,7 @@ func (m *Model) resizeToWindow() {
 
 	m.tokenModel.Resize(m.windowWidth, contentHeight)
 	m.sourceModel.Resize(m.windowWidth, contentHeight)
-	m.downloadModel.Resize(m.windowWidth, contentHeight)
+	m.downloadModel.Resize(m.windowWidth, m.windowHeight)
 }
 
 func responsiveWidth(windowWidth, horizontalChrome, minimum int) int {

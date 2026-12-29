@@ -298,8 +298,8 @@ func TestWindowResizeSetsTrackListDimensions(t *testing.T) {
 		wantWidth     int
 		wantHeight    int
 	}{
-		{"shrinks to available height", 100, 30, 95, 19},
-		{"keeps minimum height", 30, 12, 40, minTrackListHeight},
+		{"shrinks to available height", 100, 30, 96, 23},
+		{"keeps minimum height", 30, 12, 30, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -471,16 +471,8 @@ func TestActionBarMatchesQueueFrameAndKeepsQuitTogether(t *testing.T) {
 		}
 	}
 
-	for _, edge := range []string{
-		borderStyle.TopLeft,
-		borderStyle.TopRight,
-		borderStyle.BottomLeft,
-		borderStyle.BottomRight,
-		borderStyle.Left,
-		borderStyle.Right,
-	} {
-		assert.Contains(t, plainActionBar, edge)
-	}
+	assert.NotContains(t, plainActionBar, "┌")
+	assert.NotContains(t, plainActionBar, "╭")
 }
 
 func TestTabFocusDoesNotChangeTrackListHeight(t *testing.T) {

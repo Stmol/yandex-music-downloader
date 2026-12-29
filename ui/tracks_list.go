@@ -10,7 +10,7 @@ import (
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 )
 
 var (
@@ -102,13 +102,10 @@ func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem lis
 		}
 	}
 
-	title := item.track.FullTitle()
-	desc := item.track.ArtistsString()
+	title := strings.Join(strings.Fields(item.track.FullTitle()), " ")
+	desc := strings.Join(strings.Fields(item.track.ArtistsString()), " ")
 
-	statusPlain := truncateToWidth(item.statusLabel(), trackStatusColumnWidth)
-	if plainWidth := runewidth.StringWidth(statusPlain); plainWidth < trackStatusColumnWidth {
-		statusPlain += strings.Repeat(" ", trackStatusColumnWidth-plainWidth)
-	}
+	statusPlain := lipgloss.NewStyle().Width(trackStatusColumnWidth).Render(ansi.Truncate(item.statusLabel(), trackStatusColumnWidth, "…"))
 	statusStr := statusPlain
 
 	switch item.status {
@@ -137,88 +134,35 @@ func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem lis
 	}
 
 	titleStyleToUse := emptyItemStyle
-	paddingStyleToUse := emptyItemStyle
 	descStyleToUse := descriptionStyle
 
 	if isSelected {
 		titleStyleToUse = selectedItemStyle
-		paddingStyleToUse = selectedItemStyle
 		descStyleToUse = selectedTrackDescriptionStyle
 		statusStr = selectedItemStyle.Render(statusPlain)
 	}
 
 	trackNumberRendered := trackNumberStyleToUse.Render(cursor + mark + trackNumber)
-	numberWidth := lipgloss.Width(trackNumberRendered)
-	statusWidth := trackStatusColumnWidth
+	textWidth := max(0, m.Width()-lipgloss.Width(trackNumberRendered)-trackStatusColumnWidth)
 
-	textWidth := m.Width() - numberWidth - statusWidth
-	if textWidth < 0 {
-		textWidth = 0
+	// Leave room for both columns and a gap before the status.
+	titleWidth := min(textWidth, lipgloss.Width(title)+1)
+	if textWidth >= 64 {
+		titleWidth = textWidth * 3 / 5
 	}
-
-	combined := title
-	if desc != "" {
-		combined = fmt.Sprintf("%s %s", title, desc)
-	}
-	displayText := truncateToWidth(combined, textWidth)
-	titlePart, descPart := splitTrackText(displayText, title)
-	paddingWidth := m.Width() - numberWidth - lipgloss.Width(displayText) - statusWidth
-	if paddingWidth < 0 {
-		paddingWidth = 0
-	}
-	padding := strings.Repeat(" ", paddingWidth)
-
-	str := fmt.Sprintf("%s%s%s%s%s",
-		trackNumberRendered,
-		titleStyleToUse.Render(titlePart),
-		descStyleToUse.Render(descPart),
-		paddingStyleToUse.Render(padding),
-		statusStr,
-	)
-
-	fmt.Fprint(w, str)
+	fmt.Fprint(w, trackNumberRendered,
+		titleStyleToUse.Render(trackColumn(title, titleWidth)),
+		descStyleToUse.Render(trackColumn(desc, textWidth-titleWidth)), statusStr)
 }
 
 const trackStatusColumnWidth = 16
 
-func splitTrackText(displayText, title string) (string, string) {
-	titleWidth := runewidth.StringWidth(title)
-	currentWidth := 0
-
-	for i, r := range displayText {
-		if currentWidth >= titleWidth && r == ' ' {
-			return displayText[:i+1], displayText[i+1:]
-		}
-
-		currentWidth += runewidth.RuneWidth(r)
+func trackColumn(text string, width int) string {
+	if width <= 1 {
+		return strings.Repeat(" ", width)
 	}
-
-	return displayText, ""
-}
-
-func truncateToWidth(s string, width int) string {
-	if runewidth.StringWidth(s) <= width {
-		return s
-	}
-
-	dots := "..."
-	dotsWidth := runewidth.StringWidth(dots)
-	if width <= dotsWidth {
-		return strings.Repeat(".", width)
-	}
-
-	var b strings.Builder
-	currentWidth := 0
-	for _, r := range s {
-		runeWidth := runewidth.RuneWidth(r)
-		if currentWidth+runeWidth > width-dotsWidth {
-			break
-		}
-		b.WriteRune(r)
-		currentWidth += runeWidth
-	}
-	b.WriteString(dots)
-	return b.String()
+	text = ansi.Truncate(text, width-1, "…")
+	return text + strings.Repeat(" ", width-lipgloss.Width(text))
 }
 
 func (t TrackListItem) statusLabel() string {
@@ -240,7 +184,7 @@ func formatTrackNumber(index int, numberDigits int) string {
 	numberDigits = max(2, numberDigits)
 	number := fmt.Sprintf("%02d. ", index+1)
 	columnWidth := numberDigits + 2
-	if width := runewidth.StringWidth(number); width < columnWidth {
+	if width := lipgloss.Width(number); width < columnWidth {
 		number = strings.Repeat(" ", columnWidth-width) + number
 	}
 	return number

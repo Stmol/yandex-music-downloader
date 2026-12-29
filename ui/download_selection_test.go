@@ -169,7 +169,7 @@ func TestMarkVisibleAcrossPagesAndOverlappingFilters(t *testing.T) {
 	})
 	assert.Contains(t, ansi.Strip(renderActionBar(m)), "a toggle matches")
 	a, b, c := m.tracksProgress[0].uid, m.tracksProgress[1].uid, m.tracksProgress[2].uid
-	m.trackList.SetHeight(2)
+	m.trackList.SetHeight(1)
 	m.trackList.SetFilterText("Blue")
 	require.Greater(t, m.trackList.Paginator.TotalPages, 1)
 	m, _ = m.Update(keyText("a"))
