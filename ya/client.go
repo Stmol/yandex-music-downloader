@@ -103,13 +103,8 @@ func (c *Client) ResetCancel() {
 func (c *Client) AccountStatus() (*model.Account, error) {
 	endpoint := fmt.Sprintf("%s/account/status", baseURL)
 
-	res, err := c.httpClient.Get(endpoint)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get account status: %w", err)
-	}
-
 	var data model.AccountStatusResponse
-	if err := parseResponse(res, &data); err != nil {
+	if err := c.fetchJSON(endpoint, &data, "account status"); err != nil {
 		return nil, err
 	}
 
@@ -122,7 +117,7 @@ func (c *Client) AccountStatus() (*model.Account, error) {
 
 func (c *Client) TrackInfo(id string) (*model.Track, error) {
 	var data model.TracksResponse
-	if err := c.fetchJSON(fmt.Sprintf("%s/tracks/%s", baseURL, id), &data); err != nil {
+	if err := c.fetchJSON(fmt.Sprintf("%s/tracks/%s", baseURL, id), &data, ""); err != nil {
 		return nil, err
 	}
 
@@ -135,7 +130,7 @@ func (c *Client) TrackInfo(id string) (*model.Track, error) {
 
 func (c *Client) AlbumWithTracks(id string) (*model.Album, error) {
 	var data model.AlbumResponse
-	if err := c.fetchJSON(fmt.Sprintf("%s/albums/%s/with-tracks", baseURL, id), &data); err != nil {
+	if err := c.fetchJSON(fmt.Sprintf("%s/albums/%s/with-tracks", baseURL, id), &data, ""); err != nil {
 		return nil, err
 	}
 
@@ -154,13 +149,8 @@ func (c *Client) ArtistDirectAlbums(id string) ([]model.Album, error) {
 		endpoint := fmt.Sprintf("%s/artists/%s/direct-albums?page=%d&page-size=%d&sort-by=year",
 			baseURL, id, page, artistAlbumsPageSize)
 
-		res, err := c.httpClient.Get(endpoint)
-		if err != nil {
-			return nil, err
-		}
-
 		var data model.ArtistAlbumsResponse
-		if err := parseResponse(res, &data); err != nil {
+		if err := c.fetchJSON(endpoint, &data, ""); err != nil {
 			return nil, err
 		}
 
@@ -199,13 +189,8 @@ func (c *Client) Chart(region string) (*model.Playlist, error) {
 		url = fmt.Sprintf("%s/%s", url, region)
 	}
 
-	res, err := c.httpClient.Get(url)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get chart: %w", err)
-	}
-
 	var data model.ChartResponse
-	if err := parseResponse(res, &data); err != nil {
+	if err := c.fetchJSON(url, &data, "chart"); err != nil {
 		return nil, err
 	}
 
@@ -218,7 +203,7 @@ func (c *Client) Chart(region string) (*model.Playlist, error) {
 
 func (c *Client) fetchPlaylist(url string) (*model.Playlist, error) {
 	var data model.PlaylistResponse
-	if err := c.fetchJSON(url, &data); err != nil {
+	if err := c.fetchJSON(url, &data, ""); err != nil {
 		return nil, err
 	}
 
@@ -513,18 +498,21 @@ func trackFilenameBase(track model.Track) string {
 	}
 }
 
-func (c *Client) fetchJSON(url string, out any) error {
+// resource labels transport errors only, preserving the existing CLI diagnostics.
+func (c *Client) fetchJSON(url string, out any, resource string) error {
 	res, err := c.httpClient.Get(url)
 	if err != nil {
+		if resource != "" {
+			return fmt.Errorf("failed to get %s: %w", resource, err)
+		}
 		return err
 	}
 
 	return parseResponse(res, out)
 }
 
-func parseResponse(responseBody []byte, response interface{}) error {
-	err := json.Unmarshal(responseBody, &response)
-	if err != nil {
+func parseResponse(responseBody []byte, response any) error {
+	if err := json.Unmarshal(responseBody, response); err != nil {
 		return fmt.Errorf("error parsing response: %v", err)
 	}
 

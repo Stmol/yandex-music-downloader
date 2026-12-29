@@ -10,10 +10,16 @@ import (
 func TestFlexibleIDUnmarshalNumber(t *testing.T) {
 	var id FlexibleID
 
-	err := json.Unmarshal([]byte(`12345`), &id)
+	// An ID beyond float64's exact integer range must retain every digit.
+	err := json.Unmarshal([]byte(`9007199254740993`), &id)
 
 	assert.NoError(t, err)
-	assert.Equal(t, "12345", id.String())
+	assert.Equal(t, "9007199254740993", id.String())
+}
+
+func TestFlexibleIDRejectsNonScalarID(t *testing.T) {
+	var id FlexibleID
+	assert.Error(t, json.Unmarshal([]byte(`{"id":123}`), &id))
 }
 
 func TestFlexibleIDUnmarshalString(t *testing.T) {
