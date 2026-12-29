@@ -197,10 +197,10 @@ func TestWriteM4ATagsCreatesMissingMetadataTreeWithCO64(t *testing.T) {
 
 func TestWriteM4ATagsPatchesOffsetsWhenMoovPrecedesMdat(t *testing.T) {
 	tests := []struct {
-		name, fixture, offsetType string
+		name, fixture string
 	}{
-		{"stco", "taggable-no-ilst-stco-moov-before-mdat.m4a", ""},
-		{"co64", "taggable-no-ilst-co64-moov-before-mdat.m4a", "co64"},
+		{"stco", "taggable-no-ilst-stco-moov-before-mdat.m4a"},
+		{"co64", "taggable-no-ilst-co64-moov-before-mdat.m4a"},
 	}
 
 	for _, tt := range tests {
@@ -210,10 +210,8 @@ func TestWriteM4ATagsPatchesOffsetsWhenMoovPrecedesMdat(t *testing.T) {
 			beforeOffsets := readMP4ChunkOffsetLayout(t, path)
 			tags := sampleM4ATagInput(nil)
 
-			if tt.offsetType != "" {
-				require.Len(t, beforeOffsets.offsets, 1)
-				assert.Equal(t, tt.offsetType, beforeOffsets.offsets[0].atomType)
-			}
+			require.Len(t, beforeOffsets.offsets, 1)
+			assert.Equal(t, tt.name, beforeOffsets.offsets[0].atomType)
 			require.NoError(t, writeM4ATags(path, tags))
 			assertM4ATags(t, path, tags)
 			assert.Equal(t, beforeMdat, mdatPayload(t, path))
@@ -475,44 +473,69 @@ func assertM4ATags(t *testing.T, path string, tags m4aTagInput) {
 	assert.Equal(t, tags.CoverData, images[0].Data)
 }
 
+// Read the fixture bytes independently of the parser used to rewrite the file.
+type fixtureAtom struct {
+	typ                     string
+	offset, headerSize, end int
+}
+
+func readFixtureAtom(data []byte, offset int) (fixtureAtom, error) {
+	header := data[offset:]
+	if len(header) < 8 {
+		return fixtureAtom{}, errors.New("truncated MP4 header")
+	}
+	size := uint64(binary.BigEndian.Uint32(header))
+	headerSize := 8
+	switch size {
+	case 0:
+		size = uint64(len(header))
+	case 1:
+		if len(header) < 16 {
+			return fixtureAtom{}, errors.New("truncated extended MP4 header")
+		}
+		size = binary.BigEndian.Uint64(header[8:])
+		headerSize = 16
+	}
+	if size < uint64(headerSize) || size > uint64(len(header)) {
+		return fixtureAtom{}, errors.New("invalid MP4 atom size")
+	}
+	return fixtureAtom{
+		typ: string(header[4:8]), offset: offset,
+		headerSize: headerSize, end: offset + int(size),
+	}, nil
+}
+
+func requireFixtureAtom(t *testing.T, data []byte, typ string) fixtureAtom {
+	t.Helper()
+	for offset := 0; offset < len(data); {
+		atom, err := readFixtureAtom(data, offset)
+		require.NoError(t, err)
+		if atom.typ == typ {
+			return atom
+		}
+		offset = atom.end
+	}
+	t.Fatalf("missing MP4 atom %q", typ)
+	return fixtureAtom{}
+}
+
 func assertM4AMetadataTree(t *testing.T, path string) {
 	t.Helper()
 
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	moov, ok, err := findMP4ChildAtom(data, "moov")
-	require.NoError(t, err)
-	require.True(t, ok)
-	udta, ok, err := findMP4ChildAtom(data[moov.offset+moov.headerSize:moov.end], "udta")
-	require.NoError(t, err)
-	require.True(t, ok)
-	meta, ok, err := findMP4ChildAtom(data[moov.offset+moov.headerSize+udta.offset+udta.headerSize:moov.offset+moov.headerSize+udta.end], "meta")
-	require.NoError(t, err)
-	require.True(t, ok)
-	metaStart := moov.offset + moov.headerSize + udta.offset + udta.headerSize + meta.offset + meta.headerSize
-	metaEnd := moov.offset + moov.headerSize + udta.offset + udta.headerSize + meta.end
-	require.GreaterOrEqual(t, metaEnd-metaStart, 4)
-	hdlr, ok, err := findMP4ChildAtom(data[metaStart+4:metaEnd], "hdlr")
-	require.NoError(t, err)
-	require.True(t, ok)
-	hdlrStart := metaStart + 4 + hdlr.offset + hdlr.headerSize
-	require.GreaterOrEqual(t, metaStart+4+hdlr.end-hdlrStart, 16)
-	assert.Equal(t, "mdir", string(data[hdlrStart+8:hdlrStart+12]))
-	assert.Equal(t, "appl", string(data[hdlrStart+12:hdlrStart+16]))
-	_, ok, err = findMP4ChildAtom(data[metaStart+4:metaEnd], "ilst")
-	require.NoError(t, err)
-	require.True(t, ok)
+	moov := directM4AChildBody(t, requireFileBytes(t, path), "moov")
+	udta := directM4AChildBody(t, moov, "udta")
+	meta := directM4AChildBody(t, udta, "meta")
+	require.GreaterOrEqual(t, len(meta), 4)
+	hdlr := directM4AChildBody(t, meta[4:], "hdlr")
+	require.GreaterOrEqual(t, len(hdlr), 16)
+	assert.Equal(t, "mdir", string(hdlr[8:12]))
+	assert.Equal(t, "appl", string(hdlr[12:16]))
+	requireFixtureAtom(t, meta[4:], "ilst")
 }
 
 func mdatPayload(t *testing.T, path string) []byte {
 	t.Helper()
-
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	mdat, ok, err := findMP4ChildAtom(data, "mdat")
-	require.NoError(t, err)
-	require.True(t, ok)
-	return append([]byte(nil), data[mdat.offset+mdat.headerSize:mdat.end]...)
+	return directM4AChildBody(t, requireFileBytes(t, path), "mdat")
 }
 
 type mp4ChunkOffset struct {
@@ -529,11 +552,8 @@ type mp4ChunkOffsetLayout struct {
 func readMP4ChunkOffsetLayout(t *testing.T, path string) mp4ChunkOffsetLayout {
 	t.Helper()
 
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	mdat, ok, err := findMP4ChildAtom(data, "mdat")
-	require.NoError(t, err)
-	require.True(t, ok)
+	data := requireFileBytes(t, path)
+	mdat := requireFixtureAtom(t, data, "mdat")
 	offsets, err := collectMP4ChunkOffsets(data, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, offsets)
@@ -560,7 +580,7 @@ func assertMP4ChunkOffsetsRemainRelative(t *testing.T, before, after mp4ChunkOff
 func collectMP4ChunkOffsets(data []byte, parentType string) ([]mp4ChunkOffset, error) {
 	var offsets []mp4ChunkOffset
 	for offset := 0; offset < len(data); {
-		atom, err := parseM4AAtom(data, offset)
+		atom, err := readFixtureAtom(data, offset)
 		if err != nil {
 			return nil, err
 		}
@@ -643,7 +663,7 @@ func directM4AAtomTypes(t *testing.T, body []byte) []string {
 
 	var types []string
 	for offset := 0; offset < len(body); {
-		atom, err := parseM4AAtom(body, offset)
+		atom, err := readFixtureAtom(body, offset)
 		require.NoError(t, err)
 		types = append(types, atom.typ)
 		offset = atom.end
@@ -654,18 +674,14 @@ func directM4AAtomTypes(t *testing.T, body []byte) []string {
 func directM4AChildBody(t *testing.T, body []byte, typ string) []byte {
 	t.Helper()
 
-	atom, ok, err := findMP4ChildAtom(body, typ)
-	require.NoError(t, err)
-	require.True(t, ok)
+	atom := requireFixtureAtom(t, body, typ)
 	return append([]byte(nil), body[atom.offset+atom.headerSize:atom.end]...)
 }
 
 func directM4AChildAtom(t *testing.T, body []byte, typ string) []byte {
 	t.Helper()
 
-	atom, ok, err := findMP4ChildAtom(body, typ)
-	require.NoError(t, err)
-	require.True(t, ok)
+	atom := requireFixtureAtom(t, body, typ)
 	return append([]byte(nil), body[atom.offset:atom.end]...)
 }
 
@@ -682,7 +698,7 @@ func hasMP4Atom(t *testing.T, path string, target string) bool {
 
 func findMP4Atom(data []byte, parentType string, target string) (bool, error) {
 	for offset := 0; offset < len(data); {
-		atom, err := parseM4AAtom(data, offset)
+		atom, err := readFixtureAtom(data, offset)
 		if err != nil {
 			return false, err
 		}
