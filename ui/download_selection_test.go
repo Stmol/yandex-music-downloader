@@ -82,6 +82,44 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	assert.Empty(t, m.marked)
 }
 
+func TestMarksReuseTrackMatches(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.Resize(120, 25)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Alpha", Available: true},
+		{ID: "2", Title: "Beta", Available: true},
+		{ID: "3", Title: "Better", Available: true},
+	})
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m.trackList.SetFilterText("Bet")
+	m.trackList.Select(1)
+	searches := 0
+	filter := m.trackList.Filter
+	m.trackList.Filter = func(query string, targets []string) []list.Rank {
+		searches++
+		return filter(query, targets)
+	}
+
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	assert.Zero(t, searches)
+	assert.True(t, m.trackList.SelectedItem().(TrackListItem).marked)
+	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "2 selected · 1 hidden")
+
+	m, _ = m.Update(keyText("a"))
+	assert.Zero(t, searches)
+	assert.True(t, m.trackList.VisibleItems()[0].(TrackListItem).marked)
+	assert.Equal(t, m.tracksProgress[2].uid, m.trackList.SelectedItem().(TrackListItem).uid)
+	assert.Equal(t, []int{0, 1, 2}, m.trackList.MatchesForItem(1))
+	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "3 selected · 1 hidden")
+
+	m, _ = m.Update(keyText("a"))
+	assert.Zero(t, searches)
+	assert.Equal(t, map[string]bool{m.tracksProgress[0].uid: true}, m.marked)
+	for i, row := range m.trackList.Items() {
+		assert.Equal(t, i == 0, row.(TrackListItem).marked)
+	}
+}
+
 func TestProgressReusesTrackMatches(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.AddTracks([]model.Track{

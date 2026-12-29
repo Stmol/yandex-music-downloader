@@ -52,7 +52,6 @@ func (t TrackStatus) String() string {
 
 type TrackListItem struct {
 	uid               string
-	marked            bool
 	track             *model.Track
 	trackNumberDigits int
 	*trackListStatus
@@ -63,6 +62,7 @@ type TrackListItem struct {
 type trackListStatus struct {
 	status TrackStatus
 	format string
+	marked bool
 }
 
 func (t TrackListItem) FilterValue() string {

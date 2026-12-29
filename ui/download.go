@@ -507,12 +507,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		switch {
 		case key.Matches(keyMsg, downloadKeys.Mark):
 			if item, ok := m.selectedReadyTrack(); ok {
-				if m.marked[item.uid] {
-					delete(m.marked, item.uid)
-				} else {
-					m.marked[item.uid] = true
-				}
-				m.updateTrackList()
+				m.setMarked(item, !item.marked)
 				m.resizeToWindow()
 			}
 			return *m, nil
@@ -1020,28 +1015,27 @@ func (m *DownloadModel) resetState() {
 	m.recountQueue()
 }
 
+func (m *DownloadModel) setMarked(item TrackListItem, marked bool) {
+	item.marked = marked
+	if marked {
+		m.marked[item.uid] = true
+	} else {
+		delete(m.marked, item.uid)
+	}
+}
+
 func (m *DownloadModel) toggleVisibleMarks() {
-	var ready []string
-	allMarked := true
-	for _, row := range m.trackList.VisibleItems() {
-		item, ok := row.(TrackListItem)
-		if !ok || item.status != TrackStatusReady {
-			continue
-		}
-		ready = append(ready, item.uid)
-		allMarked = allMarked && m.marked[item.uid]
-	}
-	if len(ready) == 0 {
-		return
-	}
-	for _, uid := range ready {
-		if allMarked {
-			delete(m.marked, uid)
-		} else {
-			m.marked[uid] = true
+	visible := m.trackList.VisibleItems()
+	mark := slices.ContainsFunc(visible, func(row list.Item) bool {
+		item := row.(TrackListItem)
+		return item.status == TrackStatusReady && !item.marked
+	})
+	for _, row := range visible {
+		item := row.(TrackListItem)
+		if item.status == TrackStatusReady && item.marked != mark {
+			m.setMarked(item, mark)
 		}
 	}
-	m.updateTrackList()
 }
 
 func (m *DownloadModel) updateTrackList() {
@@ -1059,9 +1053,8 @@ func (m *DownloadModel) updateTrackList() {
 		}
 		items = append(items, TrackListItem{
 			uid:               tp.uid,
-			marked:            m.marked[tp.uid],
 			track:             tp.track,
-			trackListStatus:   &trackListStatus{status: status, format: tp.format},
+			trackListStatus:   &trackListStatus{status: status, format: tp.format, marked: m.marked[tp.uid]},
 			trackNumberDigits: trackNumberDigits,
 		})
 	}
