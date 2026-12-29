@@ -238,6 +238,7 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 -   Use the action bar to choose a format for all tracks and run actions from one place
 -   Press `<Tab>` to move between the track list and controls; use arrow keys or `<H>`/`<J>`/`<K>`/`<L>` to move inside controls, `<Esc>` or `<Tab>` to return to the track list, and `<Enter>`/`<Space>` to select the focused control; press uppercase `<D>` to start `Download all` directly
 -   Press `<1>` or `<2>` to select MP3 or FLAC, `<b>` to go back, `<q>` to quit or cancel an active download, and `<?>` to toggle expanded command help
+-   Shortcut hints wrap to fit the terminal. Each key stays with its description.
 -   Format selection applies to the whole current queue; individual tracks still fall back to MP3 when lossless is unavailable
 -   Depending on the source returned by Yandex Music, a lossless track may be saved as either `FLAC` or `M4A`
 -   Supported source URLs include tracks, albums, artists, playlists, and Yandex Music charts
@@ -266,6 +267,7 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 -   Press uppercase `<D>` to download the whole queue regardless of marks or filters, or focus `Download all` in the action bar and press `<Enter>` or `<Space>`
 -   Starting a download with `<s>` or `Download all` clears the marks. Tracks waiting to start show `Queued` until a slot opens. Going back to choose another source also clears the marks.
 -   When a run ends with errors, `r retry failed (N)` shows how many tracks you can retry. Press `<r>` outside the filter input to retry all failed tracks, including those hidden by the filter. Retries use the current format and output directory and preserve marks and other results.
+-   If you move or delete files, press `<Shift+R>` while the queue is idle and the filter input is closed. YAMDL checks the saved paths of downloaded and `Already Exists` tracks, including rows hidden by a filter. Missing files return to `Ready`. Mark them with `<Space>` and press `<s>` to download them again. Refreshing alone makes no network requests and starts no downloads.
 -   Track statuses update in real-time
 -   Completed tracks show the actual saved format in the status column, for example `✓ FLAC`, `✓ M4A`, or `✓ MP3`
 -   If you stop an active queue, interrupted tracks are returned to `Ready` so you can restart the download cleanly

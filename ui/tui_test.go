@@ -148,7 +148,7 @@ func TestSourceSubmitAppliesStoredWindowSizeToDownloadModel(t *testing.T) {
 
 	assert.Equal(t, UiStateDownloading, updated.initState)
 	assert.Equal(t, 95, updated.downloadModel.trackList.Width())
-	assert.Equal(t, 15, updated.downloadModel.trackList.Height())
+	assert.Equal(t, 17, updated.downloadModel.trackList.Height())
 	assert.Equal(t, 95, updated.downloadModel.progress.Width())
 }
 
