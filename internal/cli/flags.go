@@ -79,7 +79,7 @@ func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[download
 	options := downloadOptions{}
 	flags, settingFlags := newSettingFlagSet("yamdl download", stderr)
 	var invalidJSON bool
-	flags.BoolFunc("json", "Stream JSON Lines to stdout for a single source", func(value string) error {
+	flags.BoolFunc("json", "Stream JSON Lines to stdout for all input sources", func(value string) error {
 		enabled, err := strconv.ParseBool(value)
 		if err != nil {
 			// Returning an error makes flag print the raw argument.
@@ -136,10 +136,6 @@ func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[download
 	}
 	if len(options.links) == 0 {
 		fmt.Fprintln(stderr, "--link or --file is required")
-		return parseOutcome[downloadOptions]{exitCode: 2}
-	}
-	if options.json && len(options.links) > 1 {
-		fmt.Fprintln(stderr, "--json requires a single source")
 		return parseOutcome[downloadOptions]{exitCode: 2}
 	}
 	if len(options.links) == 1 && options.links[0].url == "" {

@@ -86,7 +86,7 @@ Available options:
 
 - `--token <token>` is required. Provide your Yandex Music OAuth token.
 - `--link <url>` provides a Yandex Music track, album, artist, playlist, or chart URL. For an artist, an album that cannot be loaded after several retries is skipped with a warning on stderr, and the summary shows `Albums not loaded: N`.
-- `--json` streams [JSON Lines](#json-lines) for a single source.
+- `--json` streams [JSON Lines](#json-lines) for all input sources.
 - `--file <path>` reads the same URLs from a UTF-8 file with LF or CRLF line endings. YAMDL trims surrounding whitespace and ignores blank lines.
 - `--proxy <url>` optionally routes all connections through an HTTP, HTTPS, or SOCKS5 proxy, for example `--proxy socks5://127.0.0.1:1080`. Supported forms are `http://[user:password@]host[:port]`, `https://[user:password@]host[:port]`, and `socks5://[user:password@]host[:port]`; an omitted port defaults to 80, 443, and 1080 respectively. An invalid value makes the command exit with code 2 before any request is sent. Note that credentials passed as a command-line argument are visible in `ps` output and your shell history. HTTPS proxies are verified against the system root CAs; proxies using a custom CA are not supported. To keep credentials out of the command line, set the proxy with `YAMDL_PROXY` or in the config file instead. When no proxy is set by any of these sources, the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables are honored.
 - `--format <mp3|flac>` selects MP3 or lossless download; MP3 is the default.
@@ -120,7 +120,11 @@ Use `yamdl download --json --token TOKEN --link URL` to read one JSON object per
 | `track` | `source_index` and `index` (1-based integers), `id` (string, empty if missing or unsafe), `status` (string) and, for skips only, `reason` (string) |
 | `done` | `downloaded`, `skipped`, `failed` and `albums_not_loaded` (integer counts), `interrupted` (boolean) |
 
-Match track events by `index` because downloads can finish out of order. A track normally emits `downloading` followed by `done`, `skipped` (reason `exists`) or `error`. A `duplicate` or `unavailable` track emits only `skipped` with that reason.
+Repeat `--link` or use `--file links.txt` to process multiple URLs. The stream starts with one `source` event per URL in input order. Repeated URLs get distinct `source_index` values. Blank lines in a file do not count.
+
+Match track events by `index` because downloads can finish out of order. The index counts across the whole batch, including skipped tracks. For example, if two sources contain [A, B] and [B, C], the second B has `source_index` 2, `index` 3 and reason `duplicate`.
+
+A track normally emits `downloading` followed by `done`, `skipped` (reason `exists`) or `error`. A `duplicate` or `unavailable` track emits only `skipped` with that reason.
 
 ```jsonl
 {"event":"source","source_index":1,"tracks":1}

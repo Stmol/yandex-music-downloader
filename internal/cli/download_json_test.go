@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 	"ya-music/ya"
 	"ya-music/ya/model"
 
@@ -16,11 +17,75 @@ import (
 
 func jsonOptions(t *testing.T, path string) downloadOptions {
 	t.Helper()
+	return jsonInput(t, "--link", "music.yandex.ru/"+path+"?sign=SECRET")
+}
+
+func jsonInput(t *testing.T, args ...string) downloadOptions {
+	t.Helper()
 	var stderr bytes.Buffer
-	parsed := parseDownloadOptions([]string{"--json", "--token", "TOKEN", "--download-dir", t.TempDir(),
-		"--concurrency", "1", "--link", "music.yandex.ru/" + path + "?sign=SECRET"}, &stderr)
+	base := []string{"--json", "--token", "TOKEN", "--download-dir", t.TempDir(), "--concurrency", "1"}
+	parsed := parseDownloadOptions(append(base, args...), &stderr)
 	require.True(t, parsed.proceed, stderr.String())
 	return parsed.options
+}
+
+type reverseJSONClient struct{ multiLinkClient }
+
+func (*reverseJSONClient) DownloadTrackWithOptions(track model.Track, _ string, _ ya.DownloadOptions) (string, error) {
+	// The synctest clock advances only after all workers are blocked.
+	switch track.ID {
+	case "10":
+		time.Sleep(3 * time.Second)
+	case "20":
+		time.Sleep(2 * time.Second)
+	case "30":
+		time.Sleep(time.Second)
+	}
+	return "", nil
+}
+
+func TestDownloadJSONMultipleSources(t *testing.T) {
+	const a, b, artist = "music.yandex.ru/album/3", "music.yandex.ru/album/4", "music.yandex.ru/artist/1"
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		warning string
+	}{
+		{"flags", []string{"--link", a, "--link", b, "--link", artist, "--link", a}, "Source 3"},
+		{"file", []string{"--file", writeInputFile(t, "links.txt", strings.Join([]string{a, "", b, artist, a}, "\n"))}, "--file line 4"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			options := jsonInput(t, tt.args...)
+			options.settings.Concurrency = 3
+			var stdout, stderr bytes.Buffer
+			synctest.Test(t, func(t *testing.T) {
+				code := runDownloadWithClient(options, &reverseJSONClient{}, nil, interruptSignals{}, &stdout, &stderr)
+				require.Equal(t, 0, code)
+			})
+			require.Equal(t, tt.warning+": Warning: an album could not be loaded and was skipped\n", stderr.String())
+			events := jsonLines(t, stdout.String())
+			require.Len(t, events, 15)
+			for i, count := range []float64{2, 2, 1, 2} {
+				require.Equal(t, map[string]any{"event": "source", "source_index": float64(i + 1), "tracks": count}, events[i])
+			}
+			track := func(source, index float64, id, status string) map[string]any {
+				event := map[string]any{"event": "track", "source_index": source, "index": index, "id": id, "status": status}
+				if status == "skipped" {
+					event["reason"] = "duplicate"
+				}
+				return event
+			}
+			require.ElementsMatch(t, []map[string]any{
+				track(1, 1, "10", "downloading"), track(1, 2, "20", "downloading"),
+				track(2, 3, "20", "skipped"), track(2, 4, "30", "downloading"),
+				track(3, 5, "10", "skipped"), track(4, 6, "10", "skipped"), track(4, 7, "20", "skipped"),
+			}, events[4:11])
+			require.Equal(t, []map[string]any{
+				track(2, 4, "30", "done"), track(1, 2, "20", "done"), track(1, 1, "10", "done"),
+				{"event": "done", "downloaded": 3.0, "skipped": 4.0, "failed": 0.0, "albums_not_loaded": 1.0, "interrupted": false},
+			}, events[11:])
+		})
+	}
 }
 
 func jsonLines(t *testing.T, output string) []map[string]any {
@@ -134,14 +199,52 @@ func TestDownloadJSONBeforeBatch(t *testing.T) {
 	stderr.Reset()
 	client := &multiLinkClient{interrupt: make(chan struct{})}
 	signals := interruptSignals{first: client.interrupt}
-	require.Equal(t, 1, runDownloadWithClient(jsonOptions(t, "album/5"), client, nil, signals, &stdout, &stderr))
+	options := jsonInput(t, "--link", "music.yandex.ru/album/3", "--link", "music.yandex.ru/album/5?sign=SECRET")
+	require.Equal(t, 1, runDownloadWithClient(options, client, nil, signals, &stdout, &stderr))
 	require.Empty(t, stdout.String())
-	require.Equal(t, "failed to resolve source: request failed\n", stderr.String())
+	require.Equal(t, "failed to resolve source 2: request failed\n", stderr.String())
 	stderr.Reset()
-	require.Equal(t, 130, runDownloadWithClient(jsonOptions(t, "album/4"), client, nil, signals, &stdout, &stderr))
+	options = jsonInput(t, "--link", "music.yandex.ru/album/3", "--link", "music.yandex.ru/album/4")
+	require.Equal(t, 130, runDownloadWithClient(options, client, nil, signals, &stdout, &stderr))
 	require.Empty(t, stdout.String())
-	require.Equal(t, "Interrupted: preflight cancelled\n", stderr.String())
+	require.Equal(t, "Interrupted: preflight cancelled (source 2)\n", stderr.String())
 	require.Empty(t, client.downloads)
+}
+
+type interruptSourceWriter struct {
+	bytes.Buffer
+	pending bool
+}
+
+func (w *interruptSourceWriter) Write(p []byte) (int, error) {
+	if w.Len() == 0 {
+		w.pending = true
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestDownloadJSONInterruptDuringSources(t *testing.T) {
+	var stdout interruptSourceWriter
+	var stderr bytes.Buffer
+	first := make(chan struct{})
+	// Deliver the signal queued by the first write only when flushed.
+	signals := interruptSignals{first: first, flush: func() {
+		if stdout.pending {
+			close(first)
+			stdout.pending = false
+		}
+	}}
+	client := &multiLinkClient{}
+	options := jsonInput(t, "--link", "music.yandex.ru/album/3", "--link", "music.yandex.ru/album/4")
+	code := runDownloadWithClient(options, client, nil, signals, &stdout, &stderr)
+	require.Equal(t, 130, code)
+	require.Empty(t, client.downloads)
+	require.Equal(t, "Interrupted: remaining tracks stayed queued\n", stderr.String())
+	require.Equal(t, []map[string]any{
+		{"event": "source", "source_index": 1.0, "tracks": 2.0},
+		{"event": "source", "source_index": 2.0, "tracks": 2.0},
+		{"event": "done", "downloaded": 0.0, "skipped": 0.0, "failed": 0.0, "albums_not_loaded": 0.0, "interrupted": true},
+	}, jsonLines(t, stdout.String()))
 }
 
 type jsonInterruptClient struct {
@@ -162,14 +265,15 @@ func TestDownloadJSONStreamsBeforeForcedInterrupt(t *testing.T) {
 		first, force := make(chan struct{}), make(chan struct{})
 		signals := interruptSignals{first: first, force: force}
 		client := &jsonInterruptClient{release: make(chan struct{})}
-		options := jsonOptions(t, "album/3")
+		options := jsonInput(t, "--link", "music.yandex.ru/album/3", "--link", "music.yandex.ru/album/4")
 		done := make(chan int, 1)
 		go func() { done <- runDownloadWithClient(options, client, nil, signals, &stdout, &stderr) }()
 		synctest.Wait()
 		start := jsonLines(t, stdout.String())
-		require.Len(t, start, 2)
+		require.Len(t, start, 3)
 		require.Equal(t, "source", start[0]["event"])
-		require.Equal(t, "downloading", start[1]["status"])
+		require.Equal(t, "source", start[1]["event"])
+		require.Equal(t, "downloading", start[2]["status"])
 		close(first)
 		synctest.Wait()
 		require.Empty(t, done)
@@ -177,9 +281,9 @@ func TestDownloadJSONStreamsBeforeForcedInterrupt(t *testing.T) {
 		require.Equal(t, 130, <-done)
 		require.Equal(t, "Interrupted: remaining tracks stayed queued\n", stderr.String())
 		events := jsonLines(t, stdout.String())
-		require.Len(t, events, 4)
-		require.Equal(t, map[string]any{"event": "track", "source_index": 1.0, "index": 1.0, "id": "10", "status": "error"}, events[2])
+		require.Len(t, events, 5)
+		require.Equal(t, map[string]any{"event": "track", "source_index": 1.0, "index": 1.0, "id": "10", "status": "error"}, events[3])
 		require.Equal(t, map[string]any{"event": "done", "downloaded": 0.0, "skipped": 0.0, "failed": 1.0,
-			"albums_not_loaded": 0.0, "interrupted": true}, events[3])
+			"albums_not_loaded": 0.0, "interrupted": true}, events[4])
 	})
 }

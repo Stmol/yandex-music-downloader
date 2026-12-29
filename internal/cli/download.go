@@ -133,16 +133,11 @@ func runDownloadWithClient(
 	}
 
 	if options.json {
-		if interrupts.flush != nil {
-			interrupts.flush()
-		}
-		select {
-		case <-interrupts.first:
+		if interrupts.interrupted() {
 			fmt.Fprintln(stderr, "Interrupted: preflight cancelled")
 			return 130
-		default:
 		}
-		if err := output.source(len(tracks)); err != nil {
+		if err := output.sources(preflight.sources); err != nil {
 			fmt.Fprintln(stderr, "failed to write JSON output")
 			return 1
 		}
@@ -158,6 +153,11 @@ func runDownloadWithClient(
 
 	batchContext, cancelBatch := context.WithCancel(context.Background())
 	defer cancelBatch()
+	// Once source events are visible, finish the stream even if a signal
+	// arrived while writing them. Stop scheduling before workers can start.
+	if options.json && interrupts.interrupted() {
+		cancelBatch()
+	}
 
 	summary, interrupted := consumeDownloadEventsWithFlush(
 		&output,

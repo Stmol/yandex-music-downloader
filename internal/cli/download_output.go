@@ -5,12 +5,16 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strings"
 	"ya-music/internal/batch"
+	"ya-music/source"
 )
 
 const jsonDownloadHelp = `
 --json writes one object per line. The event string selects the fields below.
+Each URL gets a source_index in input order, including repeated URLs.
+Track index counts across all sources. One done event ends the batch.
   source: source_index and tracks (integers)
   track: source_index and index (1-based integers), id (string),
          status (downloading, done, skipped or error, string),
@@ -19,20 +23,30 @@ const jsonDownloadHelp = `
         interrupted (boolean)`
 
 type downloadOutput struct {
-	human    io.Writer
-	encoder  *json.Encoder
-	token    string
-	writeErr error
+	human      io.Writer
+	encoder    *json.Encoder
+	token      string
+	writeErr   error
+	sourceEnds []int // Last 1-based track index of each source in input order.
 }
 
 func newJSONDownloadOutput(stdout, stderr io.Writer, token string) downloadOutput {
 	return downloadOutput{human: stderr, encoder: json.NewEncoder(stdout), token: token}
 }
 
-func (o *downloadOutput) source(tracks int) error {
-	return o.encoder.Encode(map[string]any{
-		"event": "source", "source_index": 1, "tracks": tracks,
-	})
+func (o *downloadOutput) sources(results []source.Result) error {
+	o.sourceEnds = make([]int, len(results))
+	total := 0
+	for i, result := range results {
+		total += len(result.Tracks)
+		o.sourceEnds[i] = total
+		if err := o.encoder.Encode(map[string]any{
+			"event": "source", "source_index": i + 1, "tracks": len(result.Tracks),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Provider IDs can be strings, including UUIDs. Exclude URLs and header values.
@@ -51,7 +65,7 @@ func (o *downloadOutput) track(event batch.Event) {
 		id = ""
 	}
 	line := map[string]any{
-		"event": "track", "source_index": 1, "index": event.Index,
+		"event": "track", "source_index": sort.SearchInts(o.sourceEnds, event.Index) + 1, "index": event.Index,
 		"id": id, "status": event.Status,
 	}
 	if event.Status == batch.StatusSkipped {
