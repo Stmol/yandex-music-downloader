@@ -129,8 +129,9 @@ var downloadKeys = downloadKeyMap{
 		key.WithKeys("q"),
 		key.WithHelp("q", "quit/cancel"),
 	),
-	Details:   key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "details")),
-	NextError: key.NewBinding(key.WithKeys("]"), key.WithHelp("]", "next visible error")),
+	Details:       key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "details")),
+	NextError:     key.NewBinding(key.WithKeys("]"), key.WithHelp("]", "next visible error")),
+	Notifications: key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "toggle background download alerts")),
 	Help: key.NewBinding(
 		key.WithKeys("?"),
 		key.WithHelp("?", "more help"),
@@ -160,15 +161,20 @@ type downloadKeyMap struct {
 	Quit             key.Binding
 	Details          key.Binding
 	NextError        key.Binding
+	Notifications    key.Binding
 	Help             key.Binding
 }
 
-type DownloadEndMsg struct{}
-type downloadSessionStartedMsg struct {
+type DownloadEndMsg struct {
 	events <-chan DownloadSessionEvent
+}
+type downloadSessionStartedMsg struct {
+	generation uint64
+	events     <-chan DownloadSessionEvent
 }
 
 type DownloadProgressUpdateMsg struct {
+	events    <-chan DownloadSessionEvent
 	progress  TrackProgress
 	completed bool
 }
@@ -219,10 +225,13 @@ type DownloadModel struct {
 	sessionTotal          int
 	sessionCompletedCount int
 	sessionSavedCount     int
+	sessionExistingCount  int
 	errorCount            int
 
 	// UI state.
 	isDownloading     bool
+	notifications     bool
+	windowBlurred     bool
 	shutdownRequested bool
 	quitAfterCancel   bool
 	focusedView       focusable
@@ -323,6 +332,7 @@ func (m *DownloadModel) Reset() {
 	m.queuedCount = 0
 	m.sessionCompletedCount = 0
 	m.sessionSavedCount = 0
+	m.sessionExistingCount = 0
 	m.errorCount = 0
 	m.isDownloading = false
 	m.shutdownRequested = false
@@ -410,6 +420,9 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	}
 	if isKey && m.help.ShowAll {
 		switch {
+		case key.Matches(keyMsg, downloadKeys.Notifications):
+			m.notifications = !m.notifications
+			m.windowBlurred = false
 		case key.Matches(keyMsg, downloadKeys.Help, downloadKeys.FocusList):
 			m.help.ShowAll = false
 		case key.Matches(keyMsg, downloadKeys.Quit):
@@ -580,15 +593,25 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		}
 
 	case downloadSessionStartedMsg:
+		if !m.isDownloading || m.sessionEvents != nil || msg.generation != m.refreshGeneration {
+			return *m, nil
+		}
 		m.sessionEvents = msg.events
 		cmd = nextDownloadSessionEvent(m.sessionEvents)
 
 	case DownloadProgressUpdateMsg:
+		// Retries reuse row UIDs, but each run has its own event channel.
+		if msg.events != m.sessionEvents {
+			return *m, nil
+		}
 		if m.applyProgress(msg.progress) {
 			if msg.completed {
 				m.sessionCompletedCount++
-				if msg.progress.status == TrackStatusDownloaded {
+				switch msg.progress.status {
+				case TrackStatusDownloaded:
 					m.sessionSavedCount++
+				case TrackStatusAlreadyExists:
+					m.sessionExistingCount++
 				}
 			}
 			m.refreshQueueCounts()
@@ -598,6 +621,18 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		cmd = nextDownloadSessionEvent(m.sessionEvents)
 
 	case DownloadEndMsg:
+		if msg.events != m.sessionEvents {
+			return *m, nil
+		}
+		if m.notifications && m.windowBlurred && m.isDownloading && !m.shutdownRequested &&
+			m.sessionTotal > 0 && m.sessionCompletedCount == m.sessionTotal {
+			failed := m.sessionCompletedCount - m.sessionSavedCount - m.sessionExistingCount
+			cmd = tea.SendNotification(tea.Notification{
+				Title:             "YAMDL",
+				Body:              fmt.Sprintf("Saved %d, already on disk %d, failed %d", m.sessionSavedCount, m.sessionExistingCount, failed),
+				OnlyWhenUnfocused: true,
+			})
+		}
 		if m.cancelSession != nil {
 			m.cancelSession()
 			m.cancelSession = nil
@@ -900,6 +935,7 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 		}
 	}
 	m.refreshGeneration++
+	generation := m.refreshGeneration
 	m.sessionSelection = selection
 	m.isDownloading = true
 	if selection != nil {
@@ -924,7 +960,7 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 		session.concurrency = m.concurrency
 	}
 	return func() tea.Msg {
-		return downloadSessionStartedMsg{events: session.run(ctx, progress)}
+		return downloadSessionStartedMsg{generation: generation, events: session.run(ctx, progress)}
 	}
 }
 
@@ -1165,6 +1201,7 @@ func (m *DownloadModel) recountQueue() {
 	m.refreshQueueCounts()
 	m.sessionCompletedCount = 0
 	m.sessionSavedCount = 0
+	m.sessionExistingCount = 0
 	m.sessionTotal = m.downloadableCount
 	m.updateTrackList()
 }
@@ -1432,9 +1469,10 @@ func nextDownloadSessionEvent(events <-chan DownloadSessionEvent) tea.Cmd {
 	return func() tea.Msg {
 		event, ok := <-events
 		if !ok {
-			return DownloadEndMsg{}
+			return DownloadEndMsg{events: events}
 		}
 		return DownloadProgressUpdateMsg{
+			events:    events,
 			progress:  event.Progress,
 			completed: event.Completed,
 		}

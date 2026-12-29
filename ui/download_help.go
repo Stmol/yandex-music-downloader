@@ -104,7 +104,13 @@ func (m *DownloadModel) resizeHelp() {
 }
 
 func (m DownloadModel) renderHelpPage() string {
-	content := m.theme.accent.Bold(true).Render("Keyboard shortcuts") + "\n" + m.helpPage.View()
+	state := "off"
+	if m.notifications {
+		state = "on"
+	}
+	title := m.theme.accent.Bold(true).Render("Keyboard shortcuts") + "  " +
+		m.theme.key.Render(downloadKeys.Notifications.Help().Key) + " alerts " + state
+	content := title + "\n" + m.helpPage.View()
 	if m.showProgress() {
 		content += "\n" + m.renderProgress()
 	}
@@ -151,6 +157,8 @@ func (m DownloadModel) helpContent() string {
 	command("enter/space", "select action")
 	command("esc", "return to tracks")
 	group("Session")
+	alerts := downloadKeys.Notifications.Help()
+	command(alerts.Key, alerts.Desc+" (in help)")
 	command("q", "cancel download or quit when idle")
 	command("ctrl+c", "cancel and quit")
 	return strings.Join(lines, "\n")
