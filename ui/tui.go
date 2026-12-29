@@ -134,6 +134,11 @@ func StartUiWithDownloadDir(client *ya.Client, download ya.DownloadOptions, down
 	return m
 }
 
+// SetConcurrency limits parallel downloads in subsequent sessions.
+func (m *Model) SetConcurrency(limit int) {
+	m.downloadModel.concurrency = limit
+}
+
 func (m *Model) resizeToWindow() {
 	if m.windowWidth <= 0 || m.windowHeight <= 0 {
 		return

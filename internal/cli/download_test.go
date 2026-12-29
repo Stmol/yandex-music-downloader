@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 	"ya-music/internal/batch"
 	"ya-music/source"
@@ -674,5 +676,53 @@ func TestDownloadSingleArtistKeepsOriginalOutput(t *testing.T) {
 	if code != 0 || stdout.String() != want ||
 		stderr.String() != "Warning: album \"SOS\" could not be loaded and was skipped: HTTP 404\n" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+type gatedDownloadClient struct {
+	multiLinkClient
+	started chan string
+	release chan struct{}
+}
+
+func (c *gatedDownloadClient) DownloadTrackWithOptions(track model.Track, _ string, _ ya.DownloadOptions) (string, error) {
+	c.started <- track.ID.String()
+	<-c.release
+	return "", nil
+}
+
+func TestDownloadConcurrency(t *testing.T) {
+	for _, limit := range []int{1, 2} {
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var stdout, stderr bytes.Buffer
+				parsed := parseDownloadOptions([]string{
+					"--token", "TOKEN", "--download-dir", t.TempDir(),
+					"--link", "music.yandex.ru/album/3", "--link", "music.yandex.ru/album/4",
+					"--concurrency", strconv.Itoa(limit),
+				}, &stderr)
+				if !parsed.proceed {
+					t.Fatal(stderr.String())
+				}
+				client := &gatedDownloadClient{started: make(chan string, 4), release: make(chan struct{})}
+				done := make(chan int, 1)
+				go func() {
+					done <- runDownloadWithClient(parsed.options, client, nil, interruptSignals{}, &stdout, &stderr)
+				}()
+				// Each release lets one download finish. The two albums share one track.
+				for released := 0; released < 3; released++ {
+					synctest.Wait()
+					if active, want := len(client.started)-released, min(3-released, limit); active != want {
+						t.Errorf("active downloads = %d, want %d", active, want)
+						break
+					}
+					client.release <- struct{}{}
+				}
+				close(client.release)
+				if code := <-done; code != 0 || len(client.started) != 3 {
+					t.Fatalf("exit %d, starts %d, stderr %q", code, len(client.started), stderr.String())
+				}
+			})
+		})
 	}
 }

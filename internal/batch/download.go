@@ -121,7 +121,12 @@ func Run(config Config) <-chan Event {
 				}
 
 				event.Status = StatusDownloading
-				events <- event
+				select {
+				case events <- event:
+					// Once announced, the track must report a final result.
+				case <-ctx.Done():
+					return
+				}
 
 				_, err := config.Client.DownloadTrackWithOptions(event.Track, config.OutputDir, options)
 				if errors.Is(err, ya.ErrTrackAlreadyExists) {

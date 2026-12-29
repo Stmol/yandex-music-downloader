@@ -90,11 +90,12 @@ Available options:
 - `--proxy <url>` optionally routes all connections through an HTTP, HTTPS, or SOCKS5 proxy, for example `--proxy socks5://127.0.0.1:1080`. Supported forms are `http://[user:password@]host[:port]`, `https://[user:password@]host[:port]`, and `socks5://[user:password@]host[:port]`; an omitted port defaults to 80, 443, and 1080 respectively. An invalid value makes the command exit with code 2 before any request is sent. Note that credentials passed as a command-line argument are visible in `ps` output and your shell history. HTTPS proxies are verified against the system root CAs; proxies using a custom CA are not supported. To keep credentials out of the command line, set the proxy with `YAMDL_PROXY` or in the config file instead. When no proxy is set by any of these sources, the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables are honored.
 - `--format <mp3|flac>` selects MP3 or lossless download; MP3 is the default.
 - `--download-dir <directory>` selects the destination directory; `./downloads` is the default. `--output` is an alias kept for compatibility.
+- `--concurrency <number>` limits simultaneous track downloads to an integer from 1 to 8. The default is 3. Use `1` to download one track at a time.
 - `--timeout <seconds>` limits the download time for each audio file. Use `0`, the default, to disable the limit.
 - `--skip-cover` skips downloading and embedding cover art. Text metadata is still written. Use `--skip-cover=false` to turn it off when it is enabled elsewhere.
 - `--config <file>` reads settings from another config file.
 
-`--proxy`, `--format`, `--download-dir`, `--timeout`, and `--skip-cover` are settings: they also work in the terminal UI and can come from the config file or environment variables, see [Settings](#settings). `--token`, `--link`, and `--file` are given on the command line only.
+`--proxy`, `--format`, `--download-dir`, `--concurrency`, `--timeout`, and `--skip-cover` are settings: they also work in the terminal UI and can come from the config file or environment variables, see [Settings](#settings). `--token`, `--link`, and `--file` are given on the command line only.
 
 During the download, each track event is appended to stdout as it happens. A track first prints `[downloading] Artist — Track title`, then a final line such as `[done] Artist — Track title` or `[already exists] Artist — Track title`. Previous lines are never cleared or overwritten. Press `Ctrl+C` to stop scheduling remaining tracks: in-flight downloads can still finish. Press `Ctrl+C` again to force-cancel their active HTTP requests. The command then prints `Interrupted: remaining tracks stayed queued` followed by the partial summary and exits with code 130.
 
@@ -123,6 +124,7 @@ The rule is the same for every setting and for both the terminal UI and `yamdl d
 |---|---|---|---|---|
 | Audio format, `mp3` or `flac` | `format` | `YAMDL_FORMAT` | `--format` | `mp3` |
 | Download directory | `download_dir` | `YAMDL_DOWNLOAD_DIR` | `--download-dir` (alias `--output`) | `./downloads` |
+| Simultaneous track downloads (1 to 8) | `concurrency` | `YAMDL_CONCURRENCY` | `--concurrency` | `3` |
 | Download timeout for each audio file, in seconds; `0` disables it | `timeout` | `YAMDL_TIMEOUT` | `--timeout` | `0` |
 | Skip downloading and embedding cover art | `skip_cover` | `YAMDL_SKIP_COVER` | `--skip-cover` | `false` |
 | Proxy URL | `proxy` | `YAMDL_PROXY` | `--proxy` | none |
@@ -132,6 +134,7 @@ The config file is `yamdl.yaml` in the working directory when it exists. Pass `-
 ```yaml
 format: flac
 download_dir: /path/to/music
+concurrency: 2
 timeout: 180
 skip_cover: false
 proxy: socks5://user:password@127.0.0.1:1080
@@ -150,6 +153,7 @@ Config file: ./yamdl.yaml (default)
 
 format        flac                              config ./yamdl.yaml
 download_dir  /path/to/music                    config ./yamdl.yaml
+concurrency   2                                 config ./yamdl.yaml
 timeout       45                                env YAMDL_TIMEOUT
 skip_cover    true                              flag --skip-cover
 proxy         socks5://user:***@127.0.0.1:1080  config ./yamdl.yaml

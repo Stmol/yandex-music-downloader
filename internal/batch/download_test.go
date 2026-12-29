@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"ya-music/ya"
 	"ya-music/ya/model"
@@ -242,4 +243,31 @@ func findEvent(t *testing.T, events []Event, index int, status Status) Event {
 	}
 	t.Fatalf("event with index %d and status %q not found in %#v", index, status, events)
 	return Event{}
+}
+
+func TestRunCancelWhileWaitingToReportStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		client := &recordingClient{}
+		events := Run(Config{Client: client, Context: ctx, Tracks: []model.Track{{ID: "1", Available: true}}})
+		synctest.Wait()
+		cancel()
+		assert.Empty(t, collect(events))
+		assert.Zero(t, client.downloadCount())
+	})
+}
+
+func TestRunCancelAfterReportingStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		client := &recordingClient{}
+		track := model.Track{ID: "1", Available: true}
+		events := Run(Config{Client: client, Context: ctx, Tracks: []model.Track{track}})
+		synctest.Wait()
+		start := <-events
+		cancel()
+		assert.Equal(t, Event{Index: 1, Track: track, Status: StatusDownloading}, start)
+		assert.Equal(t, []Event{{Index: 1, Track: track, Status: StatusDone}}, collect(events))
+		assert.Equal(t, 1, client.downloadCount())
+	})
 }

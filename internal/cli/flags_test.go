@@ -369,6 +369,7 @@ func TestRunConfigPrintsEffectiveSettingsWithSources(t *testing.T) {
 	expect := map[string]string{
 		"format":       "flac config " + path,
 		"download_dir": "/music env YAMDL_DOWNLOAD_DIR",
+		"concurrency":  "3 default",
 		"timeout":      "15 flag --timeout",
 		"skip_cover":   "false default",
 		"proxy":        "socks5://user:***@127.0.0.1:1080 config " + path,
@@ -407,5 +408,28 @@ func TestRunConfigRejectsPositionalArgs(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "config does not accept positional arguments") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestInvalidConcurrencyStopsBeforeStartup(t *testing.T) {
+	path := writeConfigFile(t, "concurrency: 1.5\n")
+	for _, tt := range []struct {
+		name string
+		args []string
+		env  string
+		want string
+	}{
+		{"flag", append([]string{"download"}, withDownloadArgs("--concurrency", "0")...), "", "--concurrency value"},
+		{"environment", nil, "9", "YAMDL_CONCURRENCY value"},
+		{"file", []string{"config", "--config", path}, "", "concurrency value in " + path},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("YAMDL_CONCURRENCY", tt.env)
+			var stdout, stderr bytes.Buffer
+			code := Run(tt.args, &stdout, &stderr)
+			if code != 2 || stdout.Len() != 0 || stderr.String() != "invalid "+tt.want+": must be an integer from 1 to 8\n" {
+				t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+			}
+		})
 	}
 }
