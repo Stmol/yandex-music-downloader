@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.17.0 - 2026-12-29
 - download several sources in one batch with repeated `--link` flags or a `--file` list, skipping duplicate tracks across sources
 - stream source counts, track events, and a final summary as JSON Lines with `yamdl download --json`
 - set the number of simultaneous track downloads in the CLI and terminal UI with `--concurrency` (1 to 8, default 3)
