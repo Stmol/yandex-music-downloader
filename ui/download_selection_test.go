@@ -413,3 +413,33 @@ func TestSessionCountsAcrossFilterAndOrder(t *testing.T) {
 		m, cmd = m.Update(cmd())
 	}
 }
+
+func TestArtistFilterPreservesMarksOnSameTitle(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.Resize(45, 16)
+	title := strings.Repeat("Длинное ", 8)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: title, Available: true, Artists: []model.Artist{{Name: "Лето"}}},
+		{ID: "2", Title: title, Available: true, Artists: []model.Artist{{Name: "Лето"}, {Name: "Зима"}}},
+		{ID: "3", Title: "Я", Available: true, Artists: []model.Artist{{Name: "Зима"}}},
+	})
+	filter := func(query string) {
+		m, _ = m.Update(keyText("/"))
+		m, _ = m.Update(keyText(query))
+		m, _ = m.Update(keyCode(tea.KeyEnter))
+	}
+	filter("зима")
+	rows := m.trackList.VisibleItems()
+	require.Len(t, rows, 2)
+	uid := m.sourceTracks[1].uid
+	require.Equal(t, uid, rows[0].(TrackListItem).uid)
+	require.Contains(t, ansi.Strip(m.headerBlock()), "Artist: Зима")
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	rows = m.trackList.VisibleItems()
+	require.False(t, rows[0].(TrackListItem).marked)
+	require.True(t, rows[1].(TrackListItem).marked)
+	filter("летзим")
+	require.Empty(t, m.trackList.VisibleItems())
+	require.Equal(t, map[string]bool{uid: true}, m.marked)
+}

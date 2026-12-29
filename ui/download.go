@@ -234,7 +234,7 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 	)
 
 	l := list.New([]list.Item{}, trackDelegate{darkTheme}, 60, defaultTrackListHeight)
-	l.Filter = list.UnsortedFilter
+	l.Filter = filterTracks
 	l.DisableQuitKeybindings()
 	l.SetShowTitle(false)
 	// Show the filter and page number in the header, without blank list rows.
@@ -1091,6 +1091,12 @@ func (m *DownloadModel) syncSelectedTrackInfo() {
 	m.selectedTrackInfo = ""
 	if item, ok := m.trackList.SelectedItem().(TrackListItem); ok && item.track != nil {
 		m.selectedTrackInfo = m.getTrackInfo(item.uid)
+		if artist, _ := item.matchedArtist(m.trackList.MatchesForItem(m.trackList.Index())); artist != "" {
+			if item.status != TrackStatusError && item.status != TrackStatusAlreadyExists && item.status != TrackStatusDownloaded {
+				m.selectedTrackInfo = trackText(item.track.FullTitle())
+			}
+			m.selectedTrackInfo = "Artist: " + artist + " · " + m.selectedTrackInfo
+		}
 	}
 }
 

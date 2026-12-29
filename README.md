@@ -101,7 +101,9 @@ YAMDL starts with a dark palette and switches to a light one if the terminal rep
 
 ### Download a selection
 
-To find live recordings in this fictional playlist, start with no marks. Press `o` for source order and `2` for FLAC. Press `/`, type `live`, then press `Enter` and `a`. Review fuzzy title matches and unmark unwanted tracks with `Space`.
+To find live recordings in this fictional playlist, start with no marks. Press `o` for source order and `2` for FLAC. Press `/`, type `live`, then press `Enter` and `a`. Review the results and unmark unwanted tracks with `Space`.
+
+The local filter looks for fuzzy matches in the title, track version or any artist’s name. Matching characters are underlined. When an artist matches, the details line shows their name first.
 
 ![Two matching Live tracks marked with check marks before their numbers](assets/img_filtered_tracks.png)
 
@@ -164,7 +166,7 @@ Key | Action
 --- | ---
 `↑` / `↓` or `k` / `j` | Move between tracks
 `←` / `→` or `Page Up` / `Page Down` | Change pages. `f` also advances
-`/` → `Enter` → `Esc` | Type, apply, clear a title filter
+`/` → `Enter` → `Esc` | Type, apply and clear a title, version or artist filter
 `o` | Toggle title (default) and source order
 `t` | Show or hide duplicates
 

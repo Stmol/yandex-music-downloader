@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 	"ya-music/ya/model"
 
 	"charm.land/bubbles/v2/list"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // renderItemAt renders items[index] through a throwaway list of the given
@@ -168,4 +171,29 @@ func TestTrackStatusKeepsGapAfterLongText(t *testing.T) {
 	assert.Contains(t, wide, "… Artist")
 	assert.Contains(t, wide, "… Queued")
 	assert.Equal(t, 116, ansi.StringWidth(wide))
+}
+
+func TestTrackFilterHighlightsUnicodeAndKeepsStatus(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{{
+		ID: "1", Title: "ab🎸1234567Яz 👩‍💻   Дом Mix", Version: "Live", Available: true,
+		Artists: []model.Artist{{Name: "First"}, {Name: "🎸  Весна и лето 🌊 Зной"}},
+	}})
+	for _, tc := range []struct{ query, highlight string }{
+		{"я", "Я"}, {"дом", "Дом"}, {"м mi", "м Mi"}, {"live", "Live"}, {"вес", "Вес"}, {"👩", "👩‍💻"}, {"зной", "Зной"},
+	} {
+		m.trackList.SetFilterText(tc.query)
+		require.Len(t, m.trackList.VisibleItems(), 1, tc.query)
+		for _, width := range []int{31, 36, 116} {
+			m.trackList.SetWidth(width)
+			var row bytes.Buffer
+			trackDelegate{&theme{}}.Render(&row, m.trackList, 0, m.trackList.SelectedItem())
+			plain := ansi.Strip(row.String())
+			require.True(t, utf8.ValidString(plain))
+			prefix, _, found := strings.Cut(plain, "Ready")
+			require.True(t, found)
+			require.Equal(t, width-trackStatusColumnWidth, ansi.StringWidth(prefix))
+			require.Contains(t, row.String(), lipgloss.NewStyle().Bold(true).Underline(true).Render(tc.highlight))
+		}
+	}
 }
