@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -196,13 +197,16 @@ type DownloadModel struct {
 	skippedAlbumsMsg string
 
 	// UI components.
-	theme       *theme
-	progress    progress.Model
-	trackList   list.Model
-	help        help.Model
-	helpPage    viewport.Model
-	detailsPage viewport.Model
-	showDetails bool
+	theme          *theme
+	progress       progress.Model
+	trackList      list.Model
+	help           help.Model
+	helpPage       viewport.Model
+	detailsPage    viewport.Model
+	showDetails    bool
+	hasColor       bool
+	cover          coverPreview
+	coverTransport http.RoundTripper
 
 	// Download progress channel and tracking.
 	refreshGeneration uint64
@@ -313,6 +317,7 @@ func (m DownloadModel) Init() tea.Cmd {
 }
 
 func (m *DownloadModel) Reset() {
+	m.clearCover()
 	m.refreshGeneration++
 	m.sourceTracks = nil
 	m.bySource = false
@@ -379,6 +384,14 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
 
+	if result, ok := msg.(coverLoadedMsg); ok {
+		if result.generation == m.cover.generation {
+			m.cover.cancel = nil
+			m.cover.image = result.image
+			m.resizeDetails()
+		}
+		return *m, nil
+	}
 	// Filter commands capture old list items. Once applied, only use current rows.
 	if _, ok := msg.(list.FilterMatchesMsg); ok && !m.isFiltering() {
 		return *m, nil
@@ -436,9 +449,11 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 				m.syncSelectedTrackInfo()
 				m.detailsPage.GotoTop()
 				m.resizeDetails()
+				cmd = tea.Batch(cmd, m.syncCover())
 			}
 		case key.Matches(keyMsg, downloadKeys.Details, downloadKeys.FocusList):
 			m.showDetails = false
+			m.clearCover()
 			m.resizeToWindow()
 		case key.Matches(keyMsg, downloadKeys.Quit):
 			return m.quitOrCancel("quit_shortcut")
@@ -454,8 +469,9 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			m.showDetails = true
 			m.resizeDetails()
 			m.detailsPage.GotoTop()
+			cmd = m.syncCover()
 		}
-		return *m, nil
+		return *m, cmd
 	}
 	if isKey && key.Matches(keyMsg, downloadKeys.Help) {
 		m.help.ShowAll = true
@@ -523,6 +539,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.Resize(msg.Width, msg.Height)
+		cmd = m.syncCover()
 
 	case tea.KeyPressMsg:
 		previousFocus := m.focusedView
@@ -652,6 +669,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			m.quitAfterCancel = false
 			return *m, tea.Quit
 		}
+		cmds = append(cmds, m.syncCover())
 
 	case list.FilterMatchesMsg:
 		m.syncSelectedTrackInfo()
@@ -1279,6 +1297,10 @@ func (m *DownloadModel) activateFocusedControl() (DownloadModel, tea.Cmd) {
 // when the session ends, the app quits afterwards only if quitAfterCancel is
 // set. An idle app quits immediately.
 func (m *DownloadModel) quitOrCancelAfter(reason string, quitAfterCancel bool) (DownloadModel, tea.Cmd) {
+	if !m.isDownloading || quitAfterCancel {
+		m.clearCover()
+		m.resizeDetails()
+	}
 	if m.isDownloading {
 		m.requestShutdown(reason, quitAfterCancel)
 		return *m, nil

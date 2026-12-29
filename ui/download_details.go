@@ -128,6 +128,9 @@ func (m *DownloadModel) resizeDetails() {
 		height -= lipgloss.Height(m.headerBlock()) + frame.GetVerticalFrameSize()
 		m.trackList.SetWidth(m.windowWidth - panelWidth - 1 - frame.GetHorizontalFrameSize())
 		m.trackList.SetHeight(height + 1) // The panel has a pinned heading.
+		if m.cover.image != nil {
+			height -= m.coverHeight()
+		}
 	}
 	bottom := !m.detailsPage.AtTop() && m.detailsPage.AtBottom()
 	m.detailsPage.SetWidth(width)
@@ -144,6 +147,9 @@ func (m DownloadModel) renderDetails() string {
 		heading = fmt.Sprintf("Track details · %02d / %d", m.trackList.Index()+1, len(m.trackList.VisibleItems()))
 	}
 	title := m.theme.active.Render(ansi.Truncate(heading, m.detailsPage.Width(), "…"))
+	if m.cover.image != nil {
+		title += strings.Repeat("\n", m.coverHeight())
+	}
 	view := title + "\n" + m.detailsPage.View()
 	if m.detailsBesideList() {
 		panel := m.trackListStyle().BorderForeground(m.theme.accent.GetForeground()).Render(view)

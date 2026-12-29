@@ -9,6 +9,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -66,11 +67,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.downloadModel.setTheme(t)
 		return m, nil
 
+	case tea.ColorProfileMsg:
+		m.downloadModel.hasColor = msg.Profile >= colorprofile.ANSI
+		cmd := m.downloadModel.syncCover()
+		return m, cmd
+
 	case tea.WindowSizeMsg:
 		m.windowWidth = msg.Width
 		m.windowHeight = msg.Height
 		m.resizeToWindow()
-		return m, nil
+		cmd := m.downloadModel.syncCover()
+		return m, cmd
 
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
@@ -153,6 +160,9 @@ func (m Model) View() tea.View {
 	d := &m.downloadModel
 	// OnlyWhenUnfocused alone also allows notifications when focus is unknown.
 	view.ReportFocus = d.notifications
+	if m.initState == UiStateDownloading {
+		view.Images = d.coverImages()
+	}
 	if m.initState == UiStateDownloading && d.isDownloading && !d.shutdownRequested && d.sessionTotal > 0 {
 		view.ProgressBar = tea.NewProgressBar(tea.ProgressBarDefault, 100*d.sessionCompletedCount/d.sessionTotal)
 	}
@@ -181,6 +191,7 @@ func (m *Model) SetConcurrency(limit int) {
 }
 
 func (m *Model) resizeToWindow() {
+	m.downloadModel.Resize(m.windowWidth, m.windowHeight)
 	if m.windowWidth <= 0 || m.windowHeight <= 0 {
 		return
 	}
@@ -192,7 +203,6 @@ func (m *Model) resizeToWindow() {
 
 	m.tokenModel.Resize(m.windowWidth, contentHeight)
 	m.sourceModel.Resize(m.windowWidth, contentHeight)
-	m.downloadModel.Resize(m.windowWidth, m.windowHeight)
 }
 
 func resizeInput(field *textinput.Model, width int) {

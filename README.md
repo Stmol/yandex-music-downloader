@@ -141,6 +141,8 @@ In the list, press `]` to jump to the next error in the current sort order, acro
 
 Press `i` to see the title, artist, status, saved or existing file path, and any download error. When available, the panel also shows the album, year, genre, disc and track number. The number in the heading matches the row in the filtered list. Details appear beside the list in wide windows and replace it in smaller ones. Use `↑` / `↓` or `k` / `j` to move between matching tracks across pages. Scroll long details with `Page Up` / `Page Down`. Press `i` again or `Esc` to close details. The current track stays selected and focus returns to the list or control you were using. Downloads continue while you read.
 
+In a wide color terminal with enough space, opening details fetches a small track or album cover from the Yandex artwork CDN without sending your OAuth token. The preview stays in memory. If artwork is unavailable, the panel shows text only. `--skip-cover` also disables previews.
+
 For artists, a red warning above the list identifies albums that failed to load. Press `i` for the full list. These albums never enter the queue, so `r` cannot retry them.
 
 ### Retry or refresh
