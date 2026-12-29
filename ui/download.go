@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"ya-music/source"
@@ -101,6 +102,10 @@ var downloadKeys = downloadKeyMap{
 		key.WithKeys("t", "T"),
 		key.WithHelp("t", "duplicates"),
 	),
+	Order: key.NewBinding(
+		key.WithKeys("o"),
+		key.WithHelp("o", "toggle order"),
+	),
 	FormatMP3: key.NewBinding(
 		key.WithKeys("1"),
 		key.WithHelp("1", "MP3"),
@@ -149,6 +154,7 @@ type downloadKeyMap struct {
 	Activate         key.Binding
 	FocusList        key.Binding
 	Duplicates       key.Binding
+	Order            key.Binding
 	FormatMP3        key.Binding
 	FormatFLAC       key.Binding
 	Mark             key.Binding
@@ -198,6 +204,7 @@ type DownloadModel struct {
 
 	// Download progress channel and tracking.
 	sessionEvents    <-chan DownloadSessionEvent
+	sourceTracks     []*TrackProgress // Original occurrences, sharing row state with tracksProgress.
 	tracksProgress   []*TrackProgress
 	marked           map[string]bool
 	sessionSelection map[string]bool // nil for Download all
@@ -218,6 +225,7 @@ type DownloadModel struct {
 	lastActionFocus   focusable
 	selectedTrackInfo string
 	hideDuplicates    bool
+	bySource          bool
 	windowWidth       int
 	windowHeight      int
 }
@@ -230,6 +238,7 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 	)
 
 	l := list.New([]list.Item{}, TrackListItem{}, 60, defaultTrackListHeight)
+	l.Filter = list.UnsortedFilter
 	l.DisableQuitKeybindings()
 	l.SetShowTitle(false)
 	l.SetShowStatusBar(false)
@@ -296,6 +305,8 @@ func (m DownloadModel) Init() tea.Cmd {
 }
 
 func (m *DownloadModel) Reset() {
+	m.sourceTracks = nil
+	m.bySource = false
 	m.tracksProgress = nil
 	m.marked = make(map[string]bool)
 	m.sessionSelection = nil
@@ -334,13 +345,19 @@ func (m *DownloadModel) AddTracks(tracks []model.Track) {
 			status: status,
 		}
 
-		m.tracksProgress = append(m.tracksProgress, progress)
+		m.sourceTracks = append(m.sourceTracks, progress)
 	}
 
-	findDuplicates(m.tracksProgress)
-	sortTracksByTitle(m.tracksProgress)
-
+	findDuplicates(m.sourceTracks)
+	m.applyTrackOrder()
 	m.refreshQueueCounts()
+}
+
+func (m *DownloadModel) applyTrackOrder() {
+	m.tracksProgress = slices.Clone(m.sourceTracks)
+	if !m.bySource {
+		sortTracksByTitle(m.tracksProgress)
+	}
 	m.updateTrackList()
 }
 
@@ -363,6 +380,12 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		}
 		m.syncSelectedTrackInfo()
 		return *m, cmd
+	}
+	if isKey && key.Matches(keyMsg, downloadKeys.Order) {
+		m.bySource = !m.bySource
+		m.applyTrackOrder()
+		m.resizeToWindow()
+		return *m, nil
 	}
 	if isKey && key.Matches(keyMsg, downloadKeys.Help) {
 		m.help.ShowAll = !m.help.ShowAll
@@ -763,12 +786,22 @@ func (m *DownloadModel) updateTrackList() {
 		})
 	}
 	index := m.trackList.Index()
+	selected, hadSelection := m.trackList.SelectedItem().(TrackListItem)
 	if filter := m.trackList.SetItems(items); filter != nil {
 		// SetItems clears filtered rows. Rebuild them before restoring the cursor.
 		m.trackList, _ = m.trackList.Update(filter())
 		m.trackList.SetHeight(m.trackList.Height())
 	}
-	m.trackList.Select(max(0, min(index, len(m.trackList.VisibleItems())-1)))
+	visible := m.trackList.VisibleItems()
+	if hadSelection {
+		for i, row := range visible {
+			if row.(TrackListItem).uid == selected.uid {
+				index = i
+				break
+			}
+		}
+	}
+	m.trackList.Select(max(0, min(index, len(visible)-1)))
 	m.syncSelectedTrackInfo()
 }
 
@@ -1062,10 +1095,15 @@ func renderActionBar(m DownloadModel) string {
 		style = actionBarFocusStyle
 	}
 
+	order := "By title"
+	if m.bySource {
+		order = "By source"
+	}
 	formatRow := lipgloss.JoinHorizontal(lipgloss.Center,
 		renderCommandLabel("FORMAT"),
 		renderFormatSegment(m, viewFormatMP3, ya.AudioFormatMP3, "MP3", "1"),
 		renderFormatSegment(m, viewFormatFLAC, ya.AudioFormatFLAC, "FLAC", "2"),
+		renderControl(downloadKeys.Order.Help().Key+" "+order, false, false, !m.isFiltering()),
 	)
 	actionRow := lipgloss.JoinHorizontal(lipgloss.Center,
 		renderCommandLabel("ACTIONS"),
@@ -1293,7 +1331,7 @@ func nextDownloadSessionEvent(events <-chan DownloadSessionEvent) tea.Cmd {
 }
 
 func sortTracksByTitle(tracks []*TrackProgress) {
-	sort.Slice(tracks, func(i, j int) bool {
+	sort.SliceStable(tracks, func(i, j int) bool {
 		return tracks[i].track.FullTitle() < tracks[j].track.FullTitle()
 	})
 }

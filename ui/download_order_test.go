@@ -1,0 +1,114 @@
+package ui
+
+import (
+	"testing"
+	"ya-music/ya/model"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTrackOrderPreservesOccurrencesAndCursor(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.Resize(45, 25)
+	tracks := []model.Track{
+		{ID: "1", Title: "Z", Available: true},
+		{ID: "2", Title: "A", Available: true},
+		{ID: "3", Title: "Z", Available: true},
+		{ID: "1", Title: "Z", Available: true},
+	}
+	m.AddTracks(tracks)
+	visible := func() []string {
+		var ids []string
+		for _, row := range m.trackList.VisibleItems() {
+			ids = append(ids, row.(TrackListItem).uid)
+		}
+		return ids
+	}
+	initial := visible()
+	require.Len(t, initial, 4)
+	a, z, sameTitle, sameID := initial[0], initial[1], initial[2], initial[3]
+	assert.NotEqual(t, sameTitle, sameID)
+	assert.Equal(t, "A", m.trackList.SelectedItem().FilterValue())
+	assert.Contains(t, ansi.Strip(renderActionBar(m)), "o By title")
+	m.trackList.Select(1)
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, cmd := m.Update(keyText("o"))
+	assert.Nil(t, cmd)
+	assert.Contains(t, ansi.Strip(renderActionBar(m)), "o By source")
+	assert.Equal(t, []string{z, a, sameTitle, sameID}, visible())
+	for i, row := range m.trackList.VisibleItems() {
+		assert.Equal(t, tracks[i].ID, row.(TrackListItem).track.ID)
+	}
+	assert.Equal(t, z, m.trackList.SelectedItem().(TrackListItem).uid)
+	assert.True(t, m.trackList.SelectedItem().(TrackListItem).marked)
+	assert.Equal(t, TrackStatusDuplicate, m.tracksProgress[2].status)
+	assert.Equal(t, TrackStatusDuplicate, m.tracksProgress[3].status)
+	m, _ = m.Update(keyText("t"))
+	assert.Equal(t, []string{z, a}, visible())
+	m, _ = m.Update(keyText("o"))
+	assert.Equal(t, []string{a, z}, visible())
+	assert.Equal(t, z, m.trackList.SelectedItem().(TrackListItem).uid)
+	m, _ = m.Update(keyText("t"))
+	assert.Equal(t, initial, visible())
+	m, _ = m.Update(keyText("o"))
+	assert.Equal(t, []string{z, a, sameTitle, sameID}, visible())
+	m.Reset()
+	m.AddTracks(tracks[:2])
+	assert.Len(t, visible(), 2)
+	assert.Equal(t, "A", m.trackList.SelectedItem().FilterValue())
+}
+
+func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.client = selectionClient{}
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Zoo", Available: true},
+		{ID: "2", Title: "Away", Available: true},
+		{ID: "3", Title: "Ocean", Available: true},
+	})
+	away, ocean, zoo := m.tracksProgress[0], m.tracksProgress[1], m.tracksProgress[2]
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
+	require.Equal(t, "o", m.trackList.FilterValue())
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	m, _ = m.Update(keyText("a"))
+	m, _ = m.Update(keyText("o"))
+	rows := m.trackList.VisibleItems()
+	require.Len(t, rows, 2)
+	assert.Equal(t, zoo.uid, rows[0].(TrackListItem).uid)
+	assert.Equal(t, ocean.uid, m.trackList.SelectedItem().(TrackListItem).uid)
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	rows = m.trackList.VisibleItems()
+	require.Len(t, rows, 3)
+	assert.Equal(t, zoo.uid, rows[0].(TrackListItem).uid)
+	assert.Equal(t, away.uid, rows[1].(TrackListItem).uid)
+	m.trackList.Select(0)
+
+	run := func(shortcut string) []string {
+		var started []string
+		updated, cmd := m.Update(keyText(shortcut))
+		m = updated
+		require.NotNil(t, cmd)
+		for cmd != nil {
+			msg := cmd()
+			m, cmd = m.Update(msg)
+			if event, ok := msg.(DownloadProgressUpdateMsg); ok && !event.completed {
+				started = append(started, event.progress.uid)
+				if len(started) == 1 {
+					m, _ = m.Update(keyText("o"))
+				}
+			}
+		}
+		return started
+	}
+	assert.Equal(t, []string{zoo.uid, ocean.uid}, run("s"))
+	assert.Equal(t, TrackStatusReady, away.status)
+	assert.Equal(t, TrackStatusDownloaded, zoo.status)
+	assert.Equal(t, "Zoo.mp3", zoo.filename)
+	assert.Equal(t, "Downloaded: Zoo.mp3", m.selectedTrackInfo)
+	assert.Equal(t, []string{away.uid, ocean.uid, zoo.uid}, run("D"))
+}
