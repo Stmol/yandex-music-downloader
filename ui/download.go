@@ -129,7 +129,8 @@ var downloadKeys = downloadKeyMap{
 		key.WithKeys("q"),
 		key.WithHelp("q", "quit/cancel"),
 	),
-	Details: key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "details")),
+	Details:   key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "details")),
+	NextError: key.NewBinding(key.WithKeys("]"), key.WithHelp("]", "next visible error")),
 	Help: key.NewBinding(
 		key.WithKeys("?"),
 		key.WithHelp("?", "more help"),
@@ -158,6 +159,7 @@ type downloadKeyMap struct {
 	Back             key.Binding
 	Quit             key.Binding
 	Details          key.Binding
+	NextError        key.Binding
 	Help             key.Binding
 }
 
@@ -226,6 +228,7 @@ type DownloadModel struct {
 	focusedView       focusable
 	lastActionFocus   focusable
 	selectedTrackInfo string
+	errorsHiddenHint  bool
 	hideDuplicates    bool
 	bySource          bool
 	windowWidth       int
@@ -329,6 +332,7 @@ func (m *DownloadModel) Reset() {
 	m.help.ShowAll = false
 	m.showDetails = false
 	m.selectedTrackInfo = ""
+	m.errorsHiddenHint = false
 	m.errorMsg = ""
 	m.skippedAlbumsMsg = ""
 	m.hideDuplicates = false
@@ -387,6 +391,9 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		return *m, nil
 	}
 	keyMsg, isKey := msg.(tea.KeyPressMsg)
+	if isKey {
+		m.errorsHiddenHint = false
+	}
 	if isKey && m.isFiltering() {
 		if query := m.trackList.FilterValue(); query != "" && key.Matches(keyMsg, m.trackList.KeyMap.AcceptWhileFiltering) {
 			// Bubbles clears an empty result on accept, which would let 'a' mark the entire queue.
@@ -453,6 +460,10 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	if isKey && key.Matches(keyMsg, downloadKeys.RetryFailed) {
 		cmd = m.startDownloadSession(retryFailed)
 		return *m, cmd
+	}
+	if isKey && m.focusedView == viewList && key.Matches(keyMsg, downloadKeys.NextError) {
+		m.selectNextError()
+		return *m, nil
 	}
 	if isKey && !m.isDownloading && m.focusedView == viewList {
 		switch {
@@ -618,6 +629,21 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	return *m, tea.Batch(cmds...)
 }
 
+func (m *DownloadModel) selectNextError() {
+	rows := m.trackList.VisibleItems()
+	start := m.trackList.Index()
+	for offset := 1; offset <= len(rows); offset++ {
+		index := (start + offset) % len(rows)
+		if rows[index].(TrackListItem).status == TrackStatusError {
+			m.trackList.Select(index)
+			m.syncSelectedTrackInfo()
+			m.resizeToWindow()
+			return
+		}
+	}
+	m.errorsHiddenHint = m.errorCount > 0 && m.trackList.IsFiltered()
+}
+
 func (m DownloadModel) selectedReadyTrack() (TrackListItem, bool) {
 	item, ok := m.trackList.SelectedItem().(TrackListItem)
 	return item, ok && item.status == TrackStatusReady
@@ -706,6 +732,9 @@ func (m DownloadModel) headerBlock() string {
 	}
 	if m.errorMsg != "" {
 		info = m.theme.failure.Render(strings.Join(strings.Fields(queueDiagnostic(m.errorMsg)), " "))
+	}
+	if m.errorsHiddenHint {
+		info = m.theme.muted.Render("Errors hidden · Esc to clear")
 	}
 	if info == "" {
 		info = m.theme.muted.Render("Select a track to inspect its details")
@@ -977,6 +1006,11 @@ func (m *DownloadModel) updateTrackList() {
 		m.trackList.SetHeight(m.trackList.Height())
 	}
 	visible := m.trackList.VisibleItems()
+	if m.errorsHiddenHint {
+		m.errorsHiddenHint = m.errorCount > 0 && !slices.ContainsFunc(visible, func(row list.Item) bool {
+			return row.(TrackListItem).status == TrackStatusError
+		})
+	}
 	if hadSelection {
 		for i, row := range visible {
 			if row.(TrackListItem).uid == selected.uid {
