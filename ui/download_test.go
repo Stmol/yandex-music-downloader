@@ -183,7 +183,7 @@ func TestFocusedFormatDoesNotLeakNestedANSI(t *testing.T) {
 }
 
 func TestFocusedControlUsesHighlightWithoutUnderline(t *testing.T) {
-	rendered := renderControl("q Quit", true, false, true)
+	rendered := darkTheme.renderControl("q Quit", true, false, true)
 
 	assert.Contains(t, ansi.Strip(rendered), "q Quit")
 	assert.NotContains(t, rendered, "\x1b[4m")

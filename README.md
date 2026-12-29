@@ -97,6 +97,8 @@ YAMDL creates missing output directories. Relative paths start in the working di
 
 Open one link at a time. For multiple sources, use [command-line downloads](#command-line-downloads).
 
+YAMDL starts with a dark palette and switches to a light one if the terminal reports a light background. Symbols and text show focus, selection and track status even without color.
+
 ### Download a selection
 
 To find live recordings in this fictional playlist, start with no marks. Press `o` for source order and `2` for FLAC. Press `/`, type `live`, then press `Enter` and `a`. Review fuzzy title matches and unmark unwanted tracks with `Space`.

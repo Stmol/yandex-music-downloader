@@ -13,24 +13,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var (
-	selectedItemStyle = lipgloss.NewStyle().Foreground(primaryTextColor).Background(focusSurfaceColor)
-	emptyItemStyle    = lipgloss.NewStyle()
-
-	// Unselected styles
-	markedTrackNumberStyle = lipgloss.NewStyle().Foreground(activeColor).Bold(true)
-	descriptionStyle       = lipgloss.NewStyle().Foreground(mutedColor)
-
-	// Selected styles
-	selectedTrackNumberStyle      = lipgloss.NewStyle().Foreground(accentColor).Background(focusSurfaceColor).Bold(true)
-	selectedTrackDescriptionStyle = lipgloss.NewStyle().Foreground(secondaryTextColor).Background(focusSurfaceColor)
-
-	// Status styles for unselected items: green for saved files,
-	// red for failures, gray for duplicates.
-	statusDoneStyle   = greenForeground
-	statusFailedStyle = redForeground
-)
-
 type TrackStatus int
 
 const (
@@ -80,11 +62,13 @@ func (t TrackListItem) FilterValue() string {
 	return t.track.FullTitle()
 }
 
-func (t TrackListItem) Height() int                         { return 1 }
-func (t TrackListItem) Spacing() int                        { return 0 }
-func (t TrackListItem) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
+type trackDelegate struct{ *theme }
 
-func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem list.Item) {
+func (t trackDelegate) Height() int                         { return 1 }
+func (t trackDelegate) Spacing() int                        { return 0 }
+func (t trackDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
+
+func (t trackDelegate) Render(w io.Writer, m list.Model, index int, listItem list.Item) {
 	item, ok := listItem.(TrackListItem)
 	if !ok {
 		return
@@ -110,11 +94,11 @@ func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem lis
 
 	switch item.status {
 	case TrackStatusDuplicate:
-		statusStr = grayForeground.Render(statusPlain)
+		statusStr = t.muted.Render(statusPlain)
 	case TrackStatusDownloaded:
-		statusStr = statusDoneStyle.Render(statusPlain)
+		statusStr = t.success.Render(statusPlain)
 	case TrackStatusError, TrackStatusNotAvailable:
-		statusStr = statusFailedStyle.Render(statusPlain)
+		statusStr = t.failure.Render(statusPlain)
 	}
 
 	trackNumberDigits := item.trackNumberDigits
@@ -123,23 +107,23 @@ func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem lis
 	}
 	trackNumber := formatTrackNumber(index, trackNumberDigits)
 	cursor, mark := "  ", "  "
-	trackNumberStyleToUse := emptyItemStyle
+	trackNumberStyleToUse := lipgloss.NewStyle()
 	if item.marked {
 		mark = "✓ "
-		trackNumberStyleToUse = markedTrackNumberStyle
+		trackNumberStyleToUse = t.active
 	}
 	if isSelected {
-		trackNumberStyleToUse = selectedTrackNumberStyle
+		trackNumberStyleToUse = t.selectedNumber
 		cursor = "> "
 	}
 
-	titleStyleToUse := emptyItemStyle
-	descStyleToUse := descriptionStyle
+	titleStyleToUse := lipgloss.NewStyle()
+	descStyleToUse := t.muted
 
 	if isSelected {
-		titleStyleToUse = selectedItemStyle
-		descStyleToUse = selectedTrackDescriptionStyle
-		statusStr = selectedItemStyle.Render(statusPlain)
+		titleStyleToUse = t.selected
+		descStyleToUse = t.selectedArtist
+		statusStr = t.selected.Render(statusPlain)
 	}
 
 	trackNumberRendered := trackNumberStyleToUse.Render(cursor + mark + trackNumber)

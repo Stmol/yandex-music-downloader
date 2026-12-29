@@ -24,15 +24,7 @@ import (
 
 const defaultTrackListHeight = 18
 
-var (
-	marginLeftStyle    = lipgloss.NewStyle().MarginLeft(2)
-	controlBaseStyle   = lipgloss.NewStyle()
-	controlFocusStyle  = controlBaseStyle.Foreground(lipgloss.Color("#FFF7FF")).Background(focusSurfaceColor).Bold(true)
-	controlActiveStyle = controlBaseStyle.Foreground(activeColor).Bold(true)
-	controlDimStyle    = controlBaseStyle.Foreground(mutedColor)
-	commandLabelStyle  = lipgloss.NewStyle().Foreground(mutedColor).Bold(true)
-	commandKeyStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#D5B7D0")).Bold(true)
-)
+var marginLeftStyle = lipgloss.NewStyle().MarginLeft(2)
 
 // Focusable represents which view element is currently focused.
 type focusable int
@@ -198,6 +190,7 @@ type DownloadModel struct {
 	skippedAlbumsMsg string
 
 	// UI components.
+	theme     *theme
 	progress  progress.Model
 	trackList list.Model
 	help      help.Model
@@ -240,7 +233,7 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 		progress.WithoutPercentage(),
 	)
 
-	l := list.New([]list.Item{}, TrackListItem{}, 60, defaultTrackListHeight)
+	l := list.New([]list.Item{}, trackDelegate{darkTheme}, 60, defaultTrackListHeight)
 	l.Filter = list.UnsortedFilter
 	l.DisableQuitKeybindings()
 	l.SetShowTitle(false)
@@ -262,12 +255,12 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 		}
 	}
 
-	return DownloadModel{
+	m := DownloadModel{
 		client:            client,
 		downloadOptions:   downloadOptionsOrDefault(options),
 		progress:          p,
 		trackList:         l,
-		help:              newDownloadHelp(),
+		help:              help.New(),
 		tracksProgress:    []*TrackProgress{},
 		marked:            make(map[string]bool),
 		focusedView:       viewList,
@@ -276,19 +269,22 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 		shutdownRequested: false,
 		selectedTrackInfo: "",
 	}
+	m.help.ShortSeparator = "  "
+	m.help.FullSeparator = "    "
+	m.setTheme(darkTheme)
+	return m
 }
 
-func newDownloadHelp() help.Model {
-	h := help.New()
-	h.ShortSeparator = "  "
-	h.FullSeparator = "    "
-	h.Styles.ShortKey = commandKeyStyle
-	h.Styles.ShortDesc = lipgloss.NewStyle().Foreground(mutedColor)
-	h.Styles.ShortSeparator = lipgloss.NewStyle().Foreground(queueBorderColor)
-	h.Styles.FullKey = commandKeyStyle
-	h.Styles.FullDesc = lipgloss.NewStyle().Foreground(mutedColor)
-	h.Styles.FullSeparator = lipgloss.NewStyle().Foreground(queueBorderColor)
-	return h
+func (m *DownloadModel) setTheme(t *theme) {
+	m.theme = t
+	m.trackList.SetDelegate(trackDelegate{t})
+	m.trackList.FilterInput.SetStyles(t.input)
+	m.trackList.Styles.NoItems = t.muted
+	h := &m.help.Styles
+	h.ShortKey, h.FullKey = t.key, t.key
+	h.ShortDesc, h.FullDesc = t.muted, t.muted
+	h.ShortSeparator, h.FullSeparator = t.divider, t.divider
+	h.Ellipsis = t.muted
 }
 
 // targetDir is the directory downloads are saved to.
@@ -648,21 +644,21 @@ func (m DownloadModel) headerBlock() string {
 		if m.windowHeight > 0 && m.windowHeight < 18 {
 			lines = 1
 		}
-		header += "\n" + redForeground.Render(wrapToLines(m.skippedAlbumsMsg, width, lines))
+		header += "\n" + m.theme.failure.Render(wrapToLines(m.skippedAlbumsMsg, width, lines))
 	}
 	if m.isFiltering() {
 		return header + "\n" + capLinesToWidth(m.trackList.FilterInput.View(), width)
 	}
 	info := m.selectedTrackInfo
 	if m.errorMsg != "" {
-		info = redForeground.Render(m.errorMsg)
+		info = m.theme.failure.Render(m.errorMsg)
 	}
 	if info == "" {
-		info = dimGrayForeground.Render("Select a track to inspect its details")
+		info = m.theme.muted.Render("Select a track to inspect its details")
 	}
 	page := ""
 	if p := m.trackList.Paginator; p.TotalPages > 1 {
-		page = dimGrayForeground.Render(fmt.Sprintf("  %d/%d", p.Page+1, p.TotalPages))
+		page = m.theme.muted.Render(fmt.Sprintf("  %d/%d", p.Page+1, p.TotalPages))
 	}
 	space := max(1, width-lipgloss.Width(page))
 	return header + "\n" + lipgloss.NewStyle().Width(space).Render(ansi.Truncate(info, space, "…")) + page
@@ -692,9 +688,9 @@ func (m DownloadModel) trackListStyle() lipgloss.Style {
 	if m.windowWidth < 90 || m.windowHeight < 26 {
 		return lipgloss.NewStyle()
 	}
-	borderColor := queueBorderColor
+	borderColor := m.theme.divider.GetForeground()
 	if m.focusedView == viewList {
-		borderColor = accentColor
+		borderColor = m.theme.accent.GetForeground()
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(borderColor).Padding(0, 1)
 }
@@ -1008,16 +1004,16 @@ func (m DownloadModel) renderQueueHeader() string {
 		compactStats = fmt.Sprintf("%d selected · %s", n, compactStats)
 	}
 
-	formatLabel := headerFormatStyle.Render("[ " + format + " ]")
+	formatLabel := m.theme.active.Render("[ " + format + " ]")
 	render := func(section, stats string) string {
 		return lipgloss.JoinHorizontal(
 			lipgloss.Center,
-			appBrandStyle.Render("yamdl"),
-			headerDividerStyle.Render("  //  "),
-			sectionLabelStyle.Render(section),
-			headerDividerStyle.Render("  "),
-			headerValueStyle.Render(stats),
-			headerDividerStyle.Render("  "),
+			m.theme.accent.Bold(true).Render("yamdl"),
+			m.theme.divider.Render("  //  "),
+			m.theme.muted.Bold(true).Render(section),
+			m.theme.divider.Render("  "),
+			m.theme.primary.Bold(true).Render(stats),
+			m.theme.divider.Render("  "),
 			formatLabel,
 		)
 	}
@@ -1035,7 +1031,7 @@ func (m DownloadModel) renderQueueHeader() string {
 	header = render("Q", compactStats)
 	if (len(m.marked) > 0 || m.isDownloading) && lipgloss.Width(header) > width {
 		stats := ansi.Truncate(compactStats, max(1, width-lipgloss.Width(formatLabel)-2), "…")
-		return headerValueStyle.Render(stats) + "  " + formatLabel
+		return m.theme.primary.Bold(true).Render(stats) + "  " + formatLabel
 	}
 	return ansi.Truncate(header, width, "…")
 }
@@ -1223,7 +1219,7 @@ func renderActionBar(m DownloadModel) string {
 	formatRow := lipgloss.JoinHorizontal(lipgloss.Center,
 		renderFormatSegment(m, viewFormatMP3, ya.AudioFormatMP3, "MP3", "1"),
 		renderFormatSegment(m, viewFormatFLAC, ya.AudioFormatFLAC, "FLAC", "2"),
-		renderControl(downloadKeys.Order.Help().Key+" "+order, false, false, !m.isFiltering()),
+		m.theme.renderControl(downloadKeys.Order.Help().Key+" "+order, false, false, !m.isFiltering()),
 	)
 	actionRow := lipgloss.JoinHorizontal(lipgloss.Center,
 		renderActionControl(m, viewDownloadButton, "Download all", "D"),
@@ -1231,8 +1227,8 @@ func renderActionBar(m DownloadModel) string {
 		renderActionControl(m, viewQuitButton, quitControlLabel(m), "q"),
 	)
 
-	formatRow = withCommandLabel("FORMAT", formatRow, width)
-	actionRow = withCommandLabel("ACTIONS", actionRow, width)
+	formatRow = m.theme.withCommandLabel("FORMAT", formatRow, width)
+	actionRow = m.theme.withCommandLabel("ACTIONS", actionRow, width)
 	content := formatRow + "\n" + actionRow
 	if lipgloss.Width(formatRow)+lipgloss.Width(actionRow)+4 <= width {
 		gap := width - lipgloss.Width(formatRow) - lipgloss.Width(actionRow)
@@ -1245,16 +1241,16 @@ func renderActionBar(m DownloadModel) string {
 	}
 
 	if m.trackListStyle().GetVerticalFrameSize() == 0 {
-		content = headerDividerStyle.Render(strings.Repeat("─", width)) + "\n" + content
+		content = m.theme.divider.Render(strings.Repeat("─", width)) + "\n" + content
 	}
 	return lipgloss.NewStyle().Width(width).Render(content)
 }
 
-func withCommandLabel(label, controls string, width int) string {
+func (t *theme) withCommandLabel(label, controls string, width int) string {
 	if lipgloss.Width(label)+1+lipgloss.Width(controls) > width {
 		return controls
 	}
-	return commandLabelStyle.Render(label+" ") + controls
+	return t.muted.Bold(true).Render(label+" ") + controls
 }
 
 func renderFormatSegment(m DownloadModel, control focusable, format ya.AudioFormat, label, shortcut string) string {
@@ -1265,22 +1261,22 @@ func renderFormatSegment(m DownloadModel, control focusable, format ya.AudioForm
 	if active {
 		marker = "●"
 	}
-	return renderControl(fmt.Sprintf("%s %s %s", shortcut, marker, label), focused, active, enabled)
+	return m.theme.renderControl(fmt.Sprintf("%s %s %s", shortcut, marker, label), focused, active, enabled)
 }
 
 func renderActionControl(m DownloadModel, control focusable, label, shortcut string) string {
-	return renderControl(fmt.Sprintf("%s %s", shortcut, label), m.focusedView == control, false, m.controlEnabled(control))
+	return m.theme.renderControl(fmt.Sprintf("%s %s", shortcut, label), m.focusedView == control, false, m.controlEnabled(control))
 }
 
-func renderControl(label string, focused bool, active bool, enabled bool) string {
-	style := controlBaseStyle
+func (t *theme) renderControl(label string, focused bool, active bool, enabled bool) string {
+	style := lipgloss.NewStyle()
 	switch {
 	case !enabled:
-		style = controlDimStyle
+		style = t.muted
 	case focused:
-		style = controlFocusStyle
+		style = t.focusedControl
 	case active:
-		style = controlActiveStyle
+		style = t.active
 	}
 
 	parts := strings.SplitN(label, " ", 2)
@@ -1288,12 +1284,12 @@ func renderControl(label string, focused bool, active bool, enabled bool) string
 		return style.Padding(0, 1).Render(label)
 	}
 
-	shortcutStyle := commandKeyStyle.PaddingLeft(1)
+	shortcutStyle := t.key.PaddingLeft(1)
 	if !enabled {
-		shortcutStyle = lipgloss.NewStyle().Foreground(mutedColor).Bold(true).PaddingLeft(1)
+		shortcutStyle = t.muted.Bold(true).PaddingLeft(1)
 	}
 	if focused {
-		shortcutStyle = shortcutStyle.Background(focusSurfaceColor).PaddingLeft(0)
+		shortcutStyle = shortcutStyle.Background(t.surface).PaddingLeft(0)
 		parts[0] = "▶" + parts[0]
 	}
 

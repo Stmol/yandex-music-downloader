@@ -1,42 +1,60 @@
 package ui
 
-import "charm.land/lipgloss/v2"
+import (
+	"image/color"
 
-// The TUI uses one small palette so each screen feels like part of the same
-// terminal workspace. Every state still has a text or shape cue in addition
-// to its color, which keeps the interface usable in reduced color profiles.
-var (
-	primaryTextColor   = lipgloss.Color("#E8EDF5")
-	secondaryTextColor = lipgloss.Color("#B7C1D1")
-	accentColor        = lipgloss.Color("#E46AC4")
-	activeColor        = lipgloss.Color("#F29AD6")
-	focusSurfaceColor  = lipgloss.Color("#3B2C40")
-	queueBorderColor   = lipgloss.Color("#5F6573")
-	mutedColor         = lipgloss.Color("#8E98AA")
-	successColor       = lipgloss.Color("#A8DFB0")
-	errorColor         = lipgloss.Color("#FF7D93")
-
-	redForeground     = lipgloss.NewStyle().Foreground(errorColor)
-	greenForeground   = lipgloss.NewStyle().Foreground(successColor)
-	grayForeground    = lipgloss.NewStyle().Foreground(mutedColor)
-	dimGrayForeground = lipgloss.NewStyle().Foreground(mutedColor)
-	boldStyle         = lipgloss.NewStyle().Foreground(primaryTextColor).Bold(true)
-	boldRedStyle      = lipgloss.NewStyle().Foreground(accentColor).Bold(true)
-	spinnerStyle      = lipgloss.NewStyle().Foreground(accentColor)
-
-	appBrandStyle      = lipgloss.NewStyle().Foreground(accentColor).Bold(true)
-	sectionLabelStyle  = lipgloss.NewStyle().Foreground(mutedColor).Bold(true)
-	screenTitleStyle   = lipgloss.NewStyle().Foreground(primaryTextColor).Bold(true)
-	headerValueStyle   = lipgloss.NewStyle().Foreground(primaryTextColor).Bold(true)
-	headerFormatStyle  = lipgloss.NewStyle().Foreground(activeColor).Bold(true)
-	headerDividerStyle = lipgloss.NewStyle().Foreground(queueBorderColor)
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/lipgloss/v2"
 )
 
-func renderScreenHeader(section, title string) string {
+// Models select an immutable palette. Terminals that never reply keep the dark one.
+var (
+	darkTheme  = newTheme(true)
+	lightTheme = newTheme(false)
+)
+
+type theme struct {
+	primary, muted, accent, active, key, divider, success, failure lipgloss.Style
+	selected, selectedNumber, selectedArtist, focusedControl       lipgloss.Style
+	surface                                                        color.Color
+	input                                                          textinput.Styles
+}
+
+func newTheme(dark bool) *theme {
+	pick := lipgloss.LightDark(dark)
+	fg := func(light, night string) lipgloss.Style {
+		return lipgloss.NewStyle().Foreground(pick(lipgloss.Color(light), lipgloss.Color(night)))
+	}
+	t := &theme{
+		primary: fg("#202434", "#E8EDF5"),
+		muted:   fg("#51596B", "#8E98AA"),
+		accent:  fg("#861566", "#E46AC4"),
+		active:  fg("#94145F", "#F29AD6").Bold(true),
+		key:     fg("#68305B", "#D5B7D0").Bold(true),
+		divider: fg("#808595", "#5F6573"),
+		success: fg("#116437", "#A8DFB0"),
+		failure: fg("#AE1436", "#FF7D93"),
+		surface: pick(lipgloss.Color("#F6DDF0"), lipgloss.Color("#3B2C40")),
+		input:   textinput.DefaultStyles(dark),
+	}
+	t.selected = t.primary.Background(t.surface)
+	t.selectedNumber = t.accent.Background(t.surface).Bold(true)
+	t.selectedArtist = fg("#43495C", "#B7C1D1").Background(t.surface)
+	t.focusedControl = fg("#202434", "#FFF7FF").Background(t.surface).Bold(true)
+	t.input.Focused.Prompt = t.accent.Bold(true)
+	t.input.Focused.Placeholder = t.muted
+	t.input.Focused.Text = t.primary
+	t.input.Blurred = t.input.Focused
+	t.input.Blurred.Prompt = t.muted
+	t.input.Cursor.Color = t.accent.GetForeground()
+	return t
+}
+
+func (t *theme) renderScreenHeader(section, title string) string {
 	return lipgloss.JoinHorizontal(
 		lipgloss.Center,
-		appBrandStyle.Render("yamdl"),
-		headerDividerStyle.Render("  //  "),
-		sectionLabelStyle.Render(section),
-	) + "\n" + screenTitleStyle.Render(title)
+		t.accent.Bold(true).Render("yamdl"),
+		t.divider.Render("  //  "),
+		t.muted.Bold(true).Render(section),
+	) + "\n" + t.primary.Bold(true).Render(title)
 }

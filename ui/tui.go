@@ -37,7 +37,7 @@ type Model struct {
 }
 
 func (m Model) Init() tea.Cmd {
-	return m.tokenModel.Init()
+	return tea.Batch(m.tokenModel.Init(), tea.RequestBackgroundColor)
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -47,6 +47,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	utils.Debug(fmt.Sprintf("Update: %T", msg))
 
 	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		t := darkTheme
+		if msg.Color != nil && !msg.IsDark() {
+			t = lightTheme
+		}
+		m.tokenModel.setTheme(t)
+		m.sourceModel.setTheme(t)
+		m.downloadModel.setTheme(t)
+		return m, nil
+
 	case tea.WindowSizeMsg:
 		m.windowWidth = msg.Width
 		m.windowHeight = msg.Height
