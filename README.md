@@ -1,5 +1,7 @@
 # Yandex Music Downloader
 
+[English](README.md) · [Russian](README.ru.md)
+
 Pick tracks in the terminal, download albums and playlists in one batch, or automate Yandex Music downloads with JSON Lines. YAMDL ships as a single Go binary for Windows, macOS, and Linux.
 
 [Get started](#get-started) · [Supported links](#supported-links) · [Terminal UI](#using-the-terminal-ui) · [Keyboard shortcuts](#keyboard-shortcuts) · [Command-line downloads](#command-line-downloads) · [Scripts and AI agents](#scripts-and-ai-agents) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
