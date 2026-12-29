@@ -1,0 +1,167 @@
+package ui
+
+import (
+	"testing"
+	"ya-music/ya"
+	"ya-music/ya/model"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.Resize(50, 25)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Alpha", Available: true},
+		{ID: "1", Title: "Another", Available: true},
+		{ID: "2", Title: "Blue Sky", Available: true},
+		{ID: "3", Title: "Cloud"},
+	})
+	help := ansi.Strip(renderActionBar(m))
+	assert.Contains(t, help, "space mark")
+	assert.Contains(t, help, "s download selected")
+	for _, i := range []int{1, 3} {
+		m.trackList.Select(i)
+		m, _ = m.Update(keyCode(tea.KeySpace))
+	}
+	m, cmd := m.Update(keyText("s"))
+	assert.Nil(t, cmd)
+	assert.False(t, m.isDownloading)
+
+	m.trackList.Select(2)
+	m, _ = m.Update(keyCode(tea.KeyTab))
+	m, _ = m.Update(keyCode(tea.KeyRight))
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	assert.Equal(t, ya.AudioFormatFLAC, m.downloadOptions.AudioFormat)
+	assert.Empty(t, m.marked)
+	m, _ = m.Update(keyCode(tea.KeyTab))
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	m, _ = m.Update(keyText("t"))
+	assert.True(t, m.marked[m.tracksProgress[2].uid])
+	assert.Contains(t, ansi.Strip(m.renderTrackList()), "02. Blue Sky")
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(keyText("Sky"))
+	filtering := m.trackList
+	lateMatches := filtering.SetItems(filtering.Items())
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	m, _ = m.Update(keyText("t"))
+	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "1 selected")
+	assert.Contains(t, ansi.Strip(m.renderTrackList()), "[x] Ready")
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	assert.Empty(t, m.marked)
+	m, _ = m.Update(lateMatches())
+	assert.NotContains(t, ansi.Strip(m.renderTrackList()), "[x]")
+	assert.Contains(t, ansi.Strip(m.renderTrackList()), "01. Blue Sky")
+
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	assert.Contains(t, ansi.Strip(m.headerBlock()), "Alpha")
+	m, _ = m.Update(keyText("/"))
+	help = ansi.Strip(renderActionBar(m))
+	assert.NotContains(t, help, "space mark")
+	assert.NotContains(t, help, "s download selected")
+	for _, char := range "s tD" {
+		m, _ = m.Update(tea.KeyPressMsg{Code: char, Text: string(char)})
+	}
+	assert.Equal(t, "s tD", m.trackList.FilterValue())
+	assert.False(t, m.hideDuplicates)
+	assert.False(t, m.isDownloading)
+	assert.Len(t, m.marked, 1)
+	m.Reset()
+	assert.Empty(t, m.marked)
+}
+
+type selectionClient struct {
+	*ya.Client
+}
+
+func (selectionClient) DownloadTrackWithOptions(track model.Track, _ string, _ ya.DownloadOptions) (string, error) {
+	return track.Title + ".mp3", nil
+}
+
+func TestDownloadSelectedRunsOnlyMarkedRows(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.client = selectionClient{}
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "A", Available: true},
+		{ID: "2", Title: "B", Available: true},
+		{ID: "3", Title: "C", Available: true},
+		{ID: "4", Title: "D", Available: true},
+		{ID: "5", Title: "E", Available: true},
+	})
+	m.tracksProgress[1].status = TrackStatusDownloaded
+	m.tracksProgress[1].filename = "previous.flac"
+	m.tracksProgress[3].status = TrackStatusError
+	m.tracksProgress[3].errMsg = "previous error"
+	m.recountQueue()
+	before := snapshotTracks(m.tracksProgress)
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m.trackList.SetFilterText("E")
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, cmd := m.Update(keyText("s"))
+	require.NotNil(t, cmd)
+	assert.Empty(t, m.marked)
+	assert.Equal(t, 2, m.sessionTotal)
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	assert.Empty(t, m.marked)
+
+	var completed []string
+	for cmd != nil {
+		msg := cmd()
+		m, cmd = m.Update(msg)
+		if event, ok := msg.(DownloadProgressUpdateMsg); ok && event.completed {
+			completed = append(completed, event.progress.uid)
+			assert.Equal(t, float64(len(completed))/2, m.sessionProgress())
+		}
+	}
+	assert.ElementsMatch(t, []string{before[0].uid, before[4].uid}, completed)
+	assert.Equal(t, before[1:4], snapshotTracks(m.tracksProgress[1:4]))
+	assert.Equal(t, 3, m.downloadedCount)
+	assert.Equal(t, 1, m.errorCount)
+	assert.Equal(t, 1, m.downloadableCount)
+	assert.Contains(t, ansi.Strip(m.renderTrackList()), "✓ MP3")
+
+	m.trackList.ResetFilter()
+	m.trackList.Select(2)
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, cmd = m.Update(keyText("D"))
+	require.NotNil(t, cmd)
+	assert.Empty(t, m.marked)
+	assert.Equal(t, 5, m.sessionTotal)
+	for cmd != nil {
+		m, cmd = m.Update(cmd())
+	}
+	assert.Equal(t, 5, m.downloadedCount)
+	assert.Equal(t, 0, m.errorCount)
+}
+
+func TestCancelSelectionLeavesEarlierErrorsIntact(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "A", Available: true},
+		{ID: "2", Title: "B", Available: true},
+	})
+	old := m.tracksProgress[1]
+	old.status = TrackStatusError
+	old.errMsg = "request canceled"
+	m.recountQueue()
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, _ = m.Update(keyText("s"))
+	m, _ = m.Update(keyText("q"))
+	require.True(t, m.shutdownRequested)
+	progress := *m.tracksProgress[0]
+	progress.status = TrackStatusError
+	progress.errMsg = "context canceled"
+	m, _ = m.Update(DownloadProgressUpdateMsg{progress: progress, completed: true})
+	m, _ = m.Update(DownloadEndMsg{})
+	assert.Equal(t, TrackStatusReady, m.tracksProgress[0].status)
+	assert.Equal(t, TrackStatusError, old.status)
+	assert.Equal(t, "request canceled", old.errMsg)
+	assert.Equal(t, 1, m.errorCount)
+	assert.Zero(t, m.sessionProgress())
+}
