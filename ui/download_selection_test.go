@@ -82,6 +82,35 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	assert.Empty(t, m.marked)
 }
 
+func TestProgressReusesTrackMatches(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Alpha", Available: true},
+		{ID: "2", Title: "Beta", Available: true},
+		{ID: "2", Title: "Beta", Available: true},
+	})
+	m.isDownloading = true
+	m.updateTrackList()
+	m.trackList.SetFilterText("Bet")
+	m.trackList.Select(1)
+	m.trackList.Filter = func(string, []string) []list.Rank {
+		t.Fatal("progress reran the metadata search")
+		return nil
+	}
+	row := *m.tracksProgress[1]
+	row.status = TrackStatusDownloading
+	m, _ = m.Update(DownloadProgressUpdateMsg{progress: row})
+	row.status, row.format = TrackStatusDownloaded, "FLAC"
+	m, _ = m.Update(DownloadProgressUpdateMsg{progress: row, completed: true})
+	require.Len(t, m.trackList.VisibleItems(), 2)
+	assert.Equal(t, "✓ FLAC", m.trackList.VisibleItems()[0].(TrackListItem).statusLabel())
+	selected := m.trackList.SelectedItem().(TrackListItem)
+	assert.Equal(t, m.tracksProgress[2].uid, selected.uid)
+	assert.Equal(t, TrackStatusDuplicate, selected.status)
+	assert.Equal(t, []int{0, 1, 2}, m.trackList.MatchesForItem(1))
+	assert.Equal(t, 1, m.queuedCount)
+}
+
 func TestLateFilterMatchesKeepCurrentQueueStatus(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.downloadDir = t.TempDir()

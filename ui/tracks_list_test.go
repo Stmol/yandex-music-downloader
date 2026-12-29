@@ -38,7 +38,7 @@ func TestTrackListItemRenderKeepsStatusColumnAlignedForTripleDigitIndexes(t *tes
 				Title:   "Mystic Passage",
 				Artists: []model.Artist{{Name: "Margot Reisinger"}},
 			},
-			status: TrackStatusReady,
+			trackListStatus: &trackListStatus{status: TrackStatusReady},
 		}
 	}
 
@@ -65,21 +65,21 @@ func TestTrackListItemRenderFillsListWidth(t *testing.T) {
 		contains string
 	}{
 		{"ready track", TrackListItem{
-			uid:    "item",
-			track:  &model.Track{Title: "Intazrin", Artists: []model.Artist{{Name: "D"}}},
-			status: TrackStatusReady,
+			uid:             "item",
+			track:           &model.Track{Title: "Intazrin", Artists: []model.Artist{{Name: "D"}}},
+			trackListStatus: &trackListStatus{status: TrackStatusReady},
 		}, 160, ""},
 		{"downloaded mp3", TrackListItem{
-			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloaded, format: "MP3",
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloaded, format: "MP3"},
 		}, 80, ""},
 		{"downloaded flac", TrackListItem{
-			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloaded, format: "FLAC",
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloaded, format: "FLAC"},
 		}, 80, "✓ FLAC"},
 		{"oversized format label", TrackListItem{
-			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloaded, format: "SUPERLONGFORMATNAME",
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloaded, format: "SUPERLONGFORMATNAME"},
 		}, 80, ""},
 		{"downloading marker", TrackListItem{
-			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloading,
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloading},
 		}, 80, "● Downloading..."},
 	}
 	for _, tt := range tests {
@@ -94,7 +94,7 @@ func TestTrackListItemRenderFillsListWidth(t *testing.T) {
 }
 
 func TestTrackListItemDownloadedStatusDefaultsToMP3(t *testing.T) {
-	item := TrackListItem{status: TrackStatusDownloaded}
+	item := TrackListItem{trackListStatus: &trackListStatus{status: TrackStatusDownloaded}}
 
 	assert.Equal(t, "✓ MP3", item.statusLabel())
 }
@@ -150,7 +150,7 @@ func TestTrackListItemRenderHandlesWideTitleCharacters(t *testing.T) {
 			Title:   "広いタイトル🙂",
 			Artists: []model.Artist{{Name: "演奏者"}},
 		},
-		status: TrackStatusReady,
+		trackListStatus: &trackListStatus{status: TrackStatusReady},
 	}, 80)
 
 	assert.LessOrEqual(t, ansi.StringWidth(row), 80)
@@ -162,7 +162,7 @@ func TestTrackStatusKeepsGapAfterLongText(t *testing.T) {
 			Title:   strings.Repeat("Длинное", 15),
 			Artists: []model.Artist{{Name: strings.Repeat("Artist", 12)}},
 		},
-		status: TrackStatusQueued,
+		trackListStatus: &trackListStatus{status: TrackStatusQueued},
 	}
 	narrow := renderRow(item, 36)
 	assert.Contains(t, narrow, "… Queued")

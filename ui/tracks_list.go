@@ -54,9 +54,15 @@ type TrackListItem struct {
 	uid               string
 	marked            bool
 	track             *model.Track
-	status            TrackStatus
-	format            string
 	trackNumberDigits int
+	*trackListStatus
+}
+
+// Filter commands copy items and read only immutable track metadata.
+// The UI owns the status shared by the full and filtered views of a row.
+type trackListStatus struct {
+	status TrackStatus
+	format string
 }
 
 func (t TrackListItem) FilterValue() string {

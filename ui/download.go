@@ -615,7 +615,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 				}
 			}
 			m.refreshQueueCounts()
-			m.updateTrackList()
+			m.updateTrackStatus(msg.progress)
 			m.resizeDetails()
 		}
 		cmd = nextDownloadSessionEvent(m.sessionEvents)
@@ -971,7 +971,9 @@ func (m *DownloadModel) applyProgress(progress TrackProgress) bool {
 	}
 	for _, current := range m.tracksProgress {
 		if current.uid == progress.uid {
-			*current = progress
+			// A progress event never changes the metadata used by the filter.
+			current.status, current.format = progress.status, progress.format
+			current.filename, current.errMsg = progress.filename, progress.errMsg
 			return true
 		}
 	}
@@ -1030,8 +1032,7 @@ func (m *DownloadModel) updateTrackList() {
 			uid:               tp.uid,
 			marked:            m.marked[tp.uid],
 			track:             tp.track,
-			status:            status,
-			format:            tp.format,
+			trackListStatus:   &trackListStatus{status: status, format: tp.format},
 			trackNumberDigits: trackNumberDigits,
 		})
 	}
@@ -1043,11 +1044,6 @@ func (m *DownloadModel) updateTrackList() {
 		m.trackList.SetHeight(m.trackList.Height())
 	}
 	visible := m.trackList.VisibleItems()
-	if m.errorsHiddenHint {
-		m.errorsHiddenHint = m.errorCount > 0 && !slices.ContainsFunc(visible, func(row list.Item) bool {
-			return row.(TrackListItem).status == TrackStatusError
-		})
-	}
 	if hadSelection {
 		for i, row := range visible {
 			if row.(TrackListItem).uid == selected.uid {
@@ -1057,6 +1053,30 @@ func (m *DownloadModel) updateTrackList() {
 		}
 	}
 	m.trackList.Select(max(0, min(index, len(visible)-1)))
+	m.syncQueueHeader()
+}
+
+func (m *DownloadModel) updateTrackStatus(progress TrackProgress) {
+	for _, row := range m.trackList.Items() {
+		item := row.(TrackListItem)
+		if item.uid != progress.uid {
+			continue
+		}
+		if item.status == TrackStatusQueued {
+			m.queuedCount--
+		}
+		item.status, item.format = progress.status, progress.format
+		break
+	}
+	m.syncQueueHeader()
+}
+
+func (m *DownloadModel) syncQueueHeader() {
+	if m.errorsHiddenHint {
+		m.errorsHiddenHint = m.errorCount > 0 && !slices.ContainsFunc(m.trackList.VisibleItems(), func(row list.Item) bool {
+			return row.(TrackListItem).status == TrackStatusError
+		})
+	}
 	m.syncSelectedTrackInfo()
 }
 
