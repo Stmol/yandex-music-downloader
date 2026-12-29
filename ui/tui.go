@@ -9,6 +9,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -156,7 +157,12 @@ func (m Model) View() tea.View {
 	case UiStateDownloading:
 		content = m.downloadModel.render()
 	case UiStateSelectSource:
-		content = "\n\n" + marginLeftStyle.Render(m.sourceModel.render())
+		content = marginLeftStyle.Render(m.sourceModel.render())
+		padding := rootTopPadding
+		if m.sourceModel.showExamples && m.windowHeight > 0 {
+			padding = min(padding, max(0, m.windowHeight-lipgloss.Height(content)))
+		}
+		content = strings.Repeat("\n", padding) + content
 	case UiStateTokenInput:
 		content = "\n\n" + marginLeftStyle.Render(m.tokenModel.render())
 	}
