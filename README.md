@@ -238,7 +238,8 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 
 -   In the list, press `<s>` to download only marked tracks. An empty selection does nothing. The progress bar covers only the tracks in this run.
 -   Press uppercase `<D>` to download the whole queue regardless of marks or filters, or focus `Download all` in the action bar and press `<Enter>` or `<Space>`
--   Starting a download or going back to choose another source clears the marks
+-   Starting a download with `<s>` or `Download all`, or going back to choose another source, clears the marks
+-   When a run ends with errors, `r retry failed (N)` shows how many tracks you can retry. Press `<r>` outside the filter input to retry all failed tracks, including those hidden by the filter. Retries use the current format and output directory and preserve marks and other results.
 -   Track statuses update in real-time
 -   Completed tracks show the actual saved format in the status column, for example `✓ FLAC`, `✓ M4A`, or `✓ MP3`
 -   If you stop an active queue, interrupted tracks are returned to `Ready` so you can restart the download cleanly
@@ -261,7 +262,7 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 ## Troubleshooting
 
 -   If the app reports `TERM=xterm`, run `export TERM=xterm-256color` and start it again; plain `xterm` cannot reliably render the colors, selected row, and focused controls
--   If downloads fail, you can retry by focusing `Download all` after the process completes
+-   If downloads fail, press `<r>` after the run ends to retry only the failures. Press `<q>` during a retry to cancel it. Interrupted tracks return to `Ready`.
 -   For persistent errors, try using your personal [authentication token](#authentication-token)
 -   In lossless mode, a completed `✓ MP3` status means the app successfully used the MP3 fallback for that track
 -   A completed `✓ M4A` status means Yandex Music returned the lossless track in an M4A container

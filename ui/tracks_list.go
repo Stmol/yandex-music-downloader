@@ -64,8 +64,6 @@ func (t TrackStatus) String() string {
 	}
 }
 
-type ListSelectedItemMsg string
-
 type TrackListItem struct {
 	uid               string
 	marked            bool
@@ -79,27 +77,9 @@ func (t TrackListItem) FilterValue() string {
 	return t.track.FullTitle()
 }
 
-func (t TrackListItem) Height() int  { return 1 }
-func (t TrackListItem) Spacing() int { return 0 }
-func (t TrackListItem) Update(msg tea.Msg, m *list.Model) tea.Cmd {
-	if m.SelectedItem() == nil {
-		return nil
-	}
-
-	currItem := m.SelectedItem().(TrackListItem)
-
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "up", "k", "down", "j", "left", "right", "l", "h", "g", "G", "end", "home", "pgup", "pgdn":
-			return func() tea.Msg {
-				return ListSelectedItemMsg(currItem.uid)
-			}
-		}
-	}
-
-	return nil
-}
+func (t TrackListItem) Height() int                         { return 1 }
+func (t TrackListItem) Spacing() int                        { return 0 }
+func (t TrackListItem) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
 
 func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem list.Item) {
 	item, ok := listItem.(TrackListItem)
