@@ -182,6 +182,7 @@ func TestCancelRetryFailed(t *testing.T) {
 		}
 		synctest.Wait()
 		assert.Equal(t, 1, m.errorCount)
+		assert.Contains(t, ansi.Strip(m.renderTrackList()), "Queued")
 		m, _ = m.Update(keyText("q"))
 		m, second := m.Update(keyText("r"))
 		assert.Nil(t, second)
@@ -191,6 +192,7 @@ func TestCancelRetryFailed(t *testing.T) {
 			m, cmd = m.Update(cmd())
 		}
 		assert.Equal(t, 2, m.downloadableCount)
+		assert.NotContains(t, ansi.Strip(m.renderTrackList()), "Queued")
 		assert.Equal(t, 1, m.errorCount)
 		m.client = selectionClient{}
 		m, cmd = m.Update(keyText("r"))

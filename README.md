@@ -231,7 +231,7 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 ### 5. Download Preparation
 
 -   Upon valid URL input, the next screen displays a track listing with status indicators
--   In the track list, press `<Space>` to mark or unmark a `Ready` track. The header counts all marked tracks, including those on other pages or hidden by a filter.
+-   In the track list, press `<Space>` to mark or unmark a `Ready` track. A check mark (`✓`) appears before each marked track number. The header counts all marked tracks, including those on other pages or hidden by a filter.
 -   Press `<o>` outside filter input to switch between title order (default) and the order returned by the source. The cursor and marks stay on the same tracks. The next download starts tracks in the chosen order. A running download keeps its queue, and parallel downloads may finish in a different order.
 -   Press `</>` to type a filter, `<Enter>` to apply it, and `<Esc>` to clear it. Press `<t>` to hide or show duplicates. Filtering and hiding duplicates keep your marks.
 -   Press `<a>` in the list to mark every matching `Ready` track across all pages. If all matching `Ready` tracks are already marked, it unmarks them. Marks outside the filter stay intact. With no filter, this applies to all `Ready` tracks.
@@ -246,8 +246,8 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 -   Track status indicators:
 
 ```
-    Ready - Track is queued for download
-    [x] Ready - Track is marked for download
+    Ready - Track is available to select
+    Queued - Track is waiting for a download slot in the current run
     ● Downloading... - Download in progress
     Error - Download failed
     Already Exists - File exists in target directory
@@ -264,7 +264,7 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 
 -   In the list, press `<s>` to download only marked tracks. An empty selection does nothing. The progress bar covers only the tracks in this run.
 -   Press uppercase `<D>` to download the whole queue regardless of marks or filters, or focus `Download all` in the action bar and press `<Enter>` or `<Space>`
--   Starting a download with `<s>` or `Download all`, or going back to choose another source, clears the marks
+-   Starting a download with `<s>` or `Download all` clears the marks. Tracks waiting to start show `Queued` until a slot opens. Going back to choose another source also clears the marks.
 -   When a run ends with errors, `r retry failed (N)` shows how many tracks you can retry. Press `<r>` outside the filter input to retry all failed tracks, including those hidden by the filter. Retries use the current format and output directory and preserve marks and other results.
 -   Track statuses update in real-time
 -   Completed tracks show the actual saved format in the status column, for example `✓ FLAC`, `✓ M4A`, or `✓ MP3`
