@@ -761,25 +761,26 @@ func (m DownloadModel) headerBlock() string {
 	if m.isFiltering() {
 		return header + "\n" + capLinesToWidth(m.trackList.FilterInput.View(), width)
 	}
-	info := m.selectedTrackInfo
+	info, style := m.selectedTrackInfo, lipgloss.NewStyle()
 	if m.trackList.IsFiltered() && m.trackList.SelectedItem() == nil {
-		info = m.theme.muted.Render("Filter applied")
+		info, style = "Filter applied", m.theme.muted
 	}
 	if m.errorMsg != "" {
-		info = m.theme.failure.Render(strings.Join(strings.Fields(queueDiagnostic(m.errorMsg)), " "))
+		info, style = strings.Join(strings.Fields(queueDiagnostic(m.errorMsg)), " "), m.theme.failure
 	}
 	if m.errorsHiddenHint {
-		info = m.theme.muted.Render("Errors hidden · Esc to clear")
+		info, style = "Errors hidden · Esc to clear", m.theme.muted
 	}
 	if info == "" {
-		info = m.theme.muted.Render("Select a track to inspect its details")
+		info, style = "Select a track to inspect its details", m.theme.muted
 	}
 	page := ""
 	if p := m.trackList.Paginator; p.TotalPages > 1 {
 		page = m.theme.muted.Render(fmt.Sprintf("  %d/%d", p.Page+1, p.TotalPages))
 	}
 	space := max(1, width-lipgloss.Width(page))
-	return header + "\n" + lipgloss.NewStyle().Width(space).Render(ansi.Truncate(info, space, "…")) + page
+	info = style.Render(truncatePlainText(info, space, "…"))
+	return header + "\n" + lipgloss.NewStyle().Width(space).Render(info) + page
 }
 
 // SetSkippedAlbums shows a warning for albums that could not be loaded,

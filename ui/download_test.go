@@ -25,6 +25,17 @@ func keyCode(code rune) tea.KeyPressMsg {
 	return tea.KeyPressMsg(tea.Key{Code: code})
 }
 
+func TestHeaderKeepsKeycapsWithinWidth(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{{ID: "1", Title: "1️⃣2️⃣" + strings.Repeat("abcdefghijklmnopqrstuvwxyz ", 3), Available: true}})
+	m.Resize(36, 12)
+
+	header := m.headerBlock()
+	assert.Equal(t, m.trackList.Width(), lipgloss.Width(header))
+	assert.Contains(t, ansi.Strip(header), "1️⃣2️⃣")
+	assert.Equal(t, 2, lipgloss.Height(header))
+}
+
 func addReadyTracks(m *DownloadModel, count int) {
 	tracks := make([]model.Track, count)
 	for i := range tracks {

@@ -173,6 +173,44 @@ func TestTrackStatusKeepsGapAfterLongText(t *testing.T) {
 	assert.Equal(t, 116, ansi.StringWidth(wide))
 }
 
+func TestTrackColumnsKeepKeycapsAndStatusAligned(t *testing.T) {
+	const name = "1️⃣2️⃣abcdefghijklm"
+	for _, tc := range []struct{ field, title, artist string }{
+		{"title", name, ""},
+		{"artist", "X", name},
+	} {
+		for _, filter := range []struct{ query, highlight string }{
+			{"", ""}, {"a", "a"}, {"m", "m"}, {"2", "2️⃣"},
+		} {
+			t.Run(tc.field+"/"+filter.query, func(t *testing.T) {
+				m := NewDownloadModel(nil)
+				m.AddTracks([]model.Track{{
+					ID: "1", Title: tc.title, Available: true,
+					Artists: []model.Artist{{Name: tc.artist}},
+				}})
+				m.Resize(36, 12)
+				if filter.query != "" {
+					m.trackList.SetFilterText(filter.query)
+				}
+				var row bytes.Buffer
+				trackDelegate{&theme{}}.Render(&row, m.trackList, 0, m.trackList.SelectedItem())
+				plain := ansi.Strip(row.String())
+				prefix, _, found := strings.Cut(plain, "Ready")
+				require.True(t, found)
+				require.Equal(t, m.trackList.Width(), ansi.StringWidth(plain))
+				require.Equal(t, m.trackList.Width()-trackStatusColumnWidth, ansi.StringWidth(prefix))
+				require.True(t, strings.HasSuffix(prefix, " "))
+				if filter.query != "m" {
+					require.Contains(t, prefix, "1️⃣2️⃣")
+				}
+				if filter.highlight != "" {
+					require.Contains(t, row.String(), lipgloss.NewStyle().Bold(true).Underline(true).Render(filter.highlight))
+				}
+			})
+		}
+	}
+}
+
 func TestTrackFilterHighlightsUnicodeAndKeepsStatus(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.AddTracks([]model.Track{{
