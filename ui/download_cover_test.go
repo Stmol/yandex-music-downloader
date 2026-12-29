@@ -7,9 +7,12 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"ya-music/utils"
 	"ya-music/ya"
 	"ya-music/ya/model"
 
@@ -46,6 +49,32 @@ func previewModel(tr previewTransport, skip bool) tea.Model {
 	})
 	root, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 	return root
+}
+
+func TestCoverPreviewUsesConfiguredProxy(t *testing.T) {
+	connect := make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		connect <- r.Method + " " + r.Host
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	proxyURL, err := utils.ParseProxyURL(proxy.URL)
+	require.NoError(t, err)
+	client := utils.NewHttpClient()
+	require.NoError(t, client.SetProxy(proxyURL))
+	m := StartUiWithDownloadDir(ya.NewClient(client), ya.DownloadOptions{}, t.TempDir())
+	require.NotNil(t, m.downloadModel.coverTransport) // Never fall back to a live request.
+	m.initState = UiStateDownloading
+	m.downloadModel.AddTracks([]model.Track{{ID: "1", Title: "Alpha", Available: true, CoverURI: trackArt}})
+	root, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+	root, _ = root.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+	root, cmd := root.Update(keyText("i"))
+	require.NotNil(t, cmd)
+	root, _ = root.Update(cmd())
+	require.Len(t, connect, 1)
+	require.Equal(t, "CONNECT avatars.yandex.net:443", <-connect)
+	require.Empty(t, root.View().Images)
+	require.Contains(t, root.View().Content, "Title: Alpha")
 }
 
 func TestCoverPreviewInDetails(t *testing.T) {
@@ -125,6 +154,52 @@ func TestCoverPreviewInDetails(t *testing.T) {
 	root, _ = root.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
 	_, cmd = root.Update(keyText("i"))
 	require.Nil(t, cmd)
+}
+
+func TestCoverPreviewAfterFileRefresh(t *testing.T) {
+	for name, height := range map[string]int{"space restored": 18, "still too short": 17} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			m := previewModel(func(req *http.Request) (*http.Response, error) {
+				calls++
+				require.Equal(t, previewURL(trackArt), req.URL.String())
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(previewPNG(t, 8)))}, nil
+			}, false).(Model)
+			dir := t.TempDir()
+			m.downloadModel.downloadDir = dir
+			root, _ := m.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+			root, _ = root.Update(tea.WindowSizeMsg{Width: 120, Height: height})
+			root, _ = root.Update(keyText("D"))
+			for _, progress := range root.(Model).downloadModel.tracksProgress {
+				if progress.status == TrackStatusNotAvailable {
+					continue
+				}
+				row := *progress
+				row.status = TrackStatusDownloaded
+				row.filename = filepath.Join(dir, string(row.track.ID)+".mp3")
+				root, _ = root.Update(DownloadProgressUpdateMsg{progress: row, completed: true})
+			}
+			root, _ = root.Update(DownloadEndMsg{})
+			root, cmd := root.Update(keyText("i"))
+			require.Nil(t, cmd)
+			require.Zero(t, root.(Model).downloadModel.coverHeight())
+			root, check := root.Update(keyText("R"))
+			require.NotNil(t, check)
+			root, load := root.Update(check())
+			require.Contains(t, root.View().Content, "Title: Alpha")
+			if height == 17 {
+				require.Nil(t, load)
+				require.Zero(t, calls)
+				return
+			}
+			require.NotNil(t, load)
+			root, cmd = root.Update(load())
+			require.Nil(t, cmd)
+			require.Equal(t, 1, calls)
+			require.Len(t, root.View().Images, 1)
+			require.Equal(t, 4, root.View().Images[0].Height)
+		})
+	}
 }
 
 func TestCoverPreviewAfterDownloadCancellation(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -67,6 +68,14 @@ func NewClient(httpClient *utils.HttpClient) *Client {
 
 func (c *Client) SetToken(token string) {
 	c.httpClient.SetToken(token)
+}
+
+// Transport lets public artwork requests share proxy settings without API headers.
+func (c *Client) Transport() http.RoundTripper {
+	if c == nil {
+		return nil
+	}
+	return c.httpClient.Transport()
 }
 
 func (c *Client) Logger() *utils.DownloadLogger {
