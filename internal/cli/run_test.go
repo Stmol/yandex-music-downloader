@@ -13,7 +13,7 @@ func TestRunDispatchesHelpToTheSelectedCommand(t *testing.T) {
 		want string
 	}{
 		{name: "tui", args: []string{"--help"}, want: "Usage of yamdl:"},
-		{name: "download", args: []string{"download", "--help"}, want: "Usage: yamdl download --token TOKEN --link URL [options]"},
+		{name: "download", args: []string{"download", "--help"}, want: "Usage: yamdl download --token TOKEN (--link URL [--link URL ...] | --file PATH) [options]"},
 		{name: "config", args: []string{"config", "--help"}, want: "Usage: yamdl config [options]"},
 	}
 
@@ -22,6 +22,9 @@ func TestRunDispatchesHelpToTheSelectedCommand(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			if got := Run(tt.args, &stdout, &stderr); got != 0 {
 				t.Fatalf("Run(%q) exit code = %d, want 0; stderr = %q", tt.args, got, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "YAMDL_CONCURRENCY") {
+				t.Errorf("missing concurrency in help: %q", stderr.String())
 			}
 			if !strings.Contains(stderr.String(), tt.want) {
 				t.Fatalf("stderr = %q, want %q", stderr.String(), tt.want)

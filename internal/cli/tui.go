@@ -38,7 +38,9 @@ func runTUI(args []string, stderr io.Writer) int {
 	defer signal.Stop(sigCh)
 
 	downloadOptions := ya.DownloadOptions{SkipCover: settings.SkipCover, AudioFormat: settings.Format}
-	prog := tea.NewProgram(ui.StartUiWithDownloadDir(client, downloadOptions, settings.DownloadDir))
+	model := ui.StartUiWithDownloadDir(client, downloadOptions, settings.DownloadDir)
+	model.SetConcurrency(settings.Concurrency)
+	prog := tea.NewProgram(model)
 
 	go func() {
 		sig := <-sigCh

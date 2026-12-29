@@ -17,6 +17,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"ya-music/internal/batch"
 	"ya-music/utils"
 	"ya-music/ya"
 
@@ -69,6 +70,7 @@ func (s Source) String() string {
 type Settings struct {
 	Format      ya.AudioFormat
 	DownloadDir string
+	Concurrency int
 	// Timeout limits the download of one audio file, in seconds; 0 disables it.
 	Timeout   int
 	SkipCover bool
@@ -136,6 +138,7 @@ func Defaults() Settings {
 	return Settings{
 		Format:      ya.AudioFormatMP3,
 		DownloadDir: utils.DefaultOutputDir,
+		Concurrency: batch.DefaultConcurrency,
 	}
 }
 
@@ -200,6 +203,20 @@ var definitions = []definition{
 			return nil
 		},
 		show: func(s Settings) string { return s.DownloadDir },
+	},
+	{
+		key:         "concurrency",
+		usage:       "maximum `number` of simultaneous track downloads (1 to 8)",
+		defaultText: strconv.Itoa(batch.DefaultConcurrency),
+		set: func(s *Settings, text string) error {
+			limit, err := strconv.Atoi(strings.TrimSpace(text))
+			if err != nil || limit < 1 || limit > 8 {
+				return errors.New("must be an integer from 1 to 8")
+			}
+			s.Concurrency = limit
+			return nil
+		},
+		show: func(s Settings) string { return strconv.Itoa(s.Concurrency) },
 	},
 	{
 		key:         "timeout",

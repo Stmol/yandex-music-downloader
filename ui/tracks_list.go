@@ -18,11 +18,11 @@ var (
 	emptyItemStyle    = lipgloss.NewStyle()
 
 	// Unselected styles
-	trackNumberStyle = lipgloss.NewStyle().PaddingLeft(4)
-	descriptionStyle = lipgloss.NewStyle().Foreground(mutedColor)
+	markedTrackNumberStyle = lipgloss.NewStyle().Foreground(activeColor).Bold(true)
+	descriptionStyle       = lipgloss.NewStyle().Foreground(mutedColor)
 
 	// Selected styles
-	selectedTrackNumberStyle      = lipgloss.NewStyle().Foreground(accentColor).PaddingLeft(2).Background(focusSurfaceColor).Bold(true)
+	selectedTrackNumberStyle      = lipgloss.NewStyle().Foreground(accentColor).Background(focusSurfaceColor).Bold(true)
 	selectedTrackDescriptionStyle = lipgloss.NewStyle().Foreground(secondaryTextColor).Background(focusSurfaceColor)
 
 	// Status styles for unselected items: green for finished or ready tracks,
@@ -41,6 +41,7 @@ const (
 	TrackStatusNotAvailable
 	TrackStatusDuplicate
 	TrackStatusAlreadyExists
+	TrackStatusQueued // Display only. The session receives Ready rows.
 )
 
 func (t TrackStatus) String() string {
@@ -55,6 +56,8 @@ func (t TrackStatus) String() string {
 		return "Error"
 	case TrackStatusReady:
 		return "Ready"
+	case TrackStatusQueued:
+		return "Queued"
 	case TrackStatusNotAvailable:
 		return "Not Available"
 	case TrackStatusAlreadyExists:
@@ -64,10 +67,9 @@ func (t TrackStatus) String() string {
 	}
 }
 
-type ListSelectedItemMsg string
-
 type TrackListItem struct {
 	uid               string
+	marked            bool
 	track             *model.Track
 	status            TrackStatus
 	format            string
@@ -78,32 +80,26 @@ func (t TrackListItem) FilterValue() string {
 	return t.track.FullTitle()
 }
 
-func (t TrackListItem) Height() int  { return 1 }
-func (t TrackListItem) Spacing() int { return 0 }
-func (t TrackListItem) Update(msg tea.Msg, m *list.Model) tea.Cmd {
-	if m.SelectedItem() == nil {
-		return nil
-	}
-
-	currItem := m.SelectedItem().(TrackListItem)
-
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "up", "k", "down", "j", "left", "right", "l", "h", "g", "G", "end", "home", "pgup", "pgdn":
-			return func() tea.Msg {
-				return ListSelectedItemMsg(currItem.uid)
-			}
-		}
-	}
-
-	return nil
-}
+func (t TrackListItem) Height() int                         { return 1 }
+func (t TrackListItem) Spacing() int                        { return 0 }
+func (t TrackListItem) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
 
 func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem list.Item) {
 	item, ok := listItem.(TrackListItem)
 	if !ok {
 		return
+	}
+
+	isSelected := index == m.Index()
+	if m.FilterState() == list.Filtering {
+		// A late filter result can predate a progress update. Resolve its row
+		// against the current items using only the delegate's copy of the list.
+		m.Select(index)
+		if i := m.GlobalIndex(); i < len(m.Items()) {
+			if current, ok := m.Items()[i].(TrackListItem); ok && current.uid == item.uid {
+				item = current
+			}
+		}
 	}
 
 	title := item.track.FullTitle()
@@ -124,17 +120,20 @@ func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem lis
 		statusStr = statusFailedStyle.Render(statusPlain)
 	}
 
-	isSelected := index == m.Index()
-
 	trackNumberDigits := item.trackNumberDigits
 	if trackNumberDigits <= 0 {
 		trackNumberDigits = trackNumberColumnDigits(len(m.Items()))
 	}
 	trackNumber := formatTrackNumber(index, trackNumberDigits)
-	trackNumberStyleToUse := trackNumberStyle
+	cursor, mark := "  ", "  "
+	trackNumberStyleToUse := emptyItemStyle
+	if item.marked {
+		mark = "✓ "
+		trackNumberStyleToUse = markedTrackNumberStyle
+	}
 	if isSelected {
 		trackNumberStyleToUse = selectedTrackNumberStyle
-		trackNumber = "> " + trackNumber
+		cursor = "> "
 	}
 
 	titleStyleToUse := emptyItemStyle
@@ -148,7 +147,7 @@ func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem lis
 		statusStr = selectedItemStyle.Render(statusPlain)
 	}
 
-	trackNumberRendered := trackNumberStyleToUse.Render(trackNumber)
+	trackNumberRendered := trackNumberStyleToUse.Render(cursor + mark + trackNumber)
 	numberWidth := lipgloss.Width(trackNumberRendered)
 	statusWidth := trackStatusColumnWidth
 

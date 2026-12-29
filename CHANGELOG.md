@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## v1.17.0 - 2026-12-29
+- download several sources in one batch with repeated `--link` flags or a `--file` list, skipping duplicate tracks across sources
+- stream source counts, track events, and a final summary as JSON Lines with `yamdl download --json`
+- set the number of simultaneous track downloads in the CLI and terminal UI with `--concurrency` (1 to 8, default 3)
+- mark tracks across pages and filters in the terminal UI, download just the selection, and switch between title and source order
+- retry failed tracks with `r` or press `Shift+R` to return tracks with missing files to `Ready` in the terminal UI
 
 ## v1.16.0 - 2026-12-29
 - read every setting (`format`, `download_dir`, `timeout`, `skip_cover`, `proxy`) from a command-line flag, a `YAMDL_*` environment variable, or a `yamdl.yaml` config file, with one precedence rule for all of them: flag over environment variable over config file over default

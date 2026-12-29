@@ -22,7 +22,12 @@ func TestMain(m *testing.M) {
 
 func writeConfigFile(t *testing.T, content string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "yamdl.yaml")
+	return writeInputFile(t, "yamdl.yaml", content)
+}
+
+func writeInputFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +104,7 @@ func TestParseDownloadOptionsAcceptsCurrentDownloadFlags(t *testing.T) {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
 	options := parsed.options
-	if options.token != "abc123" || options.link != "https://music.yandex.ru/album/123" {
+	if options.token != "abc123" || len(options.links) != 1 || options.links[0].url != "https://music.yandex.ru/album/123" {
 		t.Fatalf("unexpected required options: %#v", options)
 	}
 	settings := options.settings
@@ -150,7 +155,8 @@ func TestParseDownloadOptionsRejectsInvalidInput(t *testing.T) {
 		wantContains string
 	}{
 		{name: "missing --token", args: []string{"--link", "https://music.yandex.ru/album/123"}},
-		{name: "missing --link", args: []string{"--token", "abc123"}},
+		{name: "missing sources", args: []string{"--token", "abc123"}, wantContains: "--link or --file is required"},
+		{name: "empty middle --link", args: withDownloadArgs("--link", "  ", "--link=music.yandex.ru/album/1"), wantContains: "--link 2"},
 		{name: "invalid --format", args: withDownloadArgs("--format", "aac")},
 		{name: "negative --timeout", args: withDownloadArgs("--timeout", "-1")},
 		{name: "non-numeric --timeout", args: withDownloadArgs("--timeout", "soon")},
@@ -194,6 +200,35 @@ func TestParseDownloadOptionsRejectsInvalidInput(t *testing.T) {
 		if strings.Contains(stderr.String(), "sec ret") {
 			t.Fatalf("%s: stderr leaks credentials: %q", tt.name, stderr.String())
 		}
+	}
+}
+
+func TestDownloadRejectsInvalidLinksFileBeforePreflight(t *testing.T) {
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"mixed", []string{"--file=", "--link", "music.yandex.ru/album/3"}, "--link and --file cannot be used together"},
+		{"repeated", []string{"--file", dir, "--file", dir}, "--file can only be specified once"},
+		{"no path", []string{"--file="}, "--file requires a path"},
+		{"missing", []string{"--file", filepath.Join(dir, "TOKEN")}, "--file does not exist"},
+		{"directory", []string{"--file", dir}, "--file must be a readable regular file"},
+		{"blank", []string{"--file", writeInputFile(t, "links.txt", "\n \r\n\t")}, "--file contains no links"},
+		{"encoding", []string{"--file", writeInputFile(t, "links.txt", "\nTOKEN\xff")}, "--file line 2: invalid UTF-8"},
+		{"NUL", []string{"--file", writeInputFile(t, "links.txt", "\nmusic.yandex.ru/album/3?x=\x00")}, "--file line 2: invalid Yandex Music URL"},
+		{"escape", []string{"--file", writeInputFile(t, "links.txt", "music.yandex.ru/album/3?x=\x1b[2J")}, "--file line 1: invalid Yandex Music URL"},
+		{"two URLs on one line", []string{"--file", writeInputFile(t, "links.txt", "\nmusic.yandex.ru/album/3?x=1 music.yandex.ru/album/4")}, "--file line 2: invalid Yandex Music URL"},
+		{"invalid URL", []string{"--file", writeInputFile(t, "links.txt", "music.yandex.ru/album/3\r\n\nhttps://example.invalid/?token=TOKEN")}, "--file line 3: invalid Yandex Music URL"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			parsed := parseDownloadOptions(append([]string{"--token", "TOKEN"}, tt.args...), &stderr)
+			if parsed.proceed || parsed.exitCode != 2 || stderr.String() != tt.want+"\n" {
+				t.Fatalf("proceed = %v, exit code = %d, stderr = %q", parsed.proceed, parsed.exitCode, stderr.String())
+			}
+		})
 	}
 }
 
@@ -312,8 +347,8 @@ func TestParseDownloadOptionsAcceptsArtistLink(t *testing.T) {
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.link != "https://music.yandex.ru/artist/170660" {
-		t.Fatalf("link = %q", parsed.options.link)
+	if len(parsed.options.links) != 1 || parsed.options.links[0].url != "https://music.yandex.ru/artist/170660" {
+		t.Fatalf("links = %v", parsed.options.links)
 	}
 }
 
@@ -336,6 +371,7 @@ func TestRunConfigPrintsEffectiveSettingsWithSources(t *testing.T) {
 	expect := map[string]string{
 		"format":       "flac config " + path,
 		"download_dir": "/music env YAMDL_DOWNLOAD_DIR",
+		"concurrency":  "3 default",
 		"timeout":      "15 flag --timeout",
 		"skip_cover":   "false default",
 		"proxy":        "socks5://user:***@127.0.0.1:1080 config " + path,
@@ -374,5 +410,28 @@ func TestRunConfigRejectsPositionalArgs(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "config does not accept positional arguments") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestInvalidConcurrencyStopsBeforeStartup(t *testing.T) {
+	path := writeConfigFile(t, "concurrency: 1.5\n")
+	for _, tt := range []struct {
+		name string
+		args []string
+		env  string
+		want string
+	}{
+		{"flag", append([]string{"download"}, withDownloadArgs("--concurrency", "0")...), "", "--concurrency value"},
+		{"environment", nil, "9", "YAMDL_CONCURRENCY value"},
+		{"file", []string{"config", "--config", path}, "", "concurrency value in " + path},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("YAMDL_CONCURRENCY", tt.env)
+			var stdout, stderr bytes.Buffer
+			code := Run(tt.args, &stdout, &stderr)
+			if code != 2 || stdout.Len() != 0 || stderr.String() != "invalid "+tt.want+": must be an integer from 1 to 8\n" {
+				t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+			}
+		})
 	}
 }

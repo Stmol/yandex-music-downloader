@@ -1,87 +1,250 @@
 # Yandex Music Downloader
 
-A TUI application for downloading tracks from the Yandex Music streaming service.
+[English](README.md) · [Russian](README.ru.md)
+
+Pick tracks in the terminal, download albums and playlists in one batch, or automate Yandex Music downloads with JSON Lines. YAMDL ships as a single Go binary for Windows, macOS, and Linux.
+
+[Get started](#get-started) · [Supported links](#supported-links) · [Terminal UI](#using-the-terminal-ui) · [Keyboard shortcuts](#keyboard-shortcuts) · [Command-line downloads](#command-line-downloads) · [Scripts and AI agents](#scripts-and-ai-agents) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
 
 <div align="center">
-  <img src="assets/img_download_in_progress.png" title="tracks downloading" alt="tracks downloading" width="100%" />
+  <img src="assets/img_download_in_progress.png" alt="YAMDL downloading two FLAC tracks in source order with four queued and four complete" width="100%" />
+  <br />
+  <em>Ten selected tracks with <code>--concurrency 2</code>. Other tracks stay ready or are skipped as duplicates.</em>
 </div>
 
-⚠️  This is an unofficial application and is not affiliated with Yandex or its services.
+⚠️ YAMDL is an unofficial application with no affiliation with Yandex or its services.
 
-## Why?
+## Get started
 
--   Because I just want to run `app.exe` and get my tracks. No `apt`, no `brew`, no `pip`, and none of that other annoying stuff
--   It's fun to code new things 🤗
+Download the ZIP for your operating system and processor from [GitHub Releases](https://github.com/Stmol/yandex-music-downloader/releases). Extract it and open a terminal in that folder.
 
-## Features
+**Windows (PowerShell)**
 
--   Modern graphical user interface
--   _Blazingly fast, powered by the Go programming language_
--   Download individual tracks, albums, artist discographies, and playlists in MP3 format by default
--   Download Yandex Music chart playlists, including region-specific charts
--   Optional lossless downloads with automatic fallback to the best available MP3
--   Add metadata tags and embedded cover art to downloaded MP3, FLAC, and M4A files
--   Duplicate detection in playlists
--   Concurrent file downloads
-
-## Installation
-
--   Download the latest release from [GitHub](https://github.com/Stmol/yandex-music-downloader/releases)
--   Select the appropriate binary for your operating system
--   Extract the archive to any directory you prefer
--   For Linux and macOS, make the binary executable: `chmod +x yamdl`
--   Launch the application from the terminal: `./yamdl`
--   Check the installed binary version: `./yamdl --version`
--   Optional: set a download timeout in seconds: `./yamdl --timeout 180`
--   Optional: skip cover download and embedding to save time and traffic: `./yamdl --skip-cover=true`
--   Optional: keep settings such as the download directory or the audio format in `yamdl.yaml` or in `YAMDL_*` environment variables, for example `export YAMDL_DOWNLOAD_DIR="/path/to/music"`; see [Settings](#settings)
-
-## Development
-
-Run the application from the command package:
-
-```bash
-go run ./cmd/yamdl
-go build ./cmd/yamdl
-bash scripts/verify.sh
+```powershell
+.\yamdl.exe
 ```
 
-Run the complete test suite with:
+**macOS and Linux** — grant execute permission once, then start YAMDL.
 
 ```bash
-go test ./...
+chmod +x yamdl
+./yamdl
 ```
 
-## Command-Line Downloads
+The examples below use Bash. In PowerShell, run `.\yamdl.exe` and use PowerShell syntax for variables and multiline commands.
 
-Use the `download` subcommand to fetch a track, album, artist discography, playlist, or chart without opening the terminal UI:
+### Authentication token
+
+Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmol/yandex-oauth-token), a local QR sign-in helper, or follow the [yandex-music API guide](https://yandex-music.readthedocs.io/en/main/token.html).
+
+1. YAMDL checks `token.txt` in the working directory. If prompted, paste the token into the masked field and press `Enter`. Choose `Y` to save it in plain text or `N` for this session. You can leave the field blank, but downloads may fail or contain only previews.
+2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL and press `Enter`.
+3. Move with `↑` and `↓`, mark tracks with `Space`, then press `s`. For the entire list, press uppercase `D`.
+4. Find your files in `./downloads` where you started YAMDL.
+
+<details>
+<summary>First launch in pictures</summary>
+
+![Masked token prompt](assets/img_insert_token.png)
+
+![Prompt to save the validated token to token.txt](assets/img_save_token.png)
+
+<img src="assets/img_copy_link.png" alt="Share and Copy link in Yandex Music" width="350" />
+
+![Album URL pasted into the source screen](assets/img_paste_link.png)
+
+</details>
+
+<details>
+<summary>Version and help</summary>
+
+This guide covers [v1.17](CHANGELOG.md). Check your binary for available flags or [build from source](#development).
+
+Task | Command
+--- | ---
+Two parallel downloads in the UI | `./yamdl --concurrency 2`
+Check settings offline | `./yamdl config`
+Show version | `./yamdl --version`
+List options | `./yamdl --help`, `./yamdl download --help`, `./yamdl config --help`
+
+</details>
+
+## What you can download
+
+### Supported links
+
+Use full URLs in either mode. These paths follow `https://music.yandex.ru`. Replace uppercase placeholders with values from your link.
+
+Source | Path
+--- | ---
+Track | `/album/ALBUM_ID/track/TRACK_ID`
+Album | `/album/ALBUM_ID`
+Artist’s own albums and singles | `/artist/ARTIST_ID`
+Playlist | `/playlists/UUID` or `/users/USERNAME/playlists/PLAYLIST_ID`
+Chart | `/chart` or regional variants like `/chart/world`
+
+Short `/track/TRACK_ID` links fail. Quote shell URLs to preserve query parameters.
+
+### Audio files
+
+YAMDL creates missing output directories. Relative paths start in the working directory.
+
+- **Format** defaults to MP3. `--format flac` requests lossless FLAC or M4A. Failed lossless downloads or FLAC tagging trigger a fallback to the best available MP3.
+- **Tags** include title, artist, album and source. MP3 and FLAC require successful tagging. YAMDL can save a verified native M4A file with a metadata warning if tagging fails.
+- **Cover art** is embedded when available. Downloads continue if artwork fails. `--skip-cover` keeps text tags and skips fetching covers.
+
+## Using the terminal UI
+
+Open one link at a time. For multiple sources, use [command-line downloads](#command-line-downloads).
+
+### Download a selection
+
+To find live recordings in this fictional playlist, start with no marks. Press `o` for source order and `2` for FLAC. Press `/`, type `live`, then press `Enter` and `a`. Review fuzzy title matches and unmark unwanted tracks with `Space`.
+
+![Two matching Live tracks marked with check marks before their numbers](assets/img_filtered_tracks.png)
+
+Press `Esc` to clear the filter. Both marks remain. Here we added eight more with `Space`. Check the header count and press `s`.
+
+![Ten tracks selected in source order with FLAC enabled](assets/img_ready_to_download.png)
+
+Filtering, hiding duplicates and sorting preserve marks. Downloads follow the displayed order when started. Sorting during a run leaves its queue unchanged.
+
+### Read the queue
+
+`s` and `D` clear marks when downloads start. The progress bar counts only tracks in the current run. In the [opening screenshot](#yandex-music-downloader), four of ten tracks have finished, two are downloading, and four are queued.
+
+Status | Meaning
+--- | ---
+`Ready` | Selectable
+`Queued` | Waiting for a slot
+`● Downloading...` | In progress
+`✓ MP3`, `✓ FLAC`, `✓ M4A` | Saved in this format
+`Already Exists` | Target file present
+`Duplicate`, `Not Available` | Repeated or unavailable track skipped
+`Error` | Select the row for details
+
+For artists, a red warning above the list identifies albums that failed to load. These never enter the queue, so `r` cannot retry them.
+
+### Retry or refresh
+
+Wait for the queue to stop.
+
+- **Failed tracks** — press `r` when you see `retry failed (N)`. Retries use the current format and directory, preserving other marks and results.
+- **Moved or deleted files** — `Shift+R` checks completed and `Already Exists` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `s` to download again.
+- **Cancelled downloads** — select unfinished tracks again once they return to `Ready`.
+
+<details>
+<summary>Retry two failures and refresh a moved file</summary>
+
+![Eight finished tracks and errors on tracks 10 and 13 with retry failed (2)](assets/img_retry_failed.png)
+
+Press `r` once. When both retries succeed, the header shows `10 done` and `0 errors`.
+
+![After pressing r, the header shows 10 done and 0 errors](assets/img_download_complete.png)
+
+After moving one live recording, press `Shift+R`.
+
+![Only the missing recording returns to Ready while the other retains its FLAC check mark](assets/img_refresh_files.png)
+
+</details>
+
+### Keyboard shortcuts
+
+Press `?` to toggle help. Hints wrap in narrow terminals. Apply filters with `Enter` before using letter shortcuts.
+
+#### Navigation
+
+Key | Action
+--- | ---
+`↑` / `↓` or `k` / `j` | Move between tracks
+`←` / `→` or `Page Up` / `Page Down` | Change pages. `f` also advances
+`/` → `Enter` → `Esc` | Type, apply, clear a title filter
+`o` | Toggle title (default) and source order
+`t` | Show or hide duplicates
+
+#### Selection
+
+To mark tracks (`Space`, `a`) or download your selection (`s`), wait until the queue is idle and focus the track list. Press `Esc` to return from the controls.
+
+Key | Action
+--- | ---
+`Space` | Toggle `✓` on a `Ready` track
+`a` | Mark matching `Ready` tracks across pages. Clear those marks if all matches are marked
+
+#### Downloads
+
+Key | Action
+--- | ---
+`1` / `2` | Choose MP3 / lossless for the next run
+`s` | Download marked tracks, including hidden ones. Requires marks
+`D` | Download everything regardless of marks or filters
+`r` | Retry all failures, including hidden ones
+`Shift+R` | Refresh saved files without downloading
+
+#### Controls
+
+Key | Action
+--- | ---
+`Tab` / `Shift+Tab` | Switch between list and controls / move to previous control
+Arrows or `h`, `j`, `k`, `l` | Navigate controls
+`Enter` / `Space` | Activate control
+`Esc` | Return focus to list
+`b` | Return to link prompt and clear selection
+`q` | Cancel active run or quit when idle
+
+## Command-line downloads
+
+Put flags after `download`. This command requires `--token` on every run, even if the UI saved `token.txt`. In Bash, run the following command, paste your [token](#authentication-token) at the prompt, and press `Enter`.
 
 ```bash
-./yamdl download \
-  --token TOKEN \
-  --link https://music.yandex.ru/album/10733135 \
-  --format mp3 \
-  --download-dir ./downloads
+read -rs -p 'Yandex Music OAuth token: ' TOKEN
+printf '\n'
 ```
 
-Available options:
+This keeps the token out of shell history. The expanded argument may appear in process listings. Run `unset TOKEN` when finished.
 
-- `--token <token>` is required. Provide your Yandex Music OAuth token.
-- `--link <url>` is required. Provide a Yandex Music track, album, artist, playlist, or chart URL. For an artist, an album that cannot be loaded after several retries is skipped with a warning on stderr, and the summary shows `Albums not loaded: N`.
-- `--proxy <url>` optionally routes all connections through an HTTP, HTTPS, or SOCKS5 proxy, for example `--proxy socks5://127.0.0.1:1080`. Supported forms are `http://[user:password@]host[:port]`, `https://[user:password@]host[:port]`, and `socks5://[user:password@]host[:port]`; an omitted port defaults to 80, 443, and 1080 respectively. An invalid value makes the command exit with code 2 before any request is sent. Note that credentials passed as a command-line argument are visible in `ps` output and your shell history. HTTPS proxies are verified against the system root CAs; proxies using a custom CA are not supported. To keep credentials out of the command line, set the proxy with `YAMDL_PROXY` or in the config file instead. When no proxy is set by any of these sources, the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables are honored.
-- `--format <mp3|flac>` selects MP3 or lossless download; MP3 is the default.
-- `--download-dir <directory>` selects the destination directory; `./downloads` is the default. `--output` is an alias kept for compatibility.
-- `--timeout <seconds>` limits the download time for each audio file. Use `0`, the default, to disable the limit.
-- `--skip-cover` skips downloading and embedding cover art. Text metadata is still written. Use `--skip-cover=false` to turn it off when it is enabled elsewhere.
-- `--config <file>` reads settings from another config file.
+**One album**
 
-`--proxy`, `--format`, `--download-dir`, `--timeout`, and `--skip-cover` are settings: they also work in the terminal UI and can come from the config file or environment variables, see [Settings](#settings). `--token` and `--link` are given on the command line only.
+```bash
+./yamdl download --token "$TOKEN" --link 'https://music.yandex.ru/album/10733135'
+```
 
-During the download, each track event is appended to stdout as it happens. A track first prints `[downloading] Artist — Track title`, then a final line such as `[done] Artist — Track title` or `[already exists] Artist — Track title`. Previous lines are never cleared or overwritten. Press `Ctrl+C` to stop scheduling remaining tracks: in-flight downloads can still finish. Press `Ctrl+C` again to force-cancel their active HTTP requests. The command then prints `Interrupted: remaining tracks stayed queued` followed by the partial summary and exits with code 130.
+**Multiple links** — repeat `--link` in order. This batch shares two download slots.
+
+```bash
+./yamdl download --token "$TOKEN" \
+  --link 'https://music.yandex.ru/album/10733135' \
+  --link 'https://music.yandex.ru/artist/170660' \
+  --concurrency 2 --format mp3 --download-dir ./downloads
+```
+
+**From a file** — use a single `--file PATH` instead of `--link`. Save `links.txt` as UTF-8 with one URL per line.
+
+```text
+https://music.yandex.ru/album/10733135
+https://music.yandex.ru/artist/170660
+```
+
+```bash
+./yamdl download --token "$TOKEN" --file links.txt
+```
+
+See [Settings](#settings) for shared flags and [JSON Lines](#json-lines) for `--json`.
+
+<details>
+<summary>Input checks, duplicates and example output</summary>
+
+- `--file` accepts LF or CRLF and ignores blank lines and surrounding whitespace. Keep lines under 64 KiB without comments, quotes or control characters. Local checks precede network requests. Errors identify physical line numbers without showing contents.
+- After one account check, YAMDL parses nonempty `--link` values and resolves sources in order. Failed or empty sources prevent the batch from starting. Errors identify `source N` for multiple links or `--file line N`.
+- Artist downloads can continue after individual albums exhaust retries. Check stderr warnings and `Albums not loaded` in the summary.
+- All sources share one queue. YAMDL skips unavailable tracks first. Among available tracks, only repeated nonempty IDs count as duplicates. Parallel downloads may finish out of order.
+
+By default, YAMDL writes progress and a summary to stdout.
 
 ```text
 [downloading] Artist — Track title
 [done] Artist — Track title
+[downloading] Artist — Another track
 [already exists] Artist — Another track
 [unavailable] Artist — Restricted track
 
@@ -89,160 +252,156 @@ Finished: 1 downloaded, 2 skipped, 0 failed
 Output: ./downloads
 ```
 
+</details>
+
+## Scripts and AI agents
+
+### JSON Lines
+
+First, [set `TOKEN` and prepare `links.txt`](#command-line-downloads).
+
+`--json` downloads files and writes one object per stdout line. The `event` string identifies each object. Keep stderr separate for warnings and diagnostics.
+
+```bash
+./yamdl download --token "$TOKEN" --file links.txt --json > events.jsonl
+```
+
+Event | When | Fields
+--- | --- | ---
+`source` | Once per URL in input order | `source_index`, `tracks` (integers). `tracks` includes skips
+`track` | Each status change | `source_index`, `index` (integers), `id`, `status` (strings), `reason` (string for skips only)
+`done` | Once at batch end | `downloaded`, `skipped`, `failed`, `albums_not_loaded` (integers), `interrupted` (boolean)
+
+Both indexes start at 1. Repeated URLs get distinct `source_index` values. Blank lines don’t count. Match updates by `index`, the track’s position across the whole batch including skips. Track events can arrive out of order. IDs can repeat, and missing or unsafe IDs become empty strings.
+
+Tracks normally emit `downloading`, then `done`, `error` or `skipped` with reason `exists`. Duplicates and unavailable tracks emit only `skipped` with `duplicate` or `unavailable`.
+
+<details>
+<summary>Example stream for the same track URL twice</summary>
+
+```jsonl
+{"event":"source","source_index":1,"tracks":1}
+{"event":"source","source_index":2,"tracks":1}
+{"event":"track","source_index":1,"index":1,"id":"101","status":"downloading"}
+{"event":"track","source_index":2,"index":2,"id":"101","status":"skipped","reason":"duplicate"}
+{"event":"track","source_index":1,"index":1,"id":"101","status":"done"}
+{"event":"done","downloaded":1,"skipped":1,"failed":0,"albums_not_loaded":0,"interrupted":false}
+```
+
+</details>
+
+### Exit codes
+
+`download` code | Meaning
+--- | ---
+`0` | Completed, possibly with failed tracks or skipped albums
+`1` | Account, source, directory preparation or JSON output failure
+`2` | Invalid arguments, settings, input file or regular file as output directory
+`130` | Interrupted before or during a batch
+
+Invalid input, failed preflight or early interruption leaves JSON stdout empty. During preparation, `Ctrl+C` cancels the request. During downloads, press once to stop scheduling and let active downloads finish, twice to cancel active requests. Unix `SIGTERM` behaves likewise. An interrupted batch prints a partial summary. In JSON, partial summaries set `interrupted` to `true` and count only final track statuses.
+
+### Check a batch in a script
+
+Check both the [exit code](#exit-codes) and the final `"event":"done"`. A missing summary means an incomplete run. `"status":"done"` completes one track.
+
+In Bash, `&&` preserves YAMDL failures. `jq -e` accepts skipped tracks and rejects missing summaries, interruptions, failed tracks and unloaded albums.
+
+```bash
+./yamdl download --token "$TOKEN" --file links.txt --json > events.jsonl &&
+  jq -e 'select(.event == "done") |
+    (.interrupted == false and .failed == 0 and .albums_not_loaded == 0)' events.jsonl
+```
+
 ## Settings
 
-Every setting can be set in four places. When a setting is set in several of them, the one higher in this list wins:
+For the UI, `download` and `config`, precedence runs from highest to lowest.
 
-1. a command-line flag, such as `--format flac`;
-2. an environment variable, such as `YAMDL_FORMAT=flac`;
-3. the config file, such as `format: flac`;
-4. the built-in default.
+**Flag → environment variable → YAML → default**
 
-The rule is the same for every setting and for both the terminal UI and `yamdl download`, and the same flags work in both. The names follow from the config key: `snake_case` in the file, `YAMDL_` plus upper case in the environment, and `--kebab-case` on the command line.
+Flag | Config key | Environment variable | Default | Accepted values
+--- | --- | --- | --- | ---
+`--format` | `format` | `YAMDL_FORMAT` | `mp3` | `mp3` or `flac`
+`--download-dir` (alias `--output`) | `download_dir` | `YAMDL_DOWNLOAD_DIR` | `./downloads` | Directory path
+`--concurrency` | `concurrency` | `YAMDL_CONCURRENCY` | `3` | Integer from 1 to 8. Use `1` for one track at a time.
+`--timeout` | `timeout` | `YAMDL_TIMEOUT` | `0` | Seconds per audio file. `0` disables the limit.
+`--skip-cover` | `skip_cover` | `YAMDL_SKIP_COVER` | `false` | `true` or `false`
+`--proxy` | `proxy` | `YAMDL_PROXY` | none | HTTP, HTTPS, or SOCKS5 URL
 
-| Setting | Config key | Environment variable | Flag | Default |
-|---|---|---|---|---|
-| Audio format, `mp3` or `flac` | `format` | `YAMDL_FORMAT` | `--format` | `mp3` |
-| Download directory | `download_dir` | `YAMDL_DOWNLOAD_DIR` | `--download-dir` (alias `--output`) | `./downloads` |
-| Download timeout for each audio file, in seconds; `0` disables it | `timeout` | `YAMDL_TIMEOUT` | `--timeout` | `0` |
-| Skip downloading and embedding cover art | `skip_cover` | `YAMDL_SKIP_COVER` | `--skip-cover` | `false` |
-| Proxy URL | `proxy` | `YAMDL_PROXY` | `--proxy` | none |
-
-The config file is `yamdl.yaml` in the working directory when it exists. Pass `--config <file>` or set `YAMDL_CONFIG` to read another file; a missing file at such an explicit path is an error. The file is YAML with one key per setting:
+YAMDL reads `./yamdl.yaml` if present. Override with `YAMDL_CONFIG` or the higher-priority `--config PATH`. Explicit paths must exist.
 
 ```yaml
 format: flac
-download_dir: /path/to/music
+download_dir: ./music
+concurrency: 2
 timeout: 180
 skip_cover: false
-proxy: socks5://user:password@127.0.0.1:1080
 ```
 
-- An unknown key is an error, so a misspelled setting is not silently ignored.
-- Boolean settings accept `true` and `false` and can be turned off by a higher source, for example `--skip-cover=false` or `YAMDL_SKIP_COVER=false` over `skip_cover: true` in the file.
-- An empty value in the file or the environment counts as not set. An empty `--proxy=` turns off a proxy set in the file or the environment.
-- An invalid value stops the command with exit code 2 and names where it came from, for example ``invalid YAMDL_FORMAT value: must be mp3 or flac`` or ``invalid timeout value in ./yamdl.yaml: must be a whole number of seconds``.
+Save as `yamdl.yaml` and inspect values and sources offline without signing in.
 
-`yamdl config` prints the effective settings and where each value comes from, without contacting Yandex Music. It accepts the same flags, so you can check what a command would use. The proxy password is masked:
+```bash
+YAMDL_TIMEOUT=45 ./yamdl config --skip-cover
+```
 
 ```text
-$ YAMDL_TIMEOUT=45 ./yamdl config --skip-cover
 Config file: ./yamdl.yaml (default)
 
-format        flac                              config ./yamdl.yaml
-download_dir  /path/to/music                    config ./yamdl.yaml
-timeout       45                                env YAMDL_TIMEOUT
-skip_cover    true                              flag --skip-cover
-proxy         socks5://user:***@127.0.0.1:1080  config ./yamdl.yaml
+format        flac     config ./yamdl.yaml
+download_dir  ./music  config ./yamdl.yaml
+concurrency   2        config ./yamdl.yaml
+timeout       45       env YAMDL_TIMEOUT
+skip_cover    true     flag --skip-cover
+proxy         none     default
 ```
 
-## Authentication Token
+Unknown keys or invalid values cause errors. Empty YAML or environment settings count as unset. Use `--skip-cover=false` to override `true`.
 
-An OAuth token is required for accessing certain tracks and playlists.
+### Proxy
 
-🔐 Without a token, you will be able to download only 30 seconds of each track.
+Use `--proxy socks5://127.0.0.1:1080` or `YAMDL_PROXY`. Default ports are HTTP 80, HTTPS 443 and SOCKS5 1080. HTTPS uses system roots without a custom CA option.
 
-You can obtain a Yandex Music OAuth token using **[yandex-oauth-token](https://github.com/Stmol/yandex-oauth-token)**, a local helper that signs you in via QR and exchanges the session into a Music token. Run it on your machine, then paste the token into this app.
+Authenticated URLs require both username and password. Prefer private YAML or environment variables to avoid shell history. `yamdl config` masks the password.
 
-For alternative ways to get a token, see the [yandex-music API documentation](https://yandex-music.readthedocs.io/en/main/token.html).
+`--proxy=` clears YAML and `YAMDL_PROXY` overrides. Standard `HTTP_PROXY` and `HTTPS_PROXY` still apply without an explicit proxy.
 
-## Usage Guide
+## Privacy
 
-### 1. Token Authentication
+The UI and `download` contact Yandex Music to validate your account and fetch metadata, audio and cover art. `yamdl config` works offline.
 
--   On the first launch, you'll be prompted to enter your [authentication token](#authentication-token)
--   You may proceed without a token by pressing `Enter`, but this may result in errors while downloading
+If you save your token in the UI, YAMDL stores it in plain text in `token.txt`. Keep tokens out of chats, logs, screenshots and version control.
 
-![token input](assets/img_insert_token.png)
+The UI and `download` normally reset `dl_logs.txt` in the working directory. Logs can include track IDs, titles, URLs, paths and request details. With nonempty `DEBUG`, the UI also writes message types to `debug.log`.
 
-### 2. Token Persistence
-
--   After entering the token, you'll have the option to save it to `token.txt` in the application directory
--   This eliminates the need to re-enter the token on subsequent launches
-
-![save token](assets/img_save_token.png)
-
-### 3. Copy Track Link
-
--   Navigate to the Yandex Music web interface and select `Share` -> `Copy link` for any track, album, artist, or playlist
--   Artist pages such as `https://music.yandex.ru/artist/170660` download the artist's own albums and singles (not compilation appearances). An album that cannot be loaded after several retries is skipped, and the download screen lists it in red above the track list
--   Chart pages such as `https://music.yandex.ru/chart` and `https://music.yandex.ru/chart/world` can also be pasted directly
--   This will copy the URL to your clipboard
-
-<div align="center">
- <img src="assets/img_copy_link.png" title="copy link" alt="copy link" width="350" />
-</div>
-
-### 4. Paste Link
-
--   Press `<Ctrl+V>`/`<Cmd+V>` to paste the link into the application
-
-![paste link](assets/img_paste_link.png)
-
-### 5. Download Preparation
-
--   Upon valid URL input, the next screen displays a track listing with status indicators
--   Use the action bar to choose a format for all tracks and run actions from one place
--   Press `<Tab>` to move between the track list and controls; use arrow keys or `<H>`/`<J>`/`<K>`/`<L>` to move inside controls, `<Esc>` or `<Tab>` to return to the track list, and `<Enter>`/`<Space>` to select the focused control; press uppercase `<D>` to start `Download all` directly
--   Press `<1>` or `<2>` to select MP3 or FLAC, `<b>` to go back, `<q>` to quit or cancel an active download, and `<?>` to toggle expanded command help
--   Format selection applies to the whole current queue; individual tracks still fall back to MP3 when lossless is unavailable
--   Depending on the source returned by Yandex Music, a lossless track may be saved as either `FLAC` or `M4A`
--   Supported source URLs include tracks, albums, artists, playlists, and Yandex Music charts
--   If FLAC is unavailable or cannot be downloaded, the app automatically falls back to the best available MP3
--   Downloads are saved to `./downloads` in the application's working directory, or to the download directory from the [settings](#settings)
--   Track status indicators:
-
-```
-    Ready - Track is queued for download
-    ● Downloading... - Download in progress
-    Error - Download failed
-    Already Exists - File exists in target directory
-    Duplicate - Duplicate track in current playlist
-    Not Available - Track unavailable (likely due to licensing restrictions)
-    ✓ MP3 - Download completed as MP3, including MP3 fallback from FLAC mode
-    ✓ FLAC - Download completed as lossless FLAC
-    ✓ M4A - Download completed as lossless M4A
-```
-
-![tracks list](assets/img_ready_to_download.png)
-
-### 6. Download Process
-
--   Press uppercase `<D>` to start `Download all` directly, or focus it in the action bar and press `<Enter>` or `<Space>`
--   The download process will start
--   Track statuses update in real-time
--   Completed tracks show the actual saved format in the status column, for example `✓ FLAC`, `✓ M4A`, or `✓ MP3`
--   If you stop an active queue, interrupted tracks are returned to `Ready` so you can restart the download cleanly
--   If needed, you can relaunch the app with `--timeout <seconds>` to limit how long a single file download may take
--   By default, each MP3, FLAC, or M4A file is tagged with title, artist, album metadata, and Yandex track URL/source metadata. Cover art is optional: when available it is embedded during tagging and the temporary cover file is removed after download
--   MP3 and FLAC of that format are published only after tags are written successfully. If tagging fails, that format is not left in the download folder; in lossless mode a FLAC tagging failure still falls back to MP3
--   M4A tagging covers native MP4/M4A containers only. The downloader creates the required M4A metadata structure even when Yandex Music returns a valid file without initial tags; damaged M4A files are not repaired. M4A is published even when optional metadata writing fails—the CLI logs a warning and the audio file is still saved
--   If cover downloads are slow or expensive, relaunch with `--skip-cover=true`; text tags will still be written
-
-![downloading](assets/img_download_in_progress.png)
-
-### 7. Completion
-
--   The progress bar fills completely upon download completion
--   Downloaded tracks are available in the `./downloads` directory, or in the download directory from the [settings](#settings)
--   A track is marked as completed after the audio file is saved. For MP3 and FLAC of that format, tagging must succeed before the file appears in the destination directory; in lossless mode a FLAC tagging failure still falls back to MP3. For M4A, metadata is best-effort and tagging failures do not block delivery. Cover download failures are ignored so they do not block the track
-
-![download complete](assets/img_download_complete.png)
+Before sharing logs or screenshots, remove personal data and secrets, including proxy credentials. [Report vulnerabilities privately](SECURITY.md) without credentials or private media.
 
 ## Troubleshooting
 
--   If the app reports `TERM=xterm`, run `export TERM=xterm-256color` and start it again; plain `xterm` cannot reliably render the colors, selected row, and focused controls
--   If downloads fail, you can retry by focusing `Download all` after the process completes
--   For persistent errors, try using your personal [authentication token](#authentication-token)
--   In lossless mode, a completed `✓ MP3` status means the app successfully used the MP3 fallback for that track
--   A completed `✓ M4A` status means Yandex Music returned the lossless track in an M4A container
--   You are welcome to open an issue or send a PR
+Symptom | What to check
+--- | ---
+UI rejects `TERM=xterm` | Run `export TERM=xterm-256color` in a compatible terminal and restart YAMDL.
+`--token is required` | Only the UI reads `token.txt`. Pass `--token "$TOKEN"` to `download`.
+`s` does nothing | Apply filters with `Enter`, focus the list and mark a `Ready` track.
+Deleted file shows `Already Exists` | Once idle, press `Shift+R`, mark the track and press `s`.
+Exit 0 with missing files | Check `failed`, `albums_not_loaded` and `skipped` reasons in [JSON Lines](#json-lines).
+
+## Development
+
+Build or run from the repository root.
+
+```bash
+go build -o yamdl ./cmd/yamdl
+./yamdl --version
+go run ./cmd/yamdl
+```
+
+Local builds report `dev`. Run `go test ./...` for tests or `bash scripts/verify.sh` for full verification. See [Testing](docs/testing.md), [Architecture](docs/architecture.md), and [Contributing](CONTRIBUTING.md).
 
 ## Acknowledgments
 
--   [MarshalX/yandex-music-api](https://github.com/MarshalX/yandex-music-api) - Yandex Music API implementation
--   [llistochek/yandex-music-downloader](https://github.com/llistochek/yandex-music-downloader) - Yandex Music download utility
+- [MarshalX/yandex-music-api](https://github.com/MarshalX/yandex-music-api) - Yandex Music API implementation
+- [llistochek/yandex-music-downloader](https://github.com/llistochek/yandex-music-downloader) - Yandex Music download utility
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE).
+[MIT License](LICENSE)

@@ -7,15 +7,19 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 	"ya-music/internal/batch"
 	"ya-music/source"
 	"ya-music/utils"
+	"ya-music/ya"
 	"ya-music/ya/model"
 )
 
@@ -93,7 +97,7 @@ func TestConsumeDownloadEventsWritesEventsAsTheyArrive(t *testing.T) {
 	close(events)
 
 	var stdout bytes.Buffer
-	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, nil, nil, nil, nil, nil)
+	summary, interrupted := consumeDownloadEventsWithFlush(&downloadOutput{human: &stdout}, events, nil, nil, nil, nil, nil)
 
 	if interrupted {
 		t.Fatal("expected interrupted = false")
@@ -127,7 +131,7 @@ func TestConsumeDownloadEventsDrainsAllEventsWithoutInterrupt(t *testing.T) {
 
 	var stdout bytes.Buffer
 	cancelCalled := false
-	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, make(chan struct{}), nil, func() {
+	summary, interrupted := consumeDownloadEventsWithFlush(&downloadOutput{human: &stdout}, events, make(chan struct{}), nil, func() {
 		cancelCalled = true
 	}, nil, nil)
 
@@ -162,7 +166,7 @@ func TestConsumeDownloadEventsCallsCancelAndDrainsOnInterrupt(t *testing.T) {
 
 	var stdout bytes.Buffer
 	cancelCalled := false
-	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, interrupt, nil, func() {
+	summary, interrupted := consumeDownloadEventsWithFlush(&downloadOutput{human: &stdout}, events, interrupt, nil, func() {
 		cancelCalled = true
 	}, nil, nil)
 
@@ -202,13 +206,13 @@ func TestDownloadPreflightInterruptCancelsWaitsAndPrintsOnlyCancellation(t *test
 				cancelled: make(chan struct{}),
 				returned:  make(chan struct{}),
 			}
-			results := startDownloadPreflight(client, tt.link)
+			firstInterrupt := make(chan struct{})
+			results := startDownloadPreflight(client, downloadOptions{links: []downloadLink{{url: tt.link}}}, firstInterrupt)
 			if got := cap(results); got != 1 {
 				t.Fatalf("preflight result channel capacity = %d, want 1", got)
 			}
 			waitForSignalStage(t, client.started, tt.blockOn+" start")
 
-			firstInterrupt := make(chan struct{})
 			close(firstInterrupt)
 			var stdout bytes.Buffer
 			_, interrupted := awaitDownloadPreflight(&stdout, results, firstInterrupt, func() {
@@ -238,7 +242,7 @@ func TestConsumeDownloadEventsGracefulInterruptDrainsStartedDownload(t *testing.
 
 	go func() {
 		summary, interrupted := consumeDownloadEventsWithFlush(
-			&stdout,
+			&downloadOutput{human: &stdout},
 			events,
 			firstInterrupt,
 			forceInterrupt,
@@ -282,7 +286,7 @@ func TestConsumeDownloadEventsForceInterruptCancelsOnlyInFlightRequests(t *testi
 
 	go func() {
 		summary, interrupted := consumeDownloadEventsWithFlush(
-			&bytes.Buffer{},
+			&downloadOutput{human: &bytes.Buffer{}},
 			events,
 			firstInterrupt,
 			forceInterrupt,
@@ -338,7 +342,7 @@ func TestConsumeDownloadEventsFlushesReceivedRouterSignalsBeforeReturning(t *tes
 
 	go func() {
 		summary, interrupted := consumeDownloadEventsWithFlush(
-			&bytes.Buffer{},
+			&downloadOutput{human: &bytes.Buffer{}},
 			events,
 			interrupts.first,
 			interrupts.force,
@@ -376,7 +380,7 @@ func TestConsumeDownloadEventsPreservesSummaryWhileDrainingAfterInterrupt(t *tes
 
 	var stdout bytes.Buffer
 	summary, interrupted := consumeDownloadEventsWithFlush(
-		&stdout,
+		&downloadOutput{human: &stdout},
 		events,
 		firstInterrupt,
 		nil,
@@ -468,27 +472,15 @@ func assertConsumeResultPending(t *testing.T, results <-chan consumeResult) {
 	}
 }
 
-func TestDownloadPreflightKeepsSkippedArtistAlbums(t *testing.T) {
-	result := runDownloadPreflight(&artistPreflightClient{}, "https://music.yandex.ru/artist/170660")
-
-	if result.err != nil {
-		t.Fatalf("unexpected error: %v", result.err)
-	}
-	if len(result.tracks) != 1 {
-		t.Fatalf("tracks = %d, want 1", len(result.tracks))
-	}
-	if len(result.skippedAlbums) != 1 || result.skippedAlbums[0].ID != "2" {
-		t.Fatalf("skipped albums = %+v, want album 2", result.skippedAlbums)
-	}
-}
-
 func TestReportSkippedAlbumsEscapesTitlesIDsAndErrors(t *testing.T) {
 	var stderr bytes.Buffer
-	reportSkippedAlbums(&stderr, []source.SkippedAlbum{
+	for _, album := range []source.SkippedAlbum{
 		{ID: "2", Title: "SOS\x1b[2J", Err: errors.New("HTTP 503")},
 		{ID: "3", Err: errors.New("HTTP 429")},
 		{ID: "4\x1b[2J", Err: errors.New("album 4\x1b[2J not found")},
-	})
+	} {
+		reportSkippedAlbum(&stderr, album)
+	}
 
 	want := "Warning: album \"SOS\\x1b[2J\" could not be loaded and was skipped: HTTP 503\n" +
 		"Warning: album #3 could not be loaded and was skipped: HTTP 429\n" +
@@ -519,4 +511,218 @@ func (*artistPreflightClient) ArtistDirectAlbums(string) ([]model.Album, error) 
 		{ID: "1", Title: "Arrival"},
 		{ID: "2", Title: "SOS"},
 	}, nil
+}
+
+type multiLinkClient struct {
+	artistPreflightClient
+	checks    int
+	albums    []string
+	interrupt chan struct{}
+	mu        sync.Mutex
+	downloads []string
+}
+
+func (c *multiLinkClient) AccountStatus() (*model.Account, error) {
+	c.checks++
+	return c.preflightClientStub.AccountStatus()
+}
+
+func (c *multiLinkClient) Cancel() {}
+
+func (c *multiLinkClient) AlbumWithTracks(id string) (*model.Album, error) {
+	if id == "1" || id == "2" {
+		return c.artistPreflightClient.AlbumWithTracks(id)
+	}
+	c.albums = append(c.albums, id)
+	a := model.Track{ID: "10", Title: "Same", Available: true}
+	b := model.Track{ID: "20", Title: "Other", Available: true}
+	switch id {
+	case "3":
+		return &model.Album{Volumes: [][]model.Track{{a, b}}}, nil
+	case "4":
+		if c.interrupt != nil {
+			close(c.interrupt)
+		}
+		a.ID = "30"
+		return &model.Album{Volumes: [][]model.Track{{b, a}}}, nil
+	case "5":
+		return nil, errors.New("GET https://example.invalid/?access_token=TOKEN")
+	default:
+		return &model.Album{}, nil
+	}
+}
+
+func (c *multiLinkClient) DownloadTrackWithOptions(track model.Track, _ string, options ya.DownloadOptions) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.downloads = append(c.downloads, track.ID.String()+options.FilenameSuffix)
+	return "", nil
+}
+
+func TestSafePreflightErrorPreservesDNSAndRedactsSecrets(t *testing.T) {
+	const dns = "failed to send request: dial tcp: lookup api.music.yandex.net: no such host"
+	for _, tt := range []struct {
+		message string
+		want    string
+	}{
+		{dns, dns},
+		{"GET Music.Yandex.ru/album/3?sign=SECRET", "request failed"},
+		{"music.yandex.kz?sign=SECRET", "request failed"},
+		{"invalid token TOKEN", "request failed"},
+		{"Authorization: OAuth SECRET", "request failed"},
+	} {
+		if got := safePreflightError(errors.New(tt.message), "TOKEN").Error(); got != tt.want {
+			t.Errorf("safePreflightError(%q) = %q, want %q", tt.message, got, tt.want)
+		}
+	}
+}
+
+func TestDownloadMultipleLinks(t *testing.T) {
+	t.Run("flags", func(t *testing.T) {
+		checkMultipleLinks(t, "--link", " music.yandex.ru/album/3 ", "--link=music.yandex.ru/album/4")
+	})
+	t.Run("file", func(t *testing.T) {
+		path := writeInputFile(t, "links.txt", "\uFEFF music.yandex.ru/album/3 \r\n\t\n\n music.yandex.ru/album/4\t")
+		checkMultipleLinks(t, "--file", path)
+	})
+}
+
+func checkMultipleLinks(t *testing.T, args ...string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	parsed := parseDownloadOptions(append([]string{"--token", "TOKEN", "--download-dir", t.TempDir()}, args...), &stderr)
+	if !parsed.proceed {
+		t.Fatal(stderr.String())
+	}
+	client := &multiLinkClient{}
+	code := runDownloadWithClient(parsed.options, client, nil, interruptSignals{}, &stdout, &stderr)
+	if code != 0 || stderr.Len() != 0 || client.checks != 1 || !slices.Equal(client.albums, []string{"3", "4"}) {
+		t.Fatalf("exit %d, stderr %q, checks %d, albums %v", code, stderr.String(), client.checks, client.albums)
+	}
+	slices.Sort(client.downloads)
+	if !slices.Equal(client.downloads, []string{"10[10]", "20", "30[30]"}) {
+		t.Fatalf("downloads = %v", client.downloads)
+	}
+	out := stdout.String()
+	if strings.Count(out, "Finished:") != 1 || !strings.Contains(out, "Finished: 3 downloaded, 1 skipped, 0 failed") || !strings.Contains(out, "[duplicate]") {
+		t.Fatal(out)
+	}
+}
+
+func TestDownloadFileReportsPhysicalLineOnResolutionFailure(t *testing.T) {
+	path := writeInputFile(t, "links.txt", "\nmusic.yandex.ru/album/3\r\n \nmusic.yandex.ru/album/5?sign=TOKEN\nmusic.yandex.ru/album/4")
+	var stdout, stderr bytes.Buffer
+	parsed := parseDownloadOptions([]string{"--token", "TOKEN", "--file=" + path}, &stderr)
+	if !parsed.proceed {
+		t.Fatal(stderr.String())
+	}
+	client := &multiLinkClient{}
+	code := runDownloadWithClient(parsed.options, client, nil, interruptSignals{}, &stdout, &stderr)
+	if code != 1 || stdout.Len() != 0 || stderr.String() != "failed to resolve source at --file line 4: request failed\n" ||
+		!slices.Equal(client.albums, []string{"3", "5"}) || len(client.downloads) != 0 {
+		t.Fatalf("exit %d, stdout %q, stderr %q, albums %v, downloads %v", code, stdout.String(), stderr.String(), client.albums, client.downloads)
+	}
+}
+
+func TestDownloadStopsAtSecondSource(t *testing.T) {
+	for _, tt := range []struct {
+		id   string
+		code int
+		want string
+	}{
+		{"4", 130, "Interrupted: preflight cancelled (source 2)"},
+		{"5", 1, "failed to resolve source 2: request failed"},
+		{"6", 1, "failed to resolve source 2: no tracks found"},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			client := &multiLinkClient{interrupt: make(chan struct{})}
+			options := downloadOptions{links: []downloadLink{
+				{url: "music.yandex.ru/album/3"},
+				{url: "music.yandex.ru/album/" + tt.id + "?token=TOKEN"},
+				{url: "music.yandex.ru/album/7"},
+			}}
+			var stdout, stderr bytes.Buffer
+			code := runDownloadWithClient(options, client, nil, interruptSignals{first: client.interrupt}, &stdout, &stderr)
+			got, other := stderr.String(), stdout.String()
+			if tt.code == 130 {
+				got, other = other, got
+			}
+			if code != tt.code || got != tt.want+"\n" || other != "" || !slices.Equal(client.albums, []string{"3", tt.id}) || len(client.downloads) != 0 {
+				t.Fatalf("exit %d, stdout %q, stderr %q, albums %v, downloads %v", code, stdout.String(), stderr.String(), client.albums, client.downloads)
+			}
+		})
+	}
+}
+
+func TestDownloadPartialDiscographyAndRepeatedAlbum(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	client := &multiLinkClient{}
+	options := downloadOptions{links: []downloadLink{{url: "music.yandex.ru/artist/1"}, {url: "music.yandex.ru/album/3"}, {url: "music.yandex.ru/album/3"}}}
+	options.settings.DownloadDir = t.TempDir()
+	code := runDownloadWithClient(options, client, nil, interruptSignals{}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), "Finished: 2 downloaded, 3 skipped, 0 failed\nAlbums not loaded: 1\n") ||
+		stderr.String() != "Source 1: Warning: album \"SOS\" could not be loaded and was skipped: HTTP 404\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestDownloadSingleArtistKeepsOriginalOutput(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	options := downloadOptions{links: []downloadLink{{url: "music.yandex.ru/artist/1"}}}
+	options.settings.DownloadDir = t.TempDir()
+	code := runDownloadWithClient(options, &multiLinkClient{}, nil, interruptSignals{}, &stdout, &stderr)
+	want := "[downloading] Dancing Queen\n[done] Dancing Queen\n\n" +
+		"Finished: 1 downloaded, 0 skipped, 0 failed\nAlbums not loaded: 1\nOutput: " + options.settings.DownloadDir + "\n"
+	if code != 0 || stdout.String() != want ||
+		stderr.String() != "Warning: album \"SOS\" could not be loaded and was skipped: HTTP 404\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+type gatedDownloadClient struct {
+	multiLinkClient
+	started chan string
+	release chan struct{}
+}
+
+func (c *gatedDownloadClient) DownloadTrackWithOptions(track model.Track, _ string, _ ya.DownloadOptions) (string, error) {
+	c.started <- track.ID.String()
+	<-c.release
+	return "", nil
+}
+
+func TestDownloadConcurrency(t *testing.T) {
+	for _, limit := range []int{1, 2} {
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var stdout, stderr bytes.Buffer
+				parsed := parseDownloadOptions([]string{
+					"--token", "TOKEN", "--download-dir", t.TempDir(),
+					"--link", "music.yandex.ru/album/3", "--link", "music.yandex.ru/album/4",
+					"--concurrency", strconv.Itoa(limit),
+				}, &stderr)
+				if !parsed.proceed {
+					t.Fatal(stderr.String())
+				}
+				client := &gatedDownloadClient{started: make(chan string, 4), release: make(chan struct{})}
+				done := make(chan int, 1)
+				go func() {
+					done <- runDownloadWithClient(parsed.options, client, nil, interruptSignals{}, &stdout, &stderr)
+				}()
+				// Each release lets one download finish. The two albums share one track.
+				for released := 0; released < 3; released++ {
+					synctest.Wait()
+					if active, want := len(client.started)-released, min(3-released, limit); active != want {
+						t.Errorf("active downloads = %d, want %d", active, want)
+						break
+					}
+					client.release <- struct{}{}
+				}
+				close(client.release)
+				if code := <-done; code != 0 || len(client.started) != 3 {
+					t.Fatalf("exit %d, starts %d, stderr %q", code, len(client.started), stderr.String())
+				}
+			})
+		})
+	}
 }

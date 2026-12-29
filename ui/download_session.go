@@ -1,11 +1,13 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"sync"
+	"ya-music/internal/batch"
 	"ya-music/utils"
 	"ya-music/ya"
 	"ya-music/ya/model"
@@ -53,11 +55,15 @@ func NewDownloadSession(
 		logger:      logger,
 		options:     options,
 		outputDir:   outputDir,
-		concurrency: maxConcurrentDownloads,
+		concurrency: batch.DefaultConcurrency,
 	}
 }
 
 func (s *DownloadSession) Run(progress []TrackProgress) <-chan DownloadSessionEvent {
+	return s.run(context.Background(), progress)
+}
+
+func (s *DownloadSession) run(ctx context.Context, progress []TrackProgress) <-chan DownloadSessionEvent {
 	events := make(chan DownloadSessionEvent)
 	work := append([]TrackProgress(nil), progress...)
 
@@ -71,7 +77,11 @@ func (s *DownloadSession) Run(progress []TrackProgress) <-chan DownloadSessionEv
 
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, s.concurrency)
+	schedule:
 		for _, item := range work {
+			if ctx.Err() != nil {
+				break
+			}
 			if reason, shouldSkip := skipDownloadReason(item.status); shouldSkip {
 				s.logger.LogTrack(slog.LevelInfo, utils.NewTrackLogContext(*item.track), "skipped",
 					"stage", "queue",
@@ -80,9 +90,24 @@ func (s *DownloadSession) Run(progress []TrackProgress) <-chan DownloadSessionEv
 				continue
 			}
 
-			item := item
-			wg.Add(1)
-			go s.runTrack(item, &wg, sem, events)
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				break schedule
+			}
+			// Announce starts in queue order before handing work to parallel workers.
+			item.status = TrackStatusDownloading
+			select {
+			case events <- DownloadSessionEvent{Progress: item}:
+			case <-ctx.Done():
+				break schedule
+			}
+			wg.Go(func() {
+				defer func() { <-sem }()
+				if ctx.Err() == nil {
+					s.runTrack(item, events)
+				}
+			})
 		}
 
 		wg.Wait()
@@ -92,13 +117,7 @@ func (s *DownloadSession) Run(progress []TrackProgress) <-chan DownloadSessionEv
 	return events
 }
 
-func (s *DownloadSession) runTrack(
-	item TrackProgress,
-	wg *sync.WaitGroup,
-	sem chan struct{},
-	events chan<- DownloadSessionEvent,
-) {
-	defer wg.Done()
+func (s *DownloadSession) runTrack(item TrackProgress, events chan<- DownloadSessionEvent) {
 	trackCtx := utils.NewTrackLogContext(*item.track)
 
 	defer func() {
@@ -114,14 +133,9 @@ func (s *DownloadSession) runTrack(
 		}
 	}()
 
-	sem <- struct{}{}
-	defer func() { <-sem }()
-
-	item.status = TrackStatusDownloading
 	s.logger.LogTrack(slog.LevelInfo, trackCtx, "worker started",
 		"stage", "download_track",
 	)
-	events <- DownloadSessionEvent{Progress: item}
 
 	filePath, err := s.client.DownloadTrackWithOptions(*item.track, s.outputDir, s.options)
 	if err != nil {
