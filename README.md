@@ -86,6 +86,7 @@ Available options:
 
 - `--token <token>` is required. Provide your Yandex Music OAuth token.
 - `--link <url>` provides a Yandex Music track, album, artist, playlist, or chart URL. For an artist, an album that cannot be loaded after several retries is skipped with a warning on stderr, and the summary shows `Albums not loaded: N`.
+- `--json` streams [JSON Lines](#json-lines) for all input sources.
 - `--file <path>` reads the same URLs from a UTF-8 file with LF or CRLF line endings. YAMDL trims surrounding whitespace and ignores blank lines.
 - `--proxy <url>` optionally routes all connections through an HTTP, HTTPS, or SOCKS5 proxy, for example `--proxy socks5://127.0.0.1:1080`. Supported forms are `http://[user:password@]host[:port]`, `https://[user:password@]host[:port]`, and `socks5://[user:password@]host[:port]`; an omitted port defaults to 80, 443, and 1080 respectively. An invalid value makes the command exit with code 2 before any request is sent. Note that credentials passed as a command-line argument are visible in `ps` output and your shell history. HTTPS proxies are verified against the system root CAs; proxies using a custom CA are not supported. To keep credentials out of the command line, set the proxy with `YAMDL_PROXY` or in the config file instead. When no proxy is set by any of these sources, the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables are honored.
 - `--format <mp3|flac>` selects MP3 or lossless download; MP3 is the default.
@@ -95,9 +96,9 @@ Available options:
 - `--skip-cover` skips downloading and embedding cover art. Text metadata is still written. Use `--skip-cover=false` to turn it off when it is enabled elsewhere.
 - `--config <file>` reads settings from another config file.
 
-`--proxy`, `--format`, `--download-dir`, `--concurrency`, `--timeout`, and `--skip-cover` are settings: they also work in the terminal UI and can come from the config file or environment variables, see [Settings](#settings). `--token`, `--link`, and `--file` are given on the command line only.
+`--proxy`, `--format`, `--download-dir`, `--concurrency`, `--timeout`, and `--skip-cover` are settings: they also work in the terminal UI and can come from the config file or environment variables, see [Settings](#settings). `--token`, `--link`, `--file`, and `--json` are given on the command line only.
 
-During the download, each track event is appended to stdout as it happens. A track first prints `[downloading] Artist — Track title`, then a final line such as `[done] Artist — Track title` or `[already exists] Artist — Track title`. Previous lines are never cleared or overwritten. Press `Ctrl+C` to stop scheduling remaining tracks: in-flight downloads can still finish. Press `Ctrl+C` again to force-cancel their active HTTP requests. The command then prints `Interrupted: remaining tracks stayed queued` followed by the partial summary and exits with code 130.
+By default, each track event is appended to stdout as it happens. A track first prints `[downloading] Artist — Track title`, then a final line such as `[done] Artist — Track title` or `[already exists] Artist — Track title`. Previous lines are never cleared or overwritten. Press `Ctrl+C` to stop scheduling remaining tracks: in-flight downloads can still finish. Press `Ctrl+C` again to force-cancel their active HTTP requests. The command then prints `Interrupted: remaining tracks stayed queued` followed by the partial summary and exits with code 130.
 
 ```text
 [downloading] Artist — Track title
@@ -108,6 +109,31 @@ During the download, each track event is appended to stdout as it happens. A tra
 Finished: 1 downloaded, 2 skipped, 0 failed
 Output: ./downloads
 ```
+
+### JSON Lines
+
+Use `yamdl download --json --token TOKEN --link URL` to read one JSON object per line from stdout as events arrive. Diagnostics and warnings go to stderr. The string field `event` identifies the object.
+
+| Event | Fields |
+| --- | --- |
+| `source` | `source_index` (integer, starting at 1) and `tracks` (integer count including skips) |
+| `track` | `source_index` and `index` (1-based integers), `id` (string, empty if missing or unsafe), `status` (string) and, for skips only, `reason` (string) |
+| `done` | `downloaded`, `skipped`, `failed` and `albums_not_loaded` (integer counts), `interrupted` (boolean) |
+
+Repeat `--link` or use `--file links.txt` to process multiple URLs. The stream starts with one `source` event per URL in input order. Repeated URLs get distinct `source_index` values. Blank lines in a file do not count.
+
+Match track events by `index` because downloads can finish out of order. The index counts across the whole batch, including skipped tracks. For example, if two sources contain [A, B] and [B, C], the second B has `source_index` 2, `index` 3 and reason `duplicate`.
+
+A track normally emits `downloading` followed by `done`, `skipped` (reason `exists`) or `error`. A `duplicate` or `unavailable` track emits only `skipped` with that reason.
+
+```jsonl
+{"event":"source","source_index":1,"tracks":1}
+{"event":"track","source_index":1,"index":1,"id":"101","status":"downloading"}
+{"event":"track","source_index":1,"index":1,"id":"101","status":"done"}
+{"event":"done","downloaded":1,"skipped":0,"failed":0,"albums_not_loaded":0,"interrupted":false}
+```
+
+Invalid arguments (exit 2), source preparation failures (exit 1) and interruptions before the batch starts (exit 130) leave stdout empty. Once the batch starts, a single `done` event counts only tracks with a final status. A completed batch exits with 0 even if individual tracks failed. An interrupted batch reports `"interrupted":true` and exits with 130.
 
 ## Settings
 

@@ -14,6 +14,18 @@ type interruptSignals struct {
 	stop  func()
 }
 
+func (s interruptSignals) interrupted() bool {
+	if s.flush != nil {
+		s.flush()
+	}
+	select {
+	case <-s.first:
+		return true
+	default:
+		return false
+	}
+}
+
 type interruptSignalCommand struct {
 	stop bool
 	done chan struct{}

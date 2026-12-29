@@ -85,8 +85,12 @@ func runDownloadWithClient(
 	stdout, stderr io.Writer,
 ) int {
 	settings := options.settings
+	output := downloadOutput{human: stdout}
+	if options.json {
+		output = newJSONDownloadOutput(stdout, stderr, options.token)
+	}
 	preflight, interrupted := awaitDownloadPreflight(
-		stdout,
+		output.human,
 		startDownloadPreflight(client, options, interrupts.first),
 		interrupts.first,
 		client.Cancel,
@@ -113,6 +117,11 @@ func runDownloadWithClient(
 			} else if len(options.links) > 1 {
 				fmt.Fprintf(stderr, "Source %d: ", i+1)
 			}
+			if options.json {
+				fmt.Fprintln(stderr, "Warning: an album could not be loaded and was skipped")
+				downloadLogger.Error("album skipped", "source_index", i+1)
+				continue
+			}
 			album.Err = safePreflightError(album.Err, options.token)
 			reportSkippedAlbum(stderr, album)
 			downloadLogger.Error("album skipped", "source_index", i+1, "album_id", album.ID, "title", album.Title, "error", album.Err)
@@ -121,6 +130,17 @@ func runDownloadWithClient(
 
 	if err := utils.EnsureOutputDir(settings.DownloadDir); err != nil {
 		return handleOutputDirError(stderr, err, settings.Label("download_dir"))
+	}
+
+	if options.json {
+		if interrupts.interrupted() {
+			fmt.Fprintln(stderr, "Interrupted: preflight cancelled")
+			return 130
+		}
+		if err := output.sources(preflight.sources); err != nil {
+			fmt.Fprintln(stderr, "failed to write JSON output")
+			return 1
+		}
 	}
 
 	downloadLogger.Info("batch download started",
@@ -133,9 +153,14 @@ func runDownloadWithClient(
 
 	batchContext, cancelBatch := context.WithCancel(context.Background())
 	defer cancelBatch()
+	// Once source events are visible, finish the stream even if a signal
+	// arrived while writing them. Stop scheduling before workers can start.
+	if options.json && interrupts.interrupted() {
+		cancelBatch()
+	}
 
 	summary, interrupted := consumeDownloadEventsWithFlush(
-		stdout,
+		&output,
 		batch.Run(batch.Config{
 			Client:      client,
 			Tracks:      tracks,
@@ -154,15 +179,10 @@ func runDownloadWithClient(
 		interrupts.flush,
 	)
 
-	fmt.Fprintf(stdout, "\nFinished: %d downloaded, %d skipped, %d failed\n",
-		summary.downloaded,
-		summary.skipped,
-		summary.failed,
-	)
-	if skippedAlbums > 0 {
-		fmt.Fprintf(stdout, "Albums not loaded: %d\n", skippedAlbums)
+	err := output.done(summary, skippedAlbums, interrupted, settings.DownloadDir)
+	if err != nil {
+		fmt.Fprintln(stderr, "failed to write JSON output")
 	}
-	fmt.Fprintf(stdout, "Output: %s\n", settings.DownloadDir)
 	downloadLogger.Info("batch download finished",
 		"downloaded", summary.downloaded,
 		"skipped", summary.skipped,
@@ -172,6 +192,9 @@ func runDownloadWithClient(
 	)
 	if interrupted {
 		return 130
+	}
+	if err != nil {
+		return 1
 	}
 	return 0
 }
@@ -219,7 +242,7 @@ func runDownloadPreflight(client downloadPreflightClient, options downloadOption
 		if err == nil {
 			err = errors.New("account has no user ID")
 		}
-		return downloadPreflightResult{err: fmt.Errorf("failed to validate token: %w", safePreflightError(err, options.token))}
+		return downloadPreflightResult{err: fmt.Errorf("failed to validate token: %w", options.preflightError(err))}
 	}
 
 	var preflight downloadPreflightResult
@@ -240,7 +263,7 @@ func runDownloadPreflight(client downloadPreflightClient, options downloadOption
 		}
 		result, err := source.Resolve(client, link.url)
 		if err != nil {
-			preflight.err = fmt.Errorf("failed to resolve %s: %w", label, safePreflightError(err, options.token))
+			preflight.err = fmt.Errorf("failed to resolve %s: %w", label, options.preflightError(err))
 			return preflight
 		}
 		if len(result.Tracks) == 0 {
@@ -250,6 +273,13 @@ func runDownloadPreflight(client downloadPreflightClient, options downloadOption
 		preflight.sources = append(preflight.sources, result)
 	}
 	return preflight
+}
+
+func (options downloadOptions) preflightError(err error) error {
+	if options.json {
+		return redactedPreflightError{err}
+	}
+	return safePreflightError(err, options.token)
 }
 
 type redactedPreflightError struct{ cause error }
@@ -304,7 +334,7 @@ func awaitDownloadPreflight(
 }
 
 func consumeDownloadEventsWithFlush(
-	stdout io.Writer,
+	output *downloadOutput,
 	events <-chan batch.Event,
 	firstInterrupt <-chan struct{},
 	forceInterrupt <-chan struct{},
@@ -318,7 +348,7 @@ func consumeDownloadEventsWithFlush(
 	}
 
 	emit := func(event batch.Event) {
-		fmt.Fprintln(stdout, formatBatchEvent(event))
+		output.track(event)
 		summary.add(event)
 	}
 	handleFirstInterrupt := func() {
@@ -372,7 +402,7 @@ func consumeDownloadEventsWithFlush(
 	}
 
 	if interrupted {
-		fmt.Fprintln(stdout, "Interrupted: remaining tracks stayed queued")
+		fmt.Fprintln(output.human, "Interrupted: remaining tracks stayed queued")
 	}
 	return summary, interrupted
 }
