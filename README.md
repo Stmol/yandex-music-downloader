@@ -206,6 +206,7 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 
 -   Upon valid URL input, the next screen displays a track listing with status indicators
 -   In the track list, press `<Space>` to mark or unmark a `Ready` track. The header counts all marked tracks, including those on other pages or hidden by a filter.
+-   Press `<o>` outside filter input to switch between title order (default) and the order returned by the source. The cursor and marks stay on the same tracks. The next download starts tracks in the chosen order. A running download keeps its queue, and parallel downloads may finish in a different order.
 -   Press `</>` to type a filter, `<Enter>` to apply it, and `<Esc>` to clear it. Press `<t>` to hide or show duplicates. Filtering and hiding duplicates keep your marks.
 -   Press `<a>` in the list to mark every matching `Ready` track across all pages. If all matching `Ready` tracks are already marked, it unmarks them. Marks outside the filter stay intact. With no filter, this applies to all `Ready` tracks.
 -   Use the action bar to choose a format for all tracks and run actions from one place
