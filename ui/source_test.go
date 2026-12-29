@@ -33,6 +33,8 @@ func TestSourceRecognition(t *testing.T) {
 func TestSourceResizeAndExamples(t *testing.T) {
 	m := StartUi(nil)
 	root, _ := m.Update(TokenOkMsg{})
+	root, _ = root.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
+	require.LessOrEqual(t, lipgloss.Width(root.View().Content), 29)
 	url := "https://music.yandex.ru/album/1/track/2?from=" + strings.Repeat("x", 39)
 	root, _ = root.Update(tea.PasteMsg{Content: url})
 	root, _ = root.Update(keyCode(tea.KeyLeft))
@@ -50,12 +52,15 @@ func TestSourceResizeAndExamples(t *testing.T) {
 		view := checkSize()
 		require.Contains(t, view, "xxx")
 		require.Contains(t, view, "Detected: Track")
-		require.Contains(t, view, "F1")
+		require.Contains(t, view, "Tab  Examples")
+		require.NotContains(t, view, "F1")
 		root, _ = root.Update(keyCode(tea.KeyF1))
+		require.False(t, root.(Model).sourceModel.showExamples)
+		root, _ = root.Update(keyCode(tea.KeyTab))
 		examples := checkSize()
 		require.Contains(t, examples, "/playlists/4dc94b2f")
 		require.Contains(t, examples, "/users/user/playlists/")
-		require.Contains(t, examples, "Esc")
+		require.Contains(t, examples, "Tab/Esc  Back to URL")
 		root, _ = root.Update(keyText("q"))
 		var cmd tea.Cmd
 		root, cmd = root.Update(keyCode(tea.KeyEnter))
@@ -65,6 +70,24 @@ func TestSourceResizeAndExamples(t *testing.T) {
 		require.True(t, field.Focused())
 		require.Equal(t, url, field.Value())
 		require.Equal(t, len(url)-1, field.Position())
+	}
+}
+
+func TestSourceShortcutStyles(t *testing.T) {
+	for _, palette := range []*theme{darkTheme, lightTheme} {
+		m := NewSourceModel(nil)
+		m.setTheme(palette)
+		require.True(t, palette.key.GetBold())
+		require.False(t, palette.primary.GetBold())
+		require.NotEqual(t, palette.primary.GetForeground(), palette.key.GetForeground())
+		view := m.render()
+		require.Contains(t, view, palette.key.Render("Enter")+"  "+palette.primary.Render("Load"))
+		require.Contains(t, view, palette.key.Render("Tab")+"  "+palette.primary.Render("Examples"))
+		m, _ = m.Update(keyCode(tea.KeyTab))
+		require.Contains(t, m.render(), palette.key.Render("Tab")+"/"+palette.key.Render("Esc")+"  "+palette.primary.Render("Back to URL"))
+		m, _ = m.Update(keyCode(tea.KeyTab))
+		require.False(t, m.showExamples)
+		require.True(t, m.urlInput.Focused())
 	}
 }
 
@@ -80,8 +103,8 @@ func TestSourceKeyModifiers(t *testing.T) {
 	} {
 		m := NewSourceModel(nil)
 		m.urlInput.SetValue("music.yandex.ru/album/1")
-		t.Run("F1", func(t *testing.T) {
-			updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyF1, Mod: tt.mod})
+		t.Run("Tab", func(t *testing.T) {
+			updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tt.mod})
 			require.Equal(t, tt.active, updated.showExamples)
 		})
 		t.Run("Enter", func(t *testing.T) {
@@ -117,9 +140,11 @@ func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
 	root, _ = root.Update(keyText("1/track/2"))
 	root, _ = root.Update(keyText("?"))
 	root, _ = root.Update(keyText("q"))
+	require.Equal(t, "music.yandex.ru/album/1/track/2?q", root.(Model).sourceModel.urlInput.Value())
 	require.Contains(t, root.View().Content, "Detected: Track")
 	require.Empty(t, c.calls)
 	root, submit := root.Update(keyCode(tea.KeyEnter))
+	root, _ = root.Update(keyCode(tea.KeyTab))
 	require.Contains(t, root.View().Content, "Loading...")
 	root, repeat := root.Update(keyCode(tea.KeyEnter))
 	require.Nil(t, repeat)

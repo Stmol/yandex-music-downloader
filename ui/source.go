@@ -78,7 +78,7 @@ func (m *SourceModel) Reset() tea.Cmd {
 func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	key, pressed := msg.(tea.KeyPressMsg)
 	if m.showExamples {
-		if pressed && (key.Code == tea.KeyEsc || key.Code == tea.KeyF1) {
+		if pressed && (key.Code == tea.KeyEsc || key.String() == "tab") {
 			m.showExamples = false
 			return m, m.urlInput.Focus()
 		}
@@ -86,7 +86,7 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	}
 	if pressed && !m.isProcessing {
 		switch key.String() {
-		case "f1":
+		case "tab":
 			m.showExamples = true
 			m.urlInput.Blur()
 			return m, nil
@@ -163,7 +163,7 @@ func (m SourceModel) renderExamples() string {
 	const host = "https://music.yandex.ru"
 	lines := []string{m.theme.active.Render("URL EXAMPLES")}
 	if m.width < 84 {
-		lines = append(lines, m.theme.key.Render("Start with "+host))
+		lines = append(lines, m.theme.primary.Render("Start with "+host))
 		for _, example := range sourceExamples {
 			lines = append(lines, m.theme.primary.Render(ansi.Hardwrap(example.path, m.width, false)))
 		}
@@ -172,7 +172,8 @@ func (m SourceModel) renderExamples() string {
 			lines = append(lines, m.theme.muted.Render(example.name+": ")+m.theme.primary.Render(host+example.path))
 		}
 	}
-	return strings.Join(append(lines, m.theme.key.Render("Esc  Back to URL")), "\n")
+	back := m.theme.key.Render("Tab") + "/" + m.theme.key.Render("Esc") + "  " + m.theme.primary.Render("Back to URL")
+	return strings.Join(append(lines, back), "\n")
 }
 
 func (m SourceModel) render() string {
@@ -196,5 +197,7 @@ func (m SourceModel) render() string {
 	} else {
 		s += "\n" + m.theme.muted.Render(ansi.Wrap("Track · Album · Artist · Playlist · Chart", m.width, ""))
 	}
-	return s + "\n\n" + m.theme.key.Render("Enter  Load    F1  Examples")
+	load := m.theme.key.Render("Enter") + "  " + m.theme.primary.Render("Load")
+	examples := m.theme.key.Render("Tab") + "  " + m.theme.primary.Render("Examples")
+	return s + "\n\n" + load + "   " + examples
 }
