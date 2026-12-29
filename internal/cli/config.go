@@ -14,7 +14,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	if !parsed.proceed {
 		return parsed.exitCode
 	}
-	writeSettings(stdout, parsed.options.settings)
+	writeSettings(stdout, parsed.options)
 	return 0
 }
 

@@ -54,7 +54,7 @@ func TestParseTUIOptionsAcceptsTheSameSettingFlagsAsDownload(t *testing.T) {
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	settings := parsed.options.settings
+	settings := parsed.options
 	if settings.Timeout != 30 || !settings.SkipCover || settings.Format != ya.AudioFormatFLAC || settings.DownloadDir != "./music" {
 		t.Fatalf("unexpected settings: %#v", settings)
 	}
@@ -106,10 +106,7 @@ func TestParseDownloadOptionsAcceptsCurrentDownloadFlags(t *testing.T) {
 	if settings.Format != ya.AudioFormatFLAC || settings.DownloadDir != "./music" || settings.Timeout != 180 || !settings.SkipCover {
 		t.Fatalf("unexpected settings: %#v", settings)
 	}
-	if settings.Proxy != "socks5://127.0.0.1:1080" {
-		t.Fatalf("proxy = %q", settings.Proxy)
-	}
-	if settings.ProxyURL == nil || settings.ProxyURL.Host != "127.0.0.1:1080" {
+	if settings.ProxyURL == nil || settings.ProxyURL.String() != "socks5://127.0.0.1:1080" {
 		t.Fatalf("proxyURL = %v", settings.ProxyURL)
 	}
 	if got := settings.Source("download_dir"); got != (config.Source{Kind: config.SourceFlag, Name: "--output"}) {
@@ -124,37 +121,8 @@ func TestParseDownloadOptionsTrimsProxyValue(t *testing.T) {
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.settings.Proxy != "http://127.0.0.1" {
-		t.Fatalf("proxy = %q, want trimmed value", parsed.options.settings.Proxy)
-	}
 	if parsed.options.settings.ProxyURL == nil || parsed.options.settings.ProxyURL.Host != "127.0.0.1:80" {
-		t.Fatalf("proxyURL = %v, want default port filled in", parsed.options.settings.ProxyURL)
-	}
-}
-
-func TestParseDownloadOptionsRejectsInvalidProxy(t *testing.T) {
-	tests := [][]string{
-		{"--proxy", "ftp://127.0.0.1:21"},
-		{"--proxy", "http://"},
-		{"--proxy", "http://proxy.local/path"},
-		{"--proxy", "http://127.0.0.1:99999"},
-		{"--proxy", "http://user:sec ret@proxy.local"},
-	}
-
-	for _, extra := range tests {
-		args := withDownloadArgs(extra...)
-
-		var stderr bytes.Buffer
-		parsed := parseDownloadOptions(args, &stderr)
-		if parsed.proceed || parsed.exitCode != 2 {
-			t.Fatalf("args %q: proceed = %v, exit code = %d, want exit 2", args, parsed.proceed, parsed.exitCode)
-		}
-		if !strings.Contains(stderr.String(), "invalid --proxy value") {
-			t.Fatalf("args %q: stderr = %q", args, stderr.String())
-		}
-		if strings.Contains(stderr.String(), "sec ret") {
-			t.Fatalf("args %q: stderr leaks credentials: %q", args, stderr.String())
-		}
+		t.Fatalf("proxyURL = %v, want trimmed value with default port filled in", parsed.options.settings.ProxyURL)
 	}
 }
 
@@ -164,8 +132,8 @@ func TestParseTUIOptionsHandlesProxy(t *testing.T) {
 	if !parsed.proceed {
 		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
 	}
-	if parsed.options.settings.ProxyURL == nil || parsed.options.settings.ProxyURL.Host != "127.0.0.1:1080" {
-		t.Fatalf("proxyURL = %v", parsed.options.settings.ProxyURL)
+	if parsed.options.ProxyURL == nil || parsed.options.ProxyURL.Host != "127.0.0.1:1080" {
+		t.Fatalf("proxyURL = %v", parsed.options.ProxyURL)
 	}
 
 	stderr.Reset()
@@ -176,20 +144,55 @@ func TestParseTUIOptionsHandlesProxy(t *testing.T) {
 }
 
 func TestParseDownloadOptionsRejectsInvalidInput(t *testing.T) {
-	tests := [][]string{
-		{"--link", "https://music.yandex.ru/album/123"},
-		{"--token", "abc123"},
-		withDownloadArgs("--format", "aac"),
-		withDownloadArgs("--timeout", "-1"),
-		withDownloadArgs("--timeout", "soon"),
-		withDownloadArgs("--output", " "),
+	tests := []struct {
+		name         string
+		args         []string
+		wantContains string
+	}{
+		{name: "missing --token", args: []string{"--link", "https://music.yandex.ru/album/123"}},
+		{name: "missing --link", args: []string{"--token", "abc123"}},
+		{name: "invalid --format", args: withDownloadArgs("--format", "aac")},
+		{name: "negative --timeout", args: withDownloadArgs("--timeout", "-1")},
+		{name: "non-numeric --timeout", args: withDownloadArgs("--timeout", "soon")},
+		{name: "blank --output", args: withDownloadArgs("--output", " ")},
+		{
+			name:         "proxy with unsupported scheme",
+			args:         withDownloadArgs("--proxy", "ftp://127.0.0.1:21"),
+			wantContains: "invalid --proxy value",
+		},
+		{
+			name:         "proxy without host",
+			args:         withDownloadArgs("--proxy", "http://"),
+			wantContains: "invalid --proxy value",
+		},
+		{
+			name:         "proxy with a path",
+			args:         withDownloadArgs("--proxy", "http://proxy.local/path"),
+			wantContains: "invalid --proxy value",
+		},
+		{
+			name:         "proxy port out of range",
+			args:         withDownloadArgs("--proxy", "http://127.0.0.1:99999"),
+			wantContains: "invalid --proxy value",
+		},
+		{
+			name:         "proxy credentials with an invalid character",
+			args:         withDownloadArgs("--proxy", "http://user:sec ret@proxy.local"),
+			wantContains: "invalid --proxy value",
+		},
 	}
 
-	for _, args := range tests {
+	for _, tt := range tests {
 		var stderr bytes.Buffer
-		parsed := parseDownloadOptions(args, &stderr)
+		parsed := parseDownloadOptions(tt.args, &stderr)
 		if parsed.proceed || parsed.exitCode != 2 {
-			t.Fatalf("args %q: proceed = %v, exit code = %d, stderr: %s", args, parsed.proceed, parsed.exitCode, stderr.String())
+			t.Fatalf("%s: proceed = %v, exit code = %d, stderr: %s", tt.name, parsed.proceed, parsed.exitCode, stderr.String())
+		}
+		if tt.wantContains != "" && !strings.Contains(stderr.String(), tt.wantContains) {
+			t.Fatalf("%s: stderr = %q, want %q", tt.name, stderr.String(), tt.wantContains)
+		}
+		if strings.Contains(stderr.String(), "sec ret") {
+			t.Fatalf("%s: stderr leaks credentials: %q", tt.name, stderr.String())
 		}
 	}
 }
@@ -202,31 +205,30 @@ func TestParseDownloadOptionsRejectsPositionalArgs(t *testing.T) {
 	}
 }
 
-func TestParseDownloadOptionsUsesEnvVariable(t *testing.T) {
-	t.Setenv("YAMDL_DOWNLOAD_DIR", "/env/download/path")
-
-	var stderr bytes.Buffer
-	parsed := parseDownloadOptions(downloadArgs, &stderr)
-
-	if !parsed.proceed {
-		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
+func TestParseDownloadOptionsDownloadDirFromEnvAndFlag(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"environment variable", downloadArgs, "/env/download/path"},
+		{"flag overrides environment", withDownloadArgs("--output", "/flag/download/path"), "/flag/download/path"},
 	}
-	if parsed.options.settings.DownloadDir != "/env/download/path" {
-		t.Fatalf("download dir = %q, want %q", parsed.options.settings.DownloadDir, "/env/download/path")
-	}
-}
 
-func TestParseDownloadOptionsFlagOverridesEnv(t *testing.T) {
-	t.Setenv("YAMDL_DOWNLOAD_DIR", "/env/download/path")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("YAMDL_DOWNLOAD_DIR", "/env/download/path")
 
-	var stderr bytes.Buffer
-	parsed := parseDownloadOptions(withDownloadArgs("--output", "/flag/download/path"), &stderr)
+			var stderr bytes.Buffer
+			parsed := parseDownloadOptions(tt.args, &stderr)
 
-	if !parsed.proceed {
-		t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
-	}
-	if parsed.options.settings.DownloadDir != "/flag/download/path" {
-		t.Fatalf("download dir = %q, want %q", parsed.options.settings.DownloadDir, "/flag/download/path")
+			if !parsed.proceed {
+				t.Fatalf("expected proceed, exit code = %d, stderr: %s", parsed.exitCode, stderr.String())
+			}
+			if parsed.options.settings.DownloadDir != tt.want {
+				t.Fatalf("download dir = %q, want %q", parsed.options.settings.DownloadDir, tt.want)
+			}
+		})
 	}
 }
 

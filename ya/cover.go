@@ -3,6 +3,7 @@ package ya
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,6 +104,27 @@ func buildCoverFilename(audioFilename string) string {
 	dir := filepath.Dir(audioFilename)
 	base := filepath.Base(audioFilename)
 	return filepath.Join(dir, fmt.Sprintf("%s.cover", base))
+}
+
+// readCoverImage reads a cover file and reports its MIME type. ok is false
+// when the path is empty, the file is unreadable or empty, or the content is
+// not an image.
+func readCoverImage(coverPath string) (mimeType string, data []byte, ok bool) {
+	if strings.TrimSpace(coverPath) == "" {
+		return "", nil, false
+	}
+
+	data, err := os.ReadFile(coverPath)
+	if err != nil || len(data) == 0 {
+		return "", nil, false
+	}
+
+	mimeType = http.DetectContentType(data)
+	if !strings.HasPrefix(mimeType, "image/") {
+		return "", nil, false
+	}
+
+	return mimeType, data, true
 }
 
 func (c *Client) removeCoverFile(trackCtx utils.TrackLogContext, coverPath string) {

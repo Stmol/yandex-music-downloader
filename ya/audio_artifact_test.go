@@ -69,37 +69,71 @@ func writeAudioBytes(payload string) artifactWriteFunc {
 	}
 }
 
-func TestPublishAudioArtifactPublishesAfterRequiredTags(t *testing.T) {
+// requireNoCoverFile asserts that no cover file remains next to the published
+// audio file: the downloaded cover is cleaned up after publish.
+func requireNoCoverFile(t *testing.T, destination string) {
+	t.Helper()
+	_, err := os.Stat(buildCoverFilename(destination))
+	require.True(t, os.IsNotExist(err))
+}
+
+// publishArtifactCase describes one publishAudioArtifact call against a
+// track.mp3 destination inside a fresh temp directory.
+type publishArtifactCase struct {
+	// coverServer, when set, serves the track cover download.
+	coverServer *httptest.Server
+	// policy defaults to metadataRequired, the zero value.
+	policy     metadataFailurePolicy
+	options    DownloadOptions
+	tagger     artifactTagger
+	writeAudio artifactWriteFunc
+	prepare    func(t *testing.T, dir, destination string)
+}
+
+// publishArtifact runs publishAudioArtifact with the case inputs and returns
+// the publish result, error, destination, and destination directory.
+func publishArtifact(t *testing.T, tc publishArtifactCase) (artifactPublishResult, string, string, error) {
+	t.Helper()
+
 	dir := t.TempDir()
 	destination := filepath.Join(dir, "track.mp3")
-	coverServer := newCoverTestServer(t)
-
-	track := model.Track{
-		ID:       model.FlexibleID("1"),
-		Title:    "Song",
-		CoverURI: coverServer.URL + "/%%",
+	if tc.prepare != nil {
+		tc.prepare(t, dir, destination)
 	}
 
-	var writerPath string
-	writeAudio := func(path string) error {
-		writerPath = path
-		return writeAudioBytes(testAudioPayload)(path)
+	track := model.Track{ID: model.FlexibleID("1"), Title: "Song"}
+	if tc.coverServer != nil {
+		track.CoverURI = tc.coverServer.URL + "/%%"
 	}
 
-	tagger := &recordingArtifactTagger{}
-	client := NewClient(utils.NewHttpClient())
-
-	result, err := client.publishAudioArtifact(
+	result, err := NewClient(utils.NewHttpClient()).publishAudioArtifact(
 		track,
 		destination,
-		DownloadOptions{},
-		testArtifactSpec(tagger, metadataRequired),
-		writeAudio,
+		tc.options,
+		testArtifactSpec(tc.tagger, tc.policy),
+		tc.writeAudio,
 	)
+	return result, destination, dir, err
+}
+
+func TestPublishAudioArtifactPublishesAfterRequiredTags(t *testing.T) {
+	var writerPath, taggedCoverPath string
+	tagger := &recordingArtifactTagger{
+		onWrite: func(_ string, metadata artifactMetadata) { taggedCoverPath = metadata.CoverPath },
+	}
+
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
+		coverServer: newCoverTestServer(t),
+		tagger:      tagger,
+		writeAudio: func(path string) error {
+			writerPath = path
+			return writeAudioBytes(testAudioPayload)(path)
+		},
+	})
 
 	require.NoError(t, err)
 	assert.Equal(t, destination, result.Filename)
-	assert.Equal(t, buildCoverFilename(destination), result.CoverFilename)
+	assert.Equal(t, buildCoverFilename(destination), taggedCoverPath)
 
 	assert.Contains(t, writerPath, ".artifact-")
 	assert.NotEqual(t, destination, writerPath)
@@ -110,8 +144,7 @@ func TestPublishAudioArtifactPublishesAfterRequiredTags(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, testAudioPayload, string(data))
 
-	_, err = os.Stat(buildCoverFilename(destination))
-	assert.True(t, os.IsNotExist(err))
+	requireNoCoverFile(t, destination)
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -120,26 +153,11 @@ func TestPublishAudioArtifactPublishesAfterRequiredTags(t *testing.T) {
 }
 
 func TestPublishAudioArtifactRemovesTempWhenRequiredTagsFail(t *testing.T) {
-	dir := t.TempDir()
-	destination := filepath.Join(dir, "track.mp3")
-	coverServer := newCoverTestServer(t)
-
-	track := model.Track{
-		ID:       model.FlexibleID("1"),
-		Title:    "Song",
-		CoverURI: coverServer.URL + "/%%",
-	}
-
-	tagger := &recordingArtifactTagger{err: errors.New("tag failure")}
-	client := NewClient(utils.NewHttpClient())
-
-	result, err := client.publishAudioArtifact(
-		track,
-		destination,
-		DownloadOptions{},
-		testArtifactSpec(tagger, metadataRequired),
-		writeAudioBytes(testAudioPayload),
-	)
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
+		coverServer: newCoverTestServer(t),
+		tagger:      &recordingArtifactTagger{err: errors.New("tag failure")},
+		writeAudio:  writeAudioBytes(testAudioPayload),
+	})
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to write mp3 tags")
@@ -148,31 +166,18 @@ func TestPublishAudioArtifactRemovesTempWhenRequiredTagsFail(t *testing.T) {
 	_, err = os.Stat(destination)
 	assert.True(t, os.IsNotExist(err))
 
-	_, err = os.Stat(buildCoverFilename(destination))
-	assert.True(t, os.IsNotExist(err))
+	requireNoCoverFile(t, destination)
 
 	assertNoArtifactTempFiles(t, dir)
 }
 
 func TestPublishAudioArtifactPublishesRawAudioWhenBestEffortTagsFail(t *testing.T) {
-	dir := t.TempDir()
-	destination := filepath.Join(dir, "track.mp3")
-
-	track := model.Track{
-		ID:    model.FlexibleID("1"),
-		Title: "Song",
-	}
-
-	tagger := &recordingArtifactTagger{err: errors.New("tag failure")}
-	client := NewClient(utils.NewHttpClient())
-
-	result, err := client.publishAudioArtifact(
-		track,
-		destination,
-		DownloadOptions{SkipCover: true},
-		testArtifactSpec(tagger, metadataBestEffort),
-		writeAudioBytes(testAudioPayload),
-	)
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
+		options:    DownloadOptions{SkipCover: true},
+		policy:     metadataBestEffort,
+		tagger:     &recordingArtifactTagger{err: errors.New("tag failure")},
+		writeAudio: writeAudioBytes(testAudioPayload),
+	})
 
 	require.NoError(t, err)
 	assert.Equal(t, destination, result.Filename)
@@ -185,8 +190,6 @@ func TestPublishAudioArtifactPublishesRawAudioWhenBestEffortTagsFail(t *testing.
 }
 
 func TestPublishAudioArtifactCleansCoverWhenAudioWriteFails(t *testing.T) {
-	dir := t.TempDir()
-	destination := filepath.Join(dir, "track.mp3")
 	var coverRequests int
 	coverServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		coverRequests++
@@ -195,27 +198,14 @@ func TestPublishAudioArtifactCleansCoverWhenAudioWriteFails(t *testing.T) {
 	}))
 	t.Cleanup(coverServer.Close)
 
-	track := model.Track{
-		ID:       model.FlexibleID("1"),
-		Title:    "Song",
-		CoverURI: coverServer.URL + "/%%",
-	}
-
 	writeErr := errors.New("write failed")
-	writeAudio := func(path string) error {
-		return writeErr
-	}
-
 	tagger := &recordingArtifactTagger{}
-	client := NewClient(utils.NewHttpClient())
 
-	result, err := client.publishAudioArtifact(
-		track,
-		destination,
-		DownloadOptions{},
-		testArtifactSpec(tagger, metadataRequired),
-		writeAudio,
-	)
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
+		coverServer: coverServer,
+		tagger:      tagger,
+		writeAudio:  func(string) error { return writeErr },
+	})
 
 	assert.ErrorIs(t, err, writeErr)
 	assert.Empty(t, result.Filename)
@@ -225,8 +215,7 @@ func TestPublishAudioArtifactCleansCoverWhenAudioWriteFails(t *testing.T) {
 	_, err = os.Stat(destination)
 	assert.True(t, os.IsNotExist(err))
 
-	_, err = os.Stat(buildCoverFilename(destination))
-	assert.True(t, os.IsNotExist(err))
+	requireNoCoverFile(t, destination)
 
 	assertNoArtifactTempFiles(t, dir)
 }
@@ -235,11 +224,6 @@ func TestPublishAudioArtifactTagsTempFileBeforeRename(t *testing.T) {
 	dir := t.TempDir()
 	destination := filepath.Join(dir, "track.mp3")
 
-	track := model.Track{
-		ID:    model.FlexibleID("1"),
-		Title: "Song",
-	}
-
 	tagger := &recordingArtifactTagger{
 		onWrite: func(path string, metadata artifactMetadata) {
 			_, statErr := os.Stat(destination)
@@ -247,10 +231,9 @@ func TestPublishAudioArtifactTagsTempFileBeforeRename(t *testing.T) {
 			assert.Contains(t, path, ".artifact-")
 		},
 	}
-	client := NewClient(utils.NewHttpClient())
 
-	_, err := client.publishAudioArtifact(
-		track,
+	_, err := NewClient(utils.NewHttpClient()).publishAudioArtifact(
+		model.Track{ID: model.FlexibleID("1"), Title: "Song"},
 		destination,
 		DownloadOptions{SkipCover: true},
 		testArtifactSpec(tagger, metadataRequired),
@@ -295,20 +278,13 @@ func TestPublishAudioArtifactRejectsInvalidDestination(t *testing.T) {
 }
 
 func TestPublishAudioArtifactRejectsNilDependencies(t *testing.T) {
-	dir := t.TempDir()
-	destination := filepath.Join(dir, "track.mp3")
-	client := NewClient(utils.NewHttpClient())
-	track := model.Track{ID: model.FlexibleID("1"), Title: "Song"}
-
 	t.Run("nil tagger", func(t *testing.T) {
-		spec := testArtifactSpec(nil, metadataRequired)
-		result, err := client.publishAudioArtifact(
-			track,
-			destination,
-			DownloadOptions{SkipCover: true},
-			spec,
-			writeAudioBytes(testAudioPayload),
-		)
+		result, _, dir, err := publishArtifact(t, publishArtifactCase{
+			options:    DownloadOptions{SkipCover: true},
+			tagger:     nil,
+			writeAudio: writeAudioBytes(testAudioPayload),
+		})
+
 		assert.Error(t, err)
 		assert.Empty(t, result.Filename)
 		assertNoArtifactTempFiles(t, dir)
@@ -316,13 +292,12 @@ func TestPublishAudioArtifactRejectsNilDependencies(t *testing.T) {
 
 	t.Run("nil writer", func(t *testing.T) {
 		tagger := &recordingArtifactTagger{}
-		result, err := client.publishAudioArtifact(
-			track,
-			destination,
-			DownloadOptions{SkipCover: true},
-			testArtifactSpec(tagger, metadataRequired),
-			nil,
-		)
+		result, _, dir, err := publishArtifact(t, publishArtifactCase{
+			options:    DownloadOptions{SkipCover: true},
+			tagger:     tagger,
+			writeAudio: nil,
+		})
+
 		assert.Error(t, err)
 		assert.Empty(t, result.Filename)
 		assert.Empty(t, tagger.paths)
@@ -331,24 +306,12 @@ func TestPublishAudioArtifactRejectsNilDependencies(t *testing.T) {
 }
 
 func TestPublishAudioArtifactCleansTempOnRenameFailure(t *testing.T) {
-	dir := t.TempDir()
-	destination := filepath.Join(dir, "track.mp3")
-	require.NoError(t, os.Mkdir(destination, 0755))
-
-	track := model.Track{
-		ID:    model.FlexibleID("1"),
-		Title: "Song",
-	}
-	tagger := &recordingArtifactTagger{}
-	client := NewClient(utils.NewHttpClient())
-
-	result, err := client.publishAudioArtifact(
-		track,
-		destination,
-		DownloadOptions{SkipCover: true},
-		testArtifactSpec(tagger, metadataRequired),
-		writeAudioBytes(testAudioPayload),
-	)
+	result, _, dir, err := publishArtifact(t, publishArtifactCase{
+		options:    DownloadOptions{SkipCover: true},
+		tagger:     &recordingArtifactTagger{},
+		writeAudio: writeAudioBytes(testAudioPayload),
+		prepare:    func(t *testing.T, _, destination string) { require.NoError(t, os.Mkdir(destination, 0755)) },
+	})
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to publish mp3 file")
@@ -357,22 +320,17 @@ func TestPublishAudioArtifactCleansTempOnRenameFailure(t *testing.T) {
 }
 
 func TestPublishAudioArtifactFailsWhenCreateTempFails(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0555))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0755) })
-
-	destination := filepath.Join(dir, "track.mp3")
-	track := model.Track{ID: model.FlexibleID("1"), Title: "Song"}
 	tagger := &recordingArtifactTagger{}
-	client := NewClient(utils.NewHttpClient())
 
-	result, err := client.publishAudioArtifact(
-		track,
-		destination,
-		DownloadOptions{SkipCover: true},
-		testArtifactSpec(tagger, metadataRequired),
-		writeAudioBytes(testAudioPayload),
-	)
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
+		options:    DownloadOptions{SkipCover: true},
+		tagger:     tagger,
+		writeAudio: writeAudioBytes(testAudioPayload),
+		prepare: func(t *testing.T, dir, _ string) {
+			require.NoError(t, os.Chmod(dir, 0555))
+			t.Cleanup(func() { _ = os.Chmod(dir, 0755) })
+		},
+	})
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "error creating artifact temp file")
@@ -386,40 +344,29 @@ func TestPublishAudioArtifactFailsWhenCreateTempFails(t *testing.T) {
 }
 
 func TestPublishAudioArtifactContinuesWhenCoverDownloadFails(t *testing.T) {
-	dir := t.TempDir()
-	destination := filepath.Join(dir, "track.mp3")
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(server.Close)
 
-	track := model.Track{
-		ID:       model.FlexibleID("1"),
-		Title:    "Song",
-		CoverURI: server.URL + "/%%",
-	}
-	tagger := &recordingArtifactTagger{}
-	client := NewClient(utils.NewHttpClient())
-
-	result, err := client.publishAudioArtifact(
-		track,
-		destination,
-		DownloadOptions{},
-		testArtifactSpec(tagger, metadataRequired),
-		writeAudioBytes(testAudioPayload),
-	)
+	var taggedCoverPath string
+	result, destination, dir, err := publishArtifact(t, publishArtifactCase{
+		coverServer: server,
+		tagger: &recordingArtifactTagger{
+			onWrite: func(_ string, metadata artifactMetadata) { taggedCoverPath = metadata.CoverPath },
+		},
+		writeAudio: writeAudioBytes(testAudioPayload),
+	})
 
 	require.NoError(t, err)
 	assert.Equal(t, destination, result.Filename)
-	assert.Empty(t, result.CoverFilename)
+	assert.Empty(t, taggedCoverPath)
 
 	data, err := os.ReadFile(destination)
 	require.NoError(t, err)
 	assert.Equal(t, testAudioPayload, string(data))
 
-	_, err = os.Stat(buildCoverFilename(destination))
-	assert.True(t, os.IsNotExist(err))
+	requireNoCoverFile(t, destination)
 
 	assertNoArtifactTempFiles(t, dir)
 }
@@ -443,11 +390,9 @@ func testArtifactTrack() model.Track {
 }
 
 func TestAudioArtifactMp3TaggerWritesID3Tags(t *testing.T) {
-	dir := t.TempDir()
-	mp3Path := filepath.Join(dir, "track.mp3")
-	coverPath := filepath.Join(dir, "cover.png")
-	require.NoError(t, os.WriteFile(mp3Path, []byte("audio payload"), 0644))
-	require.NoError(t, os.WriteFile(coverPath, tinyPNG, 0644))
+	mp3Path := writeID3TestFile(t)
+	coverPath := filepath.Join(filepath.Dir(mp3Path), "cover.png")
+	require.NoError(t, os.WriteFile(coverPath, onePixelPNG(), 0644))
 
 	track := testArtifactTrack()
 	tagger := mp3ArtifactTagger{}
@@ -580,50 +525,58 @@ func TestAudioArtifactM4aTaggerCoverHandling(t *testing.T) {
 	})
 }
 
-func TestAudioArtifactMp3Spec(t *testing.T) {
-	client := NewClient(nil)
-	spec := client.mp3ArtifactSpec()
+func TestAudioArtifactSpecs(t *testing.T) {
+	mp3Client := NewClient(nil)
+	m4aClient := NewClient(utils.NewHttpClient())
 
-	assert.Equal(t, "mp3", spec.Format)
-	assert.Equal(t, "download_file", spec.DownloadStage)
-	assert.Equal(t, "id3_tags", spec.MetadataStage)
-	assert.Equal(t, "id3_tags", spec.CompletionStage)
-	assert.Equal(t, metadataRequired, spec.FailurePolicy)
-	assert.Equal(t, "ID3 metadata written", spec.MetadataSuccessMsg)
-	assert.Empty(t, spec.MetadataSkipMsg)
-	require.NotNil(t, spec.Tagger)
-	_, ok := spec.Tagger.(mp3ArtifactTagger)
-	assert.True(t, ok)
-}
+	tests := []struct {
+		name string
+		spec artifactSpec
+		want artifactSpec
+	}{
+		{
+			name: "mp3",
+			spec: mp3Client.mp3ArtifactSpec(),
+			want: artifactSpec{
+				Format: "mp3", DownloadStage: "download_file",
+				MetadataStage: "id3_tags", CompletionStage: "id3_tags",
+				FailurePolicy:      metadataRequired,
+				MetadataSuccessMsg: "ID3 metadata written",
+				Tagger:             mp3ArtifactTagger{},
+			},
+		},
+		{
+			name: "flac",
+			spec: flacArtifactSpec(),
+			want: artifactSpec{
+				Format: "flac", DownloadStage: "download_file",
+				MetadataStage: "flac_tags", CompletionStage: "lossless_complete",
+				FailurePolicy:      metadataRequired,
+				MetadataSuccessMsg: "FLAC metadata written",
+				Tagger:             flacArtifactTagger{},
+			},
+		},
+		{
+			name: "m4a",
+			spec: m4aClient.m4aArtifactSpec(),
+			want: artifactSpec{
+				Format: "m4a", DownloadStage: "download_file",
+				MetadataStage: "m4a_tags", CompletionStage: "lossless_complete",
+				FailurePolicy:      metadataBestEffort,
+				MetadataSuccessMsg: "M4A metadata written",
+				MetadataSkipMsg:    "M4A metadata skipped; keeping audio",
+				Tagger:             m4aArtifactTagger{client: m4aClient},
+			},
+		},
+	}
 
-func TestAudioArtifactFlacSpec(t *testing.T) {
-	spec := flacArtifactSpec()
-
-	assert.Equal(t, "flac", spec.Format)
-	assert.Equal(t, "download_file", spec.DownloadStage)
-	assert.Equal(t, "flac_tags", spec.MetadataStage)
-	assert.Equal(t, "lossless_complete", spec.CompletionStage)
-	assert.Equal(t, metadataRequired, spec.FailurePolicy)
-	assert.Equal(t, "FLAC metadata written", spec.MetadataSuccessMsg)
-	assert.Empty(t, spec.MetadataSkipMsg)
-	require.NotNil(t, spec.Tagger)
-	_, ok := spec.Tagger.(flacArtifactTagger)
-	assert.True(t, ok)
-}
-
-func TestAudioArtifactM4aSpec(t *testing.T) {
-	client := NewClient(utils.NewHttpClient())
-	spec := client.m4aArtifactSpec()
-
-	assert.Equal(t, "m4a", spec.Format)
-	assert.Equal(t, "download_file", spec.DownloadStage)
-	assert.Equal(t, "m4a_tags", spec.MetadataStage)
-	assert.Equal(t, "lossless_complete", spec.CompletionStage)
-	assert.Equal(t, metadataBestEffort, spec.FailurePolicy)
-	assert.Equal(t, "M4A metadata written", spec.MetadataSuccessMsg)
-	assert.Equal(t, "M4A metadata skipped; keeping audio", spec.MetadataSkipMsg)
-	require.NotNil(t, spec.Tagger)
-	taggers, ok := spec.Tagger.(m4aArtifactTagger)
-	require.True(t, ok)
-	assert.Same(t, client, taggers.client)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NotNil(t, tt.spec.Tagger)
+			assert.Equal(t, tt.want, tt.spec)
+			if tagger, ok := tt.spec.Tagger.(m4aArtifactTagger); ok {
+				assert.Same(t, m4aClient, tagger.client)
+			}
+		})
+	}
 }

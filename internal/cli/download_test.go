@@ -49,41 +49,12 @@ func TestHandleOutputDirErrorKeepsFileExitCode(t *testing.T) {
 	}
 }
 
-func TestConsumeDownloadEventsEmitHelperKeepsOrder(t *testing.T) {
-	tracks := []model.Track{
-		{Title: "First", Artists: []model.Artist{{Name: "One"}}},
-		{Title: "Second", Artists: []model.Artist{{Name: "Two"}}},
-	}
-	events := make(chan batch.Event, 3)
-	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusDownloading}
-	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusDone, Format: batch.ContainerMP3}
-	events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone, Format: batch.ContainerFLAC}
-	close(events)
-
-	var stdout bytes.Buffer
-	summary, interrupted := consumeDownloadEvents(&stdout, events, nil, nil, nil, nil)
-
-	if interrupted {
-		t.Fatal("expected interrupted = false")
-	}
-	if summary != (batchSummary{downloaded: 2}) {
-		t.Fatalf("unexpected summary: %#v", summary)
-	}
-	if got, want := stdout.String(), strings.Join([]string{
-		"[downloading] Two — Second",
-		"[done] Two — Second",
-		"[done] One — First",
-	}, "\n")+"\n"; got != want {
-		t.Fatalf("stdout = %q, want %q", got, want)
-	}
-}
-
 func TestFormatBatchEventAndSummary(t *testing.T) {
 	track := model.Track{
 		Title:   "Track",
 		Artists: []model.Artist{{Name: "Artist"}},
 	}
-	event := batch.Event{Index: 2, Track: track, Status: batch.StatusDone, Format: batch.ContainerM4A}
+	event := batch.Event{Index: 2, Track: track, Status: batch.StatusDone}
 	tests := []struct {
 		event batch.Event
 		want  string
@@ -117,12 +88,12 @@ func TestConsumeDownloadEventsWritesEventsAsTheyArrive(t *testing.T) {
 	}
 	events := make(chan batch.Event, 3)
 	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusDownloading}
-	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusDone, Format: batch.ContainerMP3}
-	events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone, Format: batch.ContainerFLAC}
+	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusDone}
+	events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone}
 	close(events)
 
 	var stdout bytes.Buffer
-	summary, interrupted := consumeDownloadEvents(&stdout, events, nil, nil, nil, nil)
+	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, nil, nil, nil, nil, nil)
 
 	if interrupted {
 		t.Fatal("expected interrupted = false")
@@ -149,16 +120,16 @@ func TestConsumeDownloadEventsDrainsAllEventsWithoutInterrupt(t *testing.T) {
 		{Title: "Third", Artists: []model.Artist{{Name: "Three"}}},
 	}
 	events := make(chan batch.Event, 3)
-	events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone, Format: batch.ContainerMP3}
+	events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone}
 	events <- batch.Event{Index: 2, Track: tracks[1], Status: batch.StatusSkipped, Reason: "duplicate"}
 	events <- batch.Event{Index: 3, Track: tracks[2], Status: batch.StatusError, Reason: "access denied"}
 	close(events)
 
 	var stdout bytes.Buffer
 	cancelCalled := false
-	summary, interrupted := consumeDownloadEvents(&stdout, events, make(chan struct{}), nil, func() {
+	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, make(chan struct{}), nil, func() {
 		cancelCalled = true
-	}, nil)
+	}, nil, nil)
 
 	if interrupted {
 		t.Fatal("expected interrupted = false")
@@ -185,15 +156,15 @@ func TestConsumeDownloadEventsCallsCancelAndDrainsOnInterrupt(t *testing.T) {
 	go func() {
 		events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDownloading}
 		close(interrupt)
-		events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone, Format: batch.ContainerMP3}
+		events <- batch.Event{Index: 1, Track: tracks[0], Status: batch.StatusDone}
 		close(events)
 	}()
 
 	var stdout bytes.Buffer
 	cancelCalled := false
-	summary, interrupted := consumeDownloadEvents(&stdout, events, interrupt, nil, func() {
+	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, interrupt, nil, func() {
 		cancelCalled = true
-	}, nil)
+	}, nil, nil)
 
 	if !interrupted {
 		t.Fatal("expected interrupted = true")
@@ -214,55 +185,44 @@ func TestConsumeDownloadEventsCallsCancelAndDrainsOnInterrupt(t *testing.T) {
 }
 
 func TestDownloadPreflightInterruptCancelsWaitsAndPrintsOnlyCancellation(t *testing.T) {
-	client := &blockingPreflightClient{
-		started:   make(chan struct{}),
-		cancelled: make(chan struct{}),
-		returned:  make(chan struct{}),
+	tests := []struct {
+		name    string
+		link    string
+		blockOn string
+	}{
+		{"account status", "https://music.yandex.ru/album/1", "AccountStatus"},
+		{"source resolution", "https://music.yandex.com/album/1/track/2", "TrackInfo"},
 	}
-	results := startDownloadPreflight(client, "https://music.yandex.ru/album/1")
-	if got := cap(results); got != 1 {
-		t.Fatalf("preflight result channel capacity = %d, want 1", got)
-	}
-	waitForSignalStage(t, client.started, "preflight start")
 
-	firstInterrupt := make(chan struct{})
-	close(firstInterrupt)
-	var stdout bytes.Buffer
-	_, interrupted := awaitDownloadPreflight(&stdout, results, firstInterrupt, func() {
-		close(client.cancelled)
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &preflightClientStub{
+				blockOn:   tt.blockOn,
+				started:   make(chan struct{}),
+				cancelled: make(chan struct{}),
+				returned:  make(chan struct{}),
+			}
+			results := startDownloadPreflight(client, tt.link)
+			if got := cap(results); got != 1 {
+				t.Fatalf("preflight result channel capacity = %d, want 1", got)
+			}
+			waitForSignalStage(t, client.started, tt.blockOn+" start")
 
-	if !interrupted {
-		t.Fatal("expected interrupted preflight")
-	}
-	waitForSignalStage(t, client.returned, "preflight return")
-	if got, want := stdout.String(), "Interrupted: preflight cancelled\n"; got != want {
-		t.Fatalf("stdout = %q, want %q", got, want)
-	}
-}
+			firstInterrupt := make(chan struct{})
+			close(firstInterrupt)
+			var stdout bytes.Buffer
+			_, interrupted := awaitDownloadPreflight(&stdout, results, firstInterrupt, func() {
+				close(client.cancelled)
+			})
 
-func TestDownloadPreflightInterruptCancelsSourceResolutionAndWaits(t *testing.T) {
-	client := &blockingSourcePreflightClient{
-		started:   make(chan struct{}),
-		cancelled: make(chan struct{}),
-		returned:  make(chan struct{}),
-	}
-	results := startDownloadPreflight(client, "https://music.yandex.com/album/1/track/2")
-	waitForSignalStage(t, client.started, "source resolution start")
-
-	firstInterrupt := make(chan struct{})
-	close(firstInterrupt)
-	var stdout bytes.Buffer
-	_, interrupted := awaitDownloadPreflight(&stdout, results, firstInterrupt, func() {
-		close(client.cancelled)
-	})
-
-	if !interrupted {
-		t.Fatal("expected interrupted preflight")
-	}
-	waitForSignalStage(t, client.returned, "source resolution return")
-	if got, want := stdout.String(), "Interrupted: preflight cancelled\n"; got != want {
-		t.Fatalf("stdout = %q, want %q", got, want)
+			if !interrupted {
+				t.Fatal("expected interrupted preflight")
+			}
+			waitForSignalStage(t, client.returned, tt.blockOn+" return")
+			if got, want := stdout.String(), "Interrupted: preflight cancelled\n"; got != want {
+				t.Fatalf("stdout = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -277,13 +237,14 @@ func TestConsumeDownloadEventsGracefulInterruptDrainsStartedDownload(t *testing.
 	var stdout bytes.Buffer
 
 	go func() {
-		summary, interrupted := consumeDownloadEvents(
+		summary, interrupted := consumeDownloadEventsWithFlush(
 			&stdout,
 			events,
 			firstInterrupt,
 			forceInterrupt,
 			func() { stopSchedulingCalled <- struct{}{} },
 			func() { forceCancelCalled <- struct{}{} },
+			nil,
 		)
 		resultCh <- consumeResult{summary: summary, interrupted: interrupted}
 	}()
@@ -292,7 +253,7 @@ func TestConsumeDownloadEventsGracefulInterruptDrainsStartedDownload(t *testing.
 	close(firstInterrupt)
 	waitForSignalStage(t, stopSchedulingCalled, "stop scheduling callback")
 	assertSignalStagePending(t, forceCancelCalled, "force cancel callback")
-	events <- batch.Event{Index: 1, Track: track, Status: batch.StatusDone, Format: batch.ContainerMP3}
+	events <- batch.Event{Index: 1, Track: track, Status: batch.StatusDone}
 	close(events)
 
 	result := waitForConsumeResult(t, resultCh)
@@ -320,13 +281,14 @@ func TestConsumeDownloadEventsForceInterruptCancelsOnlyInFlightRequests(t *testi
 	resultCh := make(chan consumeResult, 1)
 
 	go func() {
-		summary, interrupted := consumeDownloadEvents(
+		summary, interrupted := consumeDownloadEventsWithFlush(
 			&bytes.Buffer{},
 			events,
 			firstInterrupt,
 			forceInterrupt,
 			func() { stopSchedulingCalled <- struct{}{} },
 			func() { forceCancelCalled <- struct{}{} },
+			nil,
 		)
 		resultCh <- consumeResult{summary: summary, interrupted: interrupted}
 	}()
@@ -413,12 +375,13 @@ func TestConsumeDownloadEventsPreservesSummaryWhileDrainingAfterInterrupt(t *tes
 	close(events)
 
 	var stdout bytes.Buffer
-	summary, interrupted := consumeDownloadEvents(
+	summary, interrupted := consumeDownloadEventsWithFlush(
 		&stdout,
 		events,
 		firstInterrupt,
 		nil,
 		func() {},
+		nil,
 		nil,
 	)
 
@@ -435,80 +398,56 @@ type consumeResult struct {
 	interrupted bool
 }
 
-type blockingPreflightClient struct {
+// preflightClientStub is a downloadPreflightClient for preflight tests: calls
+// to methods the stub does not expect panic with the method name, and blockOn
+// names the one method that must hang until the test cancels it.
+type preflightClientStub struct {
+	blockOn   string
 	started   chan struct{}
 	cancelled chan struct{}
 	returned  chan struct{}
 }
 
-func (c *blockingPreflightClient) AccountStatus() (*model.Account, error) {
+// block reports the call as started, waits for the test's cancellation, and
+// then reports the call as returned.
+func (c *preflightClientStub) block() error {
 	close(c.started)
 	<-c.cancelled
 	close(c.returned)
-	return nil, errors.New("request cancelled")
+	return errors.New("request cancelled")
 }
 
-func (*blockingPreflightClient) TrackInfo(string) (*model.Track, error) {
-	panic("TrackInfo must not be called after account cancellation")
-}
-
-func (*blockingPreflightClient) AlbumWithTracks(string) (*model.Album, error) {
-	panic("AlbumWithTracks must not be called after account cancellation")
-}
-
-func (*blockingPreflightClient) ArtistDirectAlbums(string) ([]model.Album, error) {
-	panic("ArtistDirectAlbums must not be called after account cancellation")
-}
-
-func (*blockingPreflightClient) UsersPlaylist(string, string) (*model.Playlist, error) {
-	panic("UsersPlaylist must not be called after account cancellation")
-}
-
-func (*blockingPreflightClient) PlaylistByUUID(string) (*model.Playlist, error) {
-	panic("PlaylistByUUID must not be called after account cancellation")
-}
-
-func (*blockingPreflightClient) Chart(string) (*model.Playlist, error) {
-	panic("Chart must not be called after account cancellation")
-}
-
-type blockingSourcePreflightClient struct {
-	started   chan struct{}
-	cancelled chan struct{}
-	returned  chan struct{}
-}
-
-func (*blockingSourcePreflightClient) AccountStatus() (*model.Account, error) {
+func (c *preflightClientStub) AccountStatus() (*model.Account, error) {
+	if c.blockOn == "AccountStatus" {
+		return nil, c.block()
+	}
 	return &model.Account{Uid: 1}, nil
 }
 
-func (c *blockingSourcePreflightClient) TrackInfo(string) (*model.Track, error) {
-	close(c.started)
-	<-c.cancelled
-	close(c.returned)
-	return nil, errors.New("request cancelled")
+func (c *preflightClientStub) TrackInfo(string) (*model.Track, error) {
+	if c.blockOn == "TrackInfo" {
+		return nil, c.block()
+	}
+	panic("TrackInfo must not be called")
 }
 
-func (*blockingSourcePreflightClient) AlbumWithTracks(string) (*model.Album, error) {
-	panic("AlbumWithTracks must not be called for a track URL")
+func (*preflightClientStub) AlbumWithTracks(string) (*model.Album, error) {
+	panic("AlbumWithTracks must not be called")
 }
 
-func (*blockingSourcePreflightClient) ArtistDirectAlbums(string) ([]model.Album, error) {
-	panic("ArtistDirectAlbums must not be called for a track URL")
+func (*preflightClientStub) ArtistDirectAlbums(string) ([]model.Album, error) {
+	panic("ArtistDirectAlbums must not be called")
 }
 
-func (*blockingSourcePreflightClient) UsersPlaylist(string, string) (*model.Playlist, error) {
-	panic("UsersPlaylist must not be called for a track URL")
+func (*preflightClientStub) UsersPlaylist(string, string) (*model.Playlist, error) {
+	panic("UsersPlaylist must not be called")
 }
 
-func (*blockingSourcePreflightClient) PlaylistByUUID(string) (*model.Playlist, error) {
-	panic("PlaylistByUUID must not be called for a track URL")
+func (*preflightClientStub) PlaylistByUUID(string) (*model.Playlist, error) {
+	panic("PlaylistByUUID must not be called")
 }
 
-func (*blockingSourcePreflightClient) Chart(string) (*model.Playlist, error) {
-	panic("Chart must not be called for a track URL")
-}
-
+func (*preflightClientStub) Chart(string) (*model.Playlist, error) { panic("Chart must not be called") }
 func waitForConsumeResult(t *testing.T, results <-chan consumeResult) consumeResult {
 	t.Helper()
 	select {
@@ -560,42 +499,24 @@ func TestReportSkippedAlbumsEscapesTitlesIDsAndErrors(t *testing.T) {
 }
 
 // artistPreflightClient resolves an artist with two albums, one of which cannot be loaded.
-type artistPreflightClient struct{}
-
-func (*artistPreflightClient) AccountStatus() (*model.Account, error) {
-	return &model.Account{Uid: 1}, nil
-}
-
-func (*artistPreflightClient) TrackInfo(string) (*model.Track, error) {
-	panic("TrackInfo must not be called for an artist URL")
-}
+type artistPreflightClient struct{ preflightClientStub }
 
 func (*artistPreflightClient) AlbumWithTracks(id string) (*model.Album, error) {
 	if id == "2" {
 		return nil, &utils.HTTPStatusError{StatusCode: http.StatusNotFound}
 	}
 	return &model.Album{
-		ID:      model.FlexibleID(id),
-		Title:   "Arrival",
-		Volumes: [][]model.Track{{{ID: model.FlexibleID("10"), Title: "Dancing Queen", Available: true}}},
+		ID:    model.FlexibleID(id),
+		Title: "Arrival",
+		Volumes: [][]model.Track{
+			{{ID: "10", Title: "Dancing Queen", Available: true}},
+		},
 	}, nil
 }
 
 func (*artistPreflightClient) ArtistDirectAlbums(string) ([]model.Album, error) {
 	return []model.Album{
-		{ID: model.FlexibleID("1"), Title: "Arrival"},
-		{ID: model.FlexibleID("2"), Title: "SOS"},
+		{ID: "1", Title: "Arrival"},
+		{ID: "2", Title: "SOS"},
 	}, nil
-}
-
-func (*artistPreflightClient) UsersPlaylist(string, string) (*model.Playlist, error) {
-	panic("UsersPlaylist must not be called for an artist URL")
-}
-
-func (*artistPreflightClient) PlaylistByUUID(string) (*model.Playlist, error) {
-	panic("PlaylistByUUID must not be called for an artist URL")
-}
-
-func (*artistPreflightClient) Chart(string) (*model.Playlist, error) {
-	panic("Chart must not be called for an artist URL")
 }

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,20 +22,6 @@ import (
 const (
 	baseURL  = "https://api.music.yandex.net"
 	signSalt = "XGRlBW9FXlekgbPrRHuSiA"
-)
-
-// Audio quality constants
-const (
-	Bitrate64  = 64
-	Bitrate128 = 128
-	Bitrate192 = 192
-	Bitrate320 = 320
-)
-
-// Audio codec constants
-const (
-	CodecMP3 = "mp3"
-	CodecAAC = "aac"
 )
 
 var ErrTrackAlreadyExists = errors.New("track file already exists")
@@ -58,19 +43,6 @@ func (defaultM4ATagger) Write(path string, tags m4aTagInput) error {
 
 type trackDownloadFunc func(track model.Track, outputDir string, options DownloadOptions) (string, error)
 
-type YaClient interface {
-	TrackInfo(id string) (*model.Track, error)
-	AlbumWithTracks(id string) (*model.Album, error)
-	ArtistDirectAlbums(id string) ([]model.Album, error)
-	UsersPlaylist(id string, username string) (*model.Playlist, error)
-	PlaylistByUUID(id string) (*model.Playlist, error)
-	Chart(region string) (*model.Playlist, error)
-	DownloadTrack(track model.Track, outputDir string) (string, error)
-	DownloadTrackWithOptions(track model.Track, outputDir string, options DownloadOptions) (string, error)
-	SetToken(token string)
-	AccountStatus() (*model.Account, error)
-}
-
 type Client struct {
 	httpClient         *utils.HttpClient
 	logger             *utils.DownloadLogger
@@ -79,7 +51,6 @@ type Client struct {
 	mp3Tagger          artifactTagger
 	m4aTagger          m4aTagger
 	userUID            int
-	username           string
 }
 
 func NewClient(httpClient *utils.HttpClient) *Client {
@@ -132,62 +103,42 @@ func (c *Client) ResetCancel() {
 func (c *Client) AccountStatus() (*model.Account, error) {
 	endpoint := fmt.Sprintf("%s/account/status", baseURL)
 
-	res, err := c.httpClient.Get(endpoint)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get account status: %w", err)
-	}
-
 	var data model.AccountStatusResponse
-	if err := parseResponse(res, &data); err != nil {
+	if err := c.fetchJSON(endpoint, &data, "account status"); err != nil {
 		return nil, err
 	}
 
 	if uid := data.Result.Account.Uid; uid != 0 {
 		c.userUID = uid
-		c.username = data.Result.Account.Login
 	}
 
 	return &data.Result.Account, nil
 }
 
 func (c *Client) TrackInfo(id string) (*model.Track, error) {
-	url := fmt.Sprintf("%s/tracks/%s", baseURL, id)
-
-	if res, err := c.httpClient.Get(url); err != nil {
+	var data model.TracksResponse
+	if err := c.fetchJSON(fmt.Sprintf("%s/tracks/%s", baseURL, id), &data, ""); err != nil {
 		return nil, err
-	} else {
-		var data model.TracksResponse
-		err = parseResponse(res, &data)
-		if err != nil {
-			return nil, err
-		}
-
-		if len(data.Result) == 0 {
-			return nil, fmt.Errorf("track not found")
-		}
-
-		return &data.Result[0], nil
 	}
+
+	if len(data.Result) == 0 {
+		return nil, fmt.Errorf("track not found")
+	}
+
+	return &data.Result[0], nil
 }
 
 func (c *Client) AlbumWithTracks(id string) (*model.Album, error) {
-	url := fmt.Sprintf("%s/albums/%s/with-tracks", baseURL, id)
-
-	if res, err := c.httpClient.Get(url); err != nil {
+	var data model.AlbumResponse
+	if err := c.fetchJSON(fmt.Sprintf("%s/albums/%s/with-tracks", baseURL, id), &data, ""); err != nil {
 		return nil, err
-	} else {
-		var data model.AlbumResponse
-		err = parseResponse(res, &data)
-		if err != nil {
-			return nil, err
-		}
-
-		if data.Result.ID.String() == "" && len(data.Result.Volumes) == 0 {
-			return nil, fmt.Errorf("album not found")
-		}
-
-		return &data.Result, nil
 	}
+
+	if data.Result.ID.String() == "" && len(data.Result.Volumes) == 0 {
+		return nil, fmt.Errorf("album not found")
+	}
+
+	return &data.Result, nil
 }
 
 const artistAlbumsPageSize = 50
@@ -198,13 +149,8 @@ func (c *Client) ArtistDirectAlbums(id string) ([]model.Album, error) {
 		endpoint := fmt.Sprintf("%s/artists/%s/direct-albums?page=%d&page-size=%d&sort-by=year",
 			baseURL, id, page, artistAlbumsPageSize)
 
-		res, err := c.httpClient.Get(endpoint)
-		if err != nil {
-			return nil, err
-		}
-
 		var data model.ArtistAlbumsResponse
-		if err := parseResponse(res, &data); err != nil {
+		if err := c.fetchJSON(endpoint, &data, ""); err != nil {
 			return nil, err
 		}
 
@@ -243,13 +189,8 @@ func (c *Client) Chart(region string) (*model.Playlist, error) {
 		url = fmt.Sprintf("%s/%s", url, region)
 	}
 
-	res, err := c.httpClient.Get(url)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get chart: %w", err)
-	}
-
 	var data model.ChartResponse
-	if err := parseResponse(res, &data); err != nil {
+	if err := c.fetchJSON(url, &data, "chart"); err != nil {
 		return nil, err
 	}
 
@@ -261,50 +202,12 @@ func (c *Client) Chart(region string) (*model.Playlist, error) {
 }
 
 func (c *Client) fetchPlaylist(url string) (*model.Playlist, error) {
-	if res, err := c.httpClient.Get(url); err != nil {
-		return nil, err
-	} else {
-		var data model.PlaylistResponse
-
-		err = parseResponse(res, &data)
-		if err != nil {
-			return nil, err
-		}
-
-		return &data.Result, nil
-	}
-}
-
-func (c *Client) UsersPlaylists(ids string) ([]model.Playlist, error) {
-	if c.userUID == 0 {
-		return nil, fmt.Errorf("this API requires user authorization")
-	}
-
-	if len(ids) < 1 {
-		return nil, fmt.Errorf("you must specify more than one playlist id")
-	}
-
-	params := url.Values{}
-	params.Add("kinds", ids)
-
-	url := fmt.Sprintf("%s/users/%d/playlists?%s", baseURL, c.userUID, params.Encode())
-
-	res, err := c.httpClient.Post(url, nil)
-	if err != nil {
+	var data model.PlaylistResponse
+	if err := c.fetchJSON(url, &data, ""); err != nil {
 		return nil, err
 	}
 
-	var data model.PlaylistsResponse
-	err = parseResponse(res, &data)
-	if err != nil {
-		return nil, err
-	}
-
-	return data.Result, nil
-}
-
-func (c *Client) TracksDownloadInfo(trackId string) ([]model.DownloadInfo, error) {
-	return c.tracksDownloadInfo(utils.RequestLogContext{}, trackId)
+	return &data.Result, nil
 }
 
 func (c *Client) tracksDownloadInfo(reqCtx utils.RequestLogContext, trackId string) ([]model.DownloadInfo, error) {
@@ -331,10 +234,6 @@ func (c *Client) tracksDownloadInfo(reqCtx utils.RequestLogContext, trackId stri
 	return data.Result, nil
 }
 
-func (c *Client) TrackDownloadLink(url string) (string, error) {
-	return c.trackDownloadLink(utils.RequestLogContext{}, url)
-}
-
 func (c *Client) trackDownloadLink(reqCtx utils.RequestLogContext, url string) (string, error) {
 	res, err := c.httpClient.GetWithContext(reqCtx, url)
 	if err != nil {
@@ -356,10 +255,6 @@ func (c *Client) trackDownloadLink(reqCtx utils.RequestLogContext, url string) (
 	)
 
 	return link, nil
-}
-
-func (c *Client) DownloadTrack(track model.Track, outputDir string) (string, error) {
-	return c.DownloadTrackWithOptions(track, outputDir, DownloadOptions{})
 }
 
 func (c *Client) DownloadTrackWithOptions(track model.Track, outputDir string, options DownloadOptions) (string, error) {
@@ -392,21 +287,8 @@ func (c *Client) downloadTrackMP3(track model.Track, outputDir string, options D
 		"format", AudioFormatMP3,
 	)
 
-	exists, err := utils.FileExists(filename)
-	if err != nil {
-		c.logTrackFailure(trackCtx, "precheck", err,
-			"filename", filename,
-		)
-		return "", fmt.Errorf("failed to inspect destination file: %w", err)
-	}
-
-	if exists {
-		c.logTrack(slog.LevelInfo, trackCtx, "skipped",
-			"stage", "precheck",
-			"reason", "already_exists",
-			"filename", filename,
-		)
-		return filename, fmt.Errorf("%w: %s", ErrTrackAlreadyExists, filename)
+	if result, err := c.precheckDestination(trackCtx, filename); err != nil {
+		return result, err
 	}
 
 	info, err := c.tracksDownloadInfo(c.requestContext(trackCtx, "download_info", "fetch_download_info"), track.ID.String())
@@ -503,21 +385,8 @@ func (c *Client) downloadTrackLossless(track model.Track, outputDir string, opti
 		"codec", info.Codec,
 	)
 
-	exists, err := utils.FileExists(filename)
-	if err != nil {
-		c.logTrackFailure(trackCtx, "precheck", err,
-			"filename", filename,
-		)
-		return "", fmt.Errorf("failed to inspect destination file: %w", err)
-	}
-	if exists {
-		c.logTrack(slog.LevelInfo, trackCtx, "skipped",
-			"stage", "precheck",
-			"reason", "already_exists",
-			"filename", filename,
-			"format", AudioFormatFLAC,
-		)
-		return filename, fmt.Errorf("%w: %s", ErrTrackAlreadyExists, filename)
+	if result, err := c.precheckDestination(trackCtx, filename, "format", AudioFormatFLAC); err != nil {
+		return result, err
 	}
 
 	c.logTrack(slog.LevelInfo, trackCtx, "download option selected",
@@ -574,16 +443,23 @@ func (c *Client) downloadTrackLossless(track model.Track, outputDir string, opti
 	return result.Filename, nil
 }
 
-func (c *Client) waitCoverDownload(trackCtx utils.TrackLogContext, coverCh <-chan coverDownloadResult) coverDownloadResult {
-	cover := <-coverCh
-	if cover.err != nil {
-		c.logTrack(slog.LevelWarn, trackCtx, "cover download ignored",
-			"stage", "download_cover",
-			"error", cover.err,
+// precheckDestination reports a destination file that already exists. The
+// returned error is ErrTrackAlreadyExists with the filename, or a FileExists
+// failure; attrs are appended to the skip log entry.
+func (c *Client) precheckDestination(trackCtx utils.TrackLogContext, filename string, attrs ...any) (string, error) {
+	exists, err := utils.FileExists(filename)
+	if err != nil {
+		c.logTrackFailure(trackCtx, "precheck", err,
+			"filename", filename,
 		)
+		return "", fmt.Errorf("failed to inspect destination file: %w", err)
 	}
-
-	return cover
+	if exists {
+		c.logTrack(slog.LevelInfo, trackCtx, "skipped",
+			append([]any{"stage", "precheck", "reason", "already_exists", "filename", filename}, attrs...)...)
+		return filename, fmt.Errorf("%w: %s", ErrTrackAlreadyExists, filename)
+	}
+	return "", nil
 }
 
 func buildTrackFilename(track model.Track, outputDir, filenameSuffix string) string {
@@ -622,9 +498,21 @@ func trackFilenameBase(track model.Track) string {
 	}
 }
 
-func parseResponse(responseBody []byte, response interface{}) error {
-	err := json.Unmarshal(responseBody, &response)
+// resource labels transport errors only, preserving the existing CLI diagnostics.
+func (c *Client) fetchJSON(url string, out any, resource string) error {
+	res, err := c.httpClient.Get(url)
 	if err != nil {
+		if resource != "" {
+			return fmt.Errorf("failed to get %s: %w", resource, err)
+		}
+		return err
+	}
+
+	return parseResponse(res, out)
+}
+
+func parseResponse(responseBody []byte, response any) error {
+	if err := json.Unmarshal(responseBody, response); err != nil {
 		return fmt.Errorf("error parsing response: %v", err)
 	}
 

@@ -2,8 +2,6 @@ package ya
 
 import (
 	"fmt"
-	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"ya-music/ya/model"
@@ -70,17 +68,8 @@ func addFLACComment(comments *flacvorbis.MetaDataBlockVorbisComment, key string,
 }
 
 func readFLACCoverPicture(coverPath string) (*flac.MetaDataBlock, bool) {
-	if strings.TrimSpace(coverPath) == "" {
-		return nil, false
-	}
-
-	picture, err := os.ReadFile(coverPath)
-	if err != nil || len(picture) == 0 {
-		return nil, false
-	}
-
-	mimeType := http.DetectContentType(picture)
-	if !strings.HasPrefix(mimeType, "image/") {
+	mimeType, picture, ok := readCoverImage(coverPath)
+	if !ok {
 		return nil, false
 	}
 

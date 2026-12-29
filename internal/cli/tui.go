@@ -19,14 +19,13 @@ func runTUI(args []string, stderr io.Writer) int {
 	if !parsed.proceed {
 		return parsed.exitCode
 	}
-	options := parsed.options
 
 	if isKnownProblematicTerm(os.Getenv("TERM")) {
 		fmt.Fprintln(stderr, problematicTermWarning(os.Getenv("TERM")))
 		return 2
 	}
 
-	settings := options.settings
+	settings := parsed.options
 	downloadLogger, client, err := newLoggedClient(settings.Timeout, settings.ProxyURL, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -55,7 +54,7 @@ func runTUI(args []string, stderr io.Writer) int {
 	)
 
 	if os.Getenv("DEBUG") != "" {
-		utils.NewLogger("").CleanLogFile()
+		utils.CleanDebugLog()
 	}
 
 	if _, err := prog.Run(); err != nil {

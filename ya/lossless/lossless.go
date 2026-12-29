@@ -27,7 +27,6 @@ var (
 )
 
 type HTTPClient interface {
-	GetWithContext(reqCtx utils.RequestLogContext, url string) ([]byte, error)
 	GetWithContextAndHeaders(reqCtx utils.RequestLogContext, url string, headers map[string]string) ([]byte, error)
 	DownloadBytesWithContext(reqCtx utils.RequestLogContext, url string) ([]byte, error)
 }
@@ -44,11 +43,6 @@ type DownloadInfo struct {
 	URLs    []string
 	Key     string
 	Bitrate int
-}
-
-type DownloadResult struct {
-	Info DownloadInfo
-	Data []byte
 }
 
 type fileInfoResponse struct {
@@ -74,23 +68,6 @@ func NewDownloader(httpClient HTTPClient) *Downloader {
 		baseURL:    defaultBaseURL,
 		now:        time.Now,
 	}
-}
-
-func (d *Downloader) Download(reqCtx utils.RequestLogContext, trackID string, userUID int) (DownloadResult, error) {
-	info, err := d.GetDownloadInfo(reqCtx, trackID, userUID)
-	if err != nil {
-		return DownloadResult{}, err
-	}
-
-	data, err := d.DownloadAudio(reqCtx, info)
-	if err != nil {
-		return DownloadResult{}, err
-	}
-
-	return DownloadResult{
-		Info: info,
-		Data: data,
-	}, nil
 }
 
 func (d *Downloader) GetDownloadInfo(reqCtx utils.RequestLogContext, trackID string, userUID int) (DownloadInfo, error) {

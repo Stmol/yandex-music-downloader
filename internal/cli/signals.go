@@ -22,13 +22,9 @@ type interruptSignalCommand struct {
 func newInterruptSignals() interruptSignals {
 	signalCh := make(chan os.Signal, 2)
 	signal.Notify(signalCh, os.Interrupt, syscall.SIGTERM)
-	return routeInterruptSignals(signalCh, func() {
+	return routeInterruptSignalsWithBeforeRoute(signalCh, func() {
 		signal.Stop(signalCh)
-	})
-}
-
-func routeInterruptSignals(signalCh <-chan os.Signal, unregister func()) interruptSignals {
-	return routeInterruptSignalsWithBeforeRoute(signalCh, unregister, nil)
+	}, nil)
 }
 
 func routeInterruptSignalsWithBeforeRoute(

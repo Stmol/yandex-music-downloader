@@ -53,6 +53,27 @@ func (f *fakeLosslessDownloader) DownloadAudio(_ utils.RequestLogContext, info l
 	return f.data, nil
 }
 
+func fatallingMP3Downloader(t *testing.T) trackDownloadFunc {
+	t.Helper()
+
+	return func(_ model.Track, _ string, _ DownloadOptions) (string, error) {
+		t.Fatal("mp3 fallback should not be called")
+		return "", nil
+	}
+}
+
+func newFLACMP4TestClient(t *testing.T, httpClient *utils.HttpClient, data []byte) *Client {
+	t.Helper()
+
+	client := NewClient(httpClient)
+	client.userUID = 77
+	client.losslessDownloader = &fakeLosslessDownloader{
+		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac-mp4", Bitrate: 0},
+		data: data,
+	}
+	return client
+}
+
 func TestDownloadTrackReturnsAlreadyExistsSentinel(t *testing.T) {
 	outputDir := t.TempDir()
 	track := model.Track{
@@ -158,10 +179,7 @@ func TestDownloadTrackWithOptionsWritesFLACWhenLosslessSucceeds(t *testing.T) {
 		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac", Bitrate: 1411},
 		data: minimalFLACBytes(),
 	}
-	client.mp3Downloader = func(_ model.Track, _ string, _ DownloadOptions) (string, error) {
-		t.Fatal("mp3 fallback should not be called")
-		return "", nil
-	}
+	client.mp3Downloader = fatallingMP3Downloader(t)
 
 	filename, err := client.DownloadTrackWithOptions(track, outputDir, DownloadOptions{
 		AudioFormat:    AudioFormatFLAC,
@@ -170,8 +188,7 @@ func TestDownloadTrackWithOptionsWritesFLACWhenLosslessSucceeds(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(outputDir, "Artist - Song [10].flac"), filename)
-	data, err := os.ReadFile(filename)
-	require.NoError(t, err)
+	data := requireFileBytes(t, filename)
 	assert.Contains(t, string(data), "TITLE=Song")
 	assert.Contains(t, string(data), "ARTIST=Artist")
 	assert.Contains(t, string(data), "ALBUM=Album")
@@ -181,8 +198,6 @@ func TestDownloadTrackWithOptionsWritesFLACWhenLosslessSucceeds(t *testing.T) {
 func TestDownloadTrackWithOptionsWritesFLACMP4AsM4A(t *testing.T) {
 	outputDir := t.TempDir()
 	fixture := copyFixture(t, "taggable-stco.m4a")
-	fixtureData, err := os.ReadFile(fixture)
-	require.NoError(t, err)
 	fixtureFTYP := readMP4FileTypeBox(t, fixture)
 
 	track := model.Track{
@@ -191,31 +206,21 @@ func TestDownloadTrackWithOptionsWritesFLACMP4AsM4A(t *testing.T) {
 		Available: true,
 		Artists:   []model.Artist{{Name: "Artist"}},
 	}
-	client := NewClient(nil)
-	client.userUID = 77
-	client.losslessDownloader = &fakeLosslessDownloader{
-		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac-mp4", Bitrate: 0},
-		data: fixtureData,
-	}
-	client.mp3Downloader = func(_ model.Track, _ string, _ DownloadOptions) (string, error) {
-		t.Fatal("mp3 fallback should not be called")
-		return "", nil
-	}
+	client := newFLACMP4TestClient(t, nil, requireFileBytes(t, fixture))
+	client.mp3Downloader = fatallingMP3Downloader(t)
 
 	filename, err := client.DownloadTrackWithOptions(track, outputDir, DownloadOptions{AudioFormat: AudioFormatFLAC})
 
 	require.NoError(t, err)
 	assert.Equal(t, buildTrackFilenameWithExtension(track, outputDir, ".m4a", ""), filename)
-	data, err := os.ReadFile(filename)
-	require.NoError(t, err)
+	data := requireFileBytes(t, filename)
 	assert.Equal(t, fixtureFTYP, readMP4FileTypeBox(t, filename))
 	assert.NotEmpty(t, data)
 }
 
 func TestDownloadTrackWithOptionsWritesFLACMP4AsM4AWithMetadata(t *testing.T) {
 	outputDir := t.TempDir()
-	fixtureData, err := os.ReadFile(copyFixture(t, "taggable-stco.m4a"))
-	require.NoError(t, err)
+	fixtureData := requireFileBytes(t, copyFixture(t, "taggable-stco.m4a"))
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
@@ -236,16 +241,8 @@ func TestDownloadTrackWithOptionsWritesFLACMP4AsM4AWithMetadata(t *testing.T) {
 		}},
 	}
 
-	client := NewClient(utils.NewHttpClient())
-	client.userUID = 77
-	client.losslessDownloader = &fakeLosslessDownloader{
-		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac-mp4", Bitrate: 0},
-		data: fixtureData,
-	}
-	client.mp3Downloader = func(_ model.Track, _ string, _ DownloadOptions) (string, error) {
-		t.Fatal("mp3 fallback should not be called")
-		return "", nil
-	}
+	client := newFLACMP4TestClient(t, utils.NewHttpClient(), fixtureData)
+	client.mp3Downloader = fatallingMP3Downloader(t)
 
 	filename, err := client.DownloadTrackWithOptions(track, outputDir, DownloadOptions{AudioFormat: AudioFormatFLAC})
 
@@ -274,23 +271,14 @@ func (r *recordingM4ATagger) Write(path string, tags m4aTagInput) error {
 
 func TestDownloadTrackWithOptionsKeepsM4AWhenTaggingFails(t *testing.T) {
 	outputDir := t.TempDir()
-	fixtureData, err := os.ReadFile(copyFixture(t, "taggable-stco.m4a"))
-	require.NoError(t, err)
+	fixtureData := requireFileBytes(t, copyFixture(t, "taggable-stco.m4a"))
 
 	var logs bytes.Buffer
 	httpClient := utils.NewHttpClientWithLogger(utils.NewDownloadLoggerForWriter(&logs))
-	client := NewClient(httpClient)
-	client.userUID = 77
+	client := newFLACMP4TestClient(t, httpClient, fixtureData)
 	tagger := &recordingM4ATagger{err: errors.New("tag boom")}
 	client.m4aTagger = tagger
-	client.losslessDownloader = &fakeLosslessDownloader{
-		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac-mp4", Bitrate: 0},
-		data: fixtureData,
-	}
-	client.mp3Downloader = func(_ model.Track, _ string, _ DownloadOptions) (string, error) {
-		t.Fatal("mp3 fallback should not be called")
-		return "", nil
-	}
+	client.mp3Downloader = fatallingMP3Downloader(t)
 
 	track := model.Track{
 		ID:        model.FlexibleID("11"),
@@ -302,8 +290,7 @@ func TestDownloadTrackWithOptionsKeepsM4AWhenTaggingFails(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, buildTrackFilenameWithExtension(track, outputDir, ".m4a", ""), filename)
-	data, err := os.ReadFile(filename)
-	require.NoError(t, err)
+	data := requireFileBytes(t, filename)
 	assert.Equal(t, fixtureData, data)
 	assert.Equal(t, 1, tagger.calls)
 	assert.Contains(t, logs.String(), "M4A metadata skipped; keeping audio")
@@ -313,8 +300,7 @@ func TestDownloadTrackWithOptionsKeepsM4AWhenTaggingFails(t *testing.T) {
 
 func TestDownloadTrackWithOptionsKeepsM4AWhenCoverFails(t *testing.T) {
 	outputDir := t.TempDir()
-	fixtureData, err := os.ReadFile(copyFixture(t, "taggable-stco.m4a"))
-	require.NoError(t, err)
+	fixtureData := requireFileBytes(t, copyFixture(t, "taggable-stco.m4a"))
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -332,16 +318,8 @@ func TestDownloadTrackWithOptionsKeepsM4AWhenCoverFails(t *testing.T) {
 			Title: "Album",
 		}},
 	}
-	client := NewClient(utils.NewHttpClient())
-	client.userUID = 77
-	client.losslessDownloader = &fakeLosslessDownloader{
-		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac-mp4", Bitrate: 0},
-		data: fixtureData,
-	}
-	client.mp3Downloader = func(_ model.Track, _ string, _ DownloadOptions) (string, error) {
-		t.Fatal("mp3 fallback should not be called")
-		return "", nil
-	}
+	client := newFLACMP4TestClient(t, utils.NewHttpClient(), fixtureData)
+	client.mp3Downloader = fatallingMP3Downloader(t)
 
 	filename, err := client.DownloadTrackWithOptions(track, outputDir, DownloadOptions{AudioFormat: AudioFormatFLAC})
 
@@ -355,25 +333,16 @@ func TestDownloadTrackWithOptionsKeepsM4AWhenCoverFails(t *testing.T) {
 
 func TestDownloadTrackWithOptionsDoesNotTouchExistingFinalM4AOnTagFailure(t *testing.T) {
 	outputDir := t.TempDir()
-	fixtureData, err := os.ReadFile(copyFixture(t, "taggable-stco.m4a"))
-	require.NoError(t, err)
+	fixtureData := requireFileBytes(t, copyFixture(t, "taggable-stco.m4a"))
 
 	unrelated := filepath.Join(outputDir, "other-final.m4a")
 	require.NoError(t, os.WriteFile(unrelated, []byte("do-not-touch"), 0644))
 	unrelatedBefore := sha256File(t, unrelated)
 
+	client := newFLACMP4TestClient(t, nil, fixtureData)
 	tagger := &recordingM4ATagger{err: errors.New("tag boom")}
-	client := NewClient(nil)
-	client.userUID = 77
 	client.m4aTagger = tagger
-	client.losslessDownloader = &fakeLosslessDownloader{
-		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac-mp4", Bitrate: 0},
-		data: fixtureData,
-	}
-	client.mp3Downloader = func(_ model.Track, _ string, _ DownloadOptions) (string, error) {
-		t.Fatal("mp3 fallback should not be called")
-		return "", nil
-	}
+	client.mp3Downloader = fatallingMP3Downloader(t)
 
 	track := model.Track{
 		ID:        model.FlexibleID("11"),
@@ -400,91 +369,83 @@ func TestMalformedM4AFixtureCopyPreservesChecksum(t *testing.T) {
 	copyHashBefore := sha256File(t, copyPath)
 	assert.Equal(t, sourceHashBefore, copyHashBefore)
 
-	data, err := os.ReadFile(copyPath)
-	require.NoError(t, err)
+	data := requireFileBytes(t, copyPath)
 	assert.NotEmpty(t, data)
 
 	assert.Equal(t, copyHashBefore, sha256File(t, copyPath))
 	assert.Equal(t, sourceHashBefore, sha256File(t, sourcePath))
 }
 
-func TestDownloadTrackWithOptionsRejectsInvalidFLACMagic(t *testing.T) {
-	outputDir := t.TempDir()
-	track := model.Track{
-		ID:        model.FlexibleID("13"),
-		Title:     "Song",
-		Available: true,
-	}
-	client := NewClient(nil)
-	client.userUID = 1
-	client.losslessDownloader = &fakeLosslessDownloader{
-		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac", Bitrate: 1411},
-		data: []byte("not-flac-data"),
-	}
-
-	destination := buildTrackFilenameWithExtension(track, outputDir, ".flac", "")
-	filename, err := client.downloadTrackLossless(track, outputDir, DownloadOptions{AudioFormat: AudioFormatFLAC})
-
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "lossless response is not a flac stream")
-	assert.Empty(t, filename)
-
-	_, statErr := os.Stat(destination)
-	assert.True(t, os.IsNotExist(statErr))
-	assertNoArtifactTempFiles(t, outputDir)
-}
-
-func TestDownloadTrackWithOptionsRejectsUnknownLosslessCodec(t *testing.T) {
-	outputDir := t.TempDir()
-	track := model.Track{
-		ID:        model.FlexibleID("14"),
-		Title:     "Song",
-		Available: true,
-	}
-	client := NewClient(nil)
-	client.userUID = 1
-	client.losslessDownloader = &fakeLosslessDownloader{
-		info: lossless.DownloadInfo{Quality: "lossless", Codec: "alac", Bitrate: 1411},
-		data: []byte("audio"),
-	}
-
-	destination := buildTrackFilenameWithExtension(track, outputDir, ".flac", "")
-	filename, err := client.downloadTrackLossless(track, outputDir, DownloadOptions{AudioFormat: AudioFormatFLAC})
-
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, lossless.ErrNoFLACDownloadInfo)
-	assert.Empty(t, filename)
-
-	_, statErr := os.Stat(destination)
-	assert.True(t, os.IsNotExist(statErr))
-	assertNoArtifactTempFiles(t, outputDir)
-}
-
-func TestDownloadTrackWithOptionsReturnsFLACTagErrorWithoutDestination(t *testing.T) {
-	outputDir := t.TempDir()
-	track := model.Track{
-		ID:        model.FlexibleID("15"),
-		Title:     "Song",
-		Available: true,
-		Artists:   []model.Artist{{Name: "Artist"}},
-	}
-	client := NewClient(nil)
-	client.userUID = 1
-	client.losslessDownloader = &fakeLosslessDownloader{
-		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac", Bitrate: 1411},
-		data: []byte("fLaCinvalid"),
+func TestDownloadTrackWithOptionsRejectsInvalidLosslessPayload(t *testing.T) {
+	tests := []struct {
+		name      string
+		track     model.Track
+		codec     string
+		data      []byte
+		errSubstr string
+		errIs     error
+		wantDest  bool
+	}{
+		{
+			name:      "rejects invalid flac magic",
+			track:     model.Track{ID: model.FlexibleID("13"), Title: "Song", Available: true},
+			codec:     "flac",
+			data:      []byte("not-flac-data"),
+			errSubstr: "lossless response is not a flac stream",
+		},
+		{
+			name:  "rejects unknown lossless codec",
+			track: model.Track{ID: model.FlexibleID("14"), Title: "Song", Available: true},
+			codec: "alac",
+			data:  []byte("audio"),
+			errIs: lossless.ErrNoFLACDownloadInfo,
+		},
+		{
+			name: "returns flac tag error without destination",
+			track: model.Track{
+				ID:        model.FlexibleID("15"),
+				Title:     "Song",
+				Available: true,
+				Artists:   []model.Artist{{Name: "Artist"}},
+			},
+			codec:     "flac",
+			data:      []byte("fLaCinvalid"),
+			errSubstr: "failed to write flac tags",
+			wantDest:  true,
+		},
 	}
 
-	destination := buildTrackFilenameWithExtension(track, outputDir, ".flac", "")
-	filename, err := client.downloadTrackLossless(track, outputDir, DownloadOptions{AudioFormat: AudioFormatFLAC})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outputDir := t.TempDir()
+			client := NewClient(nil)
+			client.userUID = 1
+			client.losslessDownloader = &fakeLosslessDownloader{
+				info: lossless.DownloadInfo{Quality: "lossless", Codec: tt.codec, Bitrate: 1411},
+				data: tt.data,
+			}
 
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to write flac tags")
-	assert.Equal(t, destination, filename)
+			destination := buildTrackFilenameWithExtension(tt.track, outputDir, ".flac", "")
+			filename, err := client.downloadTrackLossless(tt.track, outputDir, DownloadOptions{AudioFormat: AudioFormatFLAC})
 
-	_, statErr := os.Stat(destination)
-	assert.True(t, os.IsNotExist(statErr))
-	assertNoArtifactTempFiles(t, outputDir)
+			require.Error(t, err)
+			if tt.errSubstr != "" {
+				assert.Contains(t, err.Error(), tt.errSubstr)
+			}
+			if tt.errIs != nil {
+				assert.ErrorIs(t, err, tt.errIs)
+			}
+			if tt.wantDest {
+				assert.Equal(t, destination, filename)
+			} else {
+				assert.Empty(t, filename)
+			}
+
+			_, statErr := os.Stat(destination)
+			assert.True(t, os.IsNotExist(statErr))
+			assertNoArtifactTempFiles(t, outputDir)
+		})
+	}
 }
 
 func TestDownloadTrackWithOptionsFallsBackToMP3WhenFLACTaggingFails(t *testing.T) {
@@ -749,12 +710,18 @@ func TestTrackFilenameBaseFallsBackWhenArtistIsMissing(t *testing.T) {
 	assert.Equal(t, "Track Name", trackFilenameBase(track))
 }
 
+func requireFileBytes(t *testing.T, path string) []byte {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return data
+}
+
 func copyFixture(t *testing.T, name string) string {
 	t.Helper()
 
-	sourcePath := filepath.Join("testdata", "m4a", name)
-	data, err := os.ReadFile(sourcePath)
-	require.NoError(t, err)
+	data := requireFileBytes(t, filepath.Join("testdata", "m4a", name))
 
 	destinationPath := filepath.Join(t.TempDir(), name)
 	require.NoError(t, os.WriteFile(destinationPath, data, 0644))
@@ -764,8 +731,7 @@ func copyFixture(t *testing.T, name string) string {
 func readMP4FileTypeBox(t *testing.T, path string) []byte {
 	t.Helper()
 
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
+	data := requireFileBytes(t, path)
 	require.GreaterOrEqual(t, len(data), 8)
 
 	size := int(binary.BigEndian.Uint32(data[:4]))
@@ -779,10 +745,7 @@ func readMP4FileTypeBox(t *testing.T, path string) []byte {
 func sha256File(t *testing.T, path string) string {
 	t.Helper()
 
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-
-	sum := sha256.Sum256(data)
+	sum := sha256.Sum256(requireFileBytes(t, path))
 	return hex.EncodeToString(sum[:])
 }
 

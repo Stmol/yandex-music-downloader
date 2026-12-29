@@ -12,6 +12,20 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// renderItemAt renders items[index] through a throwaway list of the given
+// width and returns the ANSI-stripped row.
+func renderItemAt(items []list.Item, width, index int) string {
+	modelList := list.New(items, TrackListItem{}, width, 20)
+	var row bytes.Buffer
+	TrackListItem{}.Render(&row, modelList, index, items[index])
+	return ansi.Strip(row.String())
+}
+
+// renderRow renders a single item through a throwaway list of the given width.
+func renderRow(item TrackListItem, width int) string {
+	return renderItemAt([]list.Item{item}, width, 0)
+}
+
 func TestTrackListItemRenderKeepsStatusColumnAlignedForTripleDigitIndexes(t *testing.T) {
 	items := make([]list.Item, 120)
 	for i := range items {
@@ -25,123 +39,52 @@ func TestTrackListItemRenderKeepsStatusColumnAlignedForTripleDigitIndexes(t *tes
 		}
 	}
 
-	modelList := list.New(items, TrackListItem{}, 80, 20)
-	renderer := TrackListItem{}
-
-	var twoDigit bytes.Buffer
-	renderer.Render(&twoDigit, modelList, 90, items[90])
-
-	var threeDigit bytes.Buffer
-	renderer.Render(&threeDigit, modelList, 100, items[100])
-
-	twoDigitRow := ansi.Strip(twoDigit.String())
-	threeDigitRow := ansi.Strip(threeDigit.String())
+	twoDigitRow := renderItemAt(items, 80, 90)
+	threeDigitRow := renderItemAt(items, 80, 100)
 
 	assert.Equal(t, strings.Index(twoDigitRow, "Ready"), strings.Index(threeDigitRow, "Ready"))
 }
 
 func TestTrackListItemRenderFillsListWidth(t *testing.T) {
-	items := []list.Item{
-		TrackListItem{
-			uid: "item",
-			track: &model.Track{
-				Title:   "Intazrin",
-				Artists: []model.Artist{{Name: "D"}},
-			},
+	tests := []struct {
+		name     string
+		item     TrackListItem
+		width    int
+		contains string
+	}{
+		{"ready track", TrackListItem{
+			uid:    "item",
+			track:  &model.Track{Title: "Intazrin", Artists: []model.Artist{{Name: "D"}}},
 			status: TrackStatusReady,
-		},
+		}, 160, ""},
+		{"downloaded mp3", TrackListItem{
+			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloaded, format: "MP3",
+		}, 80, ""},
+		{"downloaded flac", TrackListItem{
+			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloaded, format: "FLAC",
+		}, 80, "✓ FLAC"},
+		{"oversized format label", TrackListItem{
+			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloaded, format: "SUPERLONGFORMATNAME",
+		}, 80, ""},
+		{"downloading marker", TrackListItem{
+			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloading,
+		}, 80, "● Downloading..."},
 	}
-	modelList := list.New(items, TrackListItem{}, 160, 20)
-	renderer := TrackListItem{}
-
-	var row bytes.Buffer
-	renderer.Render(&row, modelList, 0, items[0])
-
-	assert.Equal(t, 160, ansi.StringWidth(ansi.Strip(row.String())))
-}
-
-func TestTrackListItemRenderDownloadedStatusFitsListWidth(t *testing.T) {
-	formats := []string{"MP3", "FLAC"}
-	for _, format := range formats {
-		t.Run(format, func(t *testing.T) {
-			items := []list.Item{
-				TrackListItem{
-					uid:    "item",
-					track:  &model.Track{Title: "Song"},
-					status: TrackStatusDownloaded,
-					format: format,
-				},
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			row := renderRow(tt.item, tt.width)
+			if tt.contains != "" {
+				assert.Contains(t, row, tt.contains)
 			}
-			modelList := list.New(items, TrackListItem{}, 80, 20)
-			renderer := TrackListItem{}
-
-			var row bytes.Buffer
-			renderer.Render(&row, modelList, 0, items[0])
-
-			assert.Equal(t, 80, ansi.StringWidth(ansi.Strip(row.String())))
+			assert.Equal(t, tt.width, ansi.StringWidth(row))
 		})
 	}
-}
-
-func TestTrackListItemRenderLongStatusFitsListWidth(t *testing.T) {
-	items := []list.Item{
-		TrackListItem{
-			uid:    "item",
-			track:  &model.Track{Title: "Song"},
-			status: TrackStatusDownloaded,
-			format: "SUPERLONGFORMATNAME",
-		},
-	}
-	modelList := list.New(items, TrackListItem{}, 80, 20)
-	renderer := TrackListItem{}
-
-	var row bytes.Buffer
-	renderer.Render(&row, modelList, 0, items[0])
-
-	assert.Equal(t, 80, ansi.StringWidth(ansi.Strip(row.String())))
-}
-
-func TestTrackListItemDownloadedStatusIncludesFormat(t *testing.T) {
-	items := []list.Item{
-		TrackListItem{
-			uid:    "item",
-			track:  &model.Track{Title: "Song"},
-			status: TrackStatusDownloaded,
-			format: "FLAC",
-		},
-	}
-	modelList := list.New(items, TrackListItem{}, 80, 20)
-	renderer := TrackListItem{}
-
-	var row bytes.Buffer
-	renderer.Render(&row, modelList, 0, items[0])
-
-	assert.Contains(t, ansi.Strip(row.String()), "✓ FLAC")
 }
 
 func TestTrackListItemDownloadedStatusDefaultsToMP3(t *testing.T) {
 	item := TrackListItem{status: TrackStatusDownloaded}
 
 	assert.Equal(t, "✓ MP3", item.statusLabel())
-}
-
-func TestTrackListItemDownloadingStatusUsesRunningMarker(t *testing.T) {
-	items := []list.Item{
-		TrackListItem{
-			uid:    "item",
-			track:  &model.Track{Title: "Song"},
-			status: TrackStatusDownloading,
-		},
-	}
-	modelList := list.New(items, TrackListItem{}, 80, 20)
-	renderer := TrackListItem{}
-
-	var row bytes.Buffer
-	renderer.Render(&row, modelList, 0, items[0])
-
-	plainRow := ansi.Strip(row.String())
-	assert.Contains(t, plainRow, "● Downloading...")
-	assert.Equal(t, 80, ansi.StringWidth(plainRow))
 }
 
 func TestTrackListItemKeepsNumberAndTitleColumnsStableWhenHidingDuplicates(t *testing.T) {
@@ -160,18 +103,19 @@ func TestTrackListItemKeepsNumberAndTitleColumnsStableWhenHidingDuplicates(t *te
 	}
 
 	m.updateTrackList()
-	fullItems := m.trackList.Items()
-	var fullRow bytes.Buffer
-	TrackListItem{}.Render(&fullRow, m.trackList, 0, fullItems[0])
+
+	renderFirstRow := func() string {
+		items := m.trackList.Items()
+		var row bytes.Buffer
+		TrackListItem{}.Render(&row, m.trackList, 0, items[0])
+		return ansi.Strip(row.String())
+	}
+
+	fullPlain := renderFirstRow()
 
 	_, _ = m.Update(keyText("t"))
-	hiddenItems := m.trackList.Items()
-	assert.Len(t, hiddenItems, 81)
-	var hiddenRow bytes.Buffer
-	TrackListItem{}.Render(&hiddenRow, m.trackList, 0, hiddenItems[0])
-
-	fullPlain := ansi.Strip(fullRow.String())
-	hiddenPlain := ansi.Strip(hiddenRow.String())
+	assert.Len(t, m.trackList.Items(), 81)
+	hiddenPlain := renderFirstRow()
 
 	assert.Contains(t, fullPlain, "01. Stable Track")
 	assert.Contains(t, hiddenPlain, "01. Stable Track")
@@ -188,21 +132,14 @@ func TestFormatTrackNumberAddsLeadingZeroOnlyToSingleDigits(t *testing.T) {
 }
 
 func TestTrackListItemRenderHandlesWideTitleCharacters(t *testing.T) {
-	items := []list.Item{
-		TrackListItem{
-			uid: "item",
-			track: &model.Track{
-				Title:   "広いタイトル🙂",
-				Artists: []model.Artist{{Name: "演奏者"}},
-			},
-			status: TrackStatusReady,
+	row := renderRow(TrackListItem{
+		uid: "item",
+		track: &model.Track{
+			Title:   "広いタイトル🙂",
+			Artists: []model.Artist{{Name: "演奏者"}},
 		},
-	}
-	modelList := list.New(items, TrackListItem{}, 80, 20)
-	renderer := TrackListItem{}
+		status: TrackStatusReady,
+	}, 80)
 
-	var row bytes.Buffer
-	renderer.Render(&row, modelList, 0, items[0])
-
-	assert.LessOrEqual(t, ansi.StringWidth(ansi.Strip(row.String())), 80)
+	assert.LessOrEqual(t, ansi.StringWidth(row), 80)
 }

@@ -46,7 +46,6 @@ func TestResolveUsesDefaultsWithoutSources(t *testing.T) {
 	assert.Equal(t, "./downloads", settings.DownloadDir)
 	assert.Equal(t, 0, settings.Timeout)
 	assert.False(t, settings.SkipCover)
-	assert.Empty(t, settings.Proxy)
 	assert.Nil(t, settings.ProxyURL)
 	assert.Empty(t, settings.ConfigFile)
 	for _, entry := range settings.Entries() {
@@ -64,7 +63,7 @@ func TestResolvePrecedenceForEverySetting(t *testing.T) {
 		{key: "download_dir", file: "./file", envValue: "./env", flag: "./flag", got: func(s Settings) string { return s.DownloadDir }},
 		{key: "timeout", file: "10", envValue: "20", flag: "30", got: func(s Settings) string { return s.Show("timeout") }},
 		{key: "skip_cover", file: "true", envValue: "false", flag: "true", got: func(s Settings) string { return s.Show("skip_cover") }},
-		{key: "proxy", file: "http://file.local:1", envValue: "http://env.local:2", flag: "http://flag.local:3", got: func(s Settings) string { return s.Proxy }},
+		{key: "proxy", file: "http://file.local:1", envValue: "http://env.local:2", flag: "http://flag.local:3", got: func(s Settings) string { return s.ProxyURL.String() }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key, func(t *testing.T) {
@@ -124,7 +123,6 @@ func TestResolveEmptyProxyFlagTurnsOffProxyFromOtherSources(t *testing.T) {
 	settings, err := Resolve(parseFlags(t, "--proxy="), env(map[string]string{PathEnv: path}))
 	require.NoError(t, err)
 
-	assert.Empty(t, settings.Proxy)
 	assert.Nil(t, settings.ProxyURL)
 	assert.Equal(t, Source{Kind: SourceFlag, Name: "--proxy"}, settings.Source("proxy"))
 }
@@ -138,7 +136,6 @@ func TestResolveNormalisesValues(t *testing.T) {
 	assert.Equal(t, ya.AudioFormatFLAC, settings.Format)
 	assert.Equal(t, "./music", settings.DownloadDir)
 	assert.Equal(t, 15, settings.Timeout)
-	assert.Equal(t, "http://127.0.0.1", settings.Proxy)
 	require.NotNil(t, settings.ProxyURL)
 	assert.Equal(t, "127.0.0.1:80", settings.ProxyURL.Host)
 }
@@ -262,7 +259,7 @@ func TestEntriesMaskTheProxyPassword(t *testing.T) {
 	}
 	assert.Equal(t, "socks5://user:***@127.0.0.1:1080", proxy.Value)
 	assert.Equal(t, Source{Kind: SourceFlag, Name: "--proxy"}, proxy.Source)
-	assert.Equal(t, "socks5://user:secret@127.0.0.1:1080", settings.Proxy, "the real URL is kept for the client")
+	assert.Equal(t, "socks5://user:secret@127.0.0.1:1080", settings.ProxyURL.String(), "the real URL is kept for the client")
 }
 
 func TestRedactProxy(t *testing.T) {

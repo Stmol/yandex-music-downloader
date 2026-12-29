@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
 
 	"ya-music/utils"
 	"ya-music/ya/model"
@@ -15,26 +14,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// errCaptchaRequired is the rate-limit error the retry tests inject before an
+// album fetch succeeds or exhausts its attempts.
+var errCaptchaRequired = &utils.HTTPStatusError{StatusCode: 429, Body: "Captcha required"}
+
 type fakeSourceClient struct {
-	track             *model.Track
-	trackErr          error
-	album             *model.Album
-	albumErr          error
-	albumsByID        map[string]*model.Album
-	directAlbums      []model.Album
-	directAlbumsErr   error
-	legacyPlaylist    *model.Playlist
-	legacyPlaylistErr error
-	uuidPlaylist      *model.Playlist
-	uuidPlaylistErr   error
-	chart             *model.Playlist
-	chartErr          error
-	albumCallErrs     map[string][]error
-	mu                sync.Mutex
+	album          *model.Album
+	albumErr       error
+	albumsByID     map[string]*model.Album
+	directAlbums   []model.Album
+	legacyPlaylist *model.Playlist
+	uuidPlaylist   *model.Playlist
+	chart          *model.Playlist
+	albumCallErrs  map[string][]error
+	mu             sync.Mutex
 }
 
-func (f *fakeSourceClient) TrackInfo(string) (*model.Track, error) {
-	return f.track, f.trackErr
+func (*fakeSourceClient) TrackInfo(string) (*model.Track, error) {
+	return nil, nil
 }
 
 func (f *fakeSourceClient) AlbumWithTracks(id string) (*model.Album, error) {
@@ -59,91 +56,82 @@ func (f *fakeSourceClient) AlbumWithTracks(id string) (*model.Album, error) {
 }
 
 func (f *fakeSourceClient) ArtistDirectAlbums(string) ([]model.Album, error) {
-	return f.directAlbums, f.directAlbumsErr
+	return f.directAlbums, nil
 }
 
 func (f *fakeSourceClient) UsersPlaylist(string, string) (*model.Playlist, error) {
-	return f.legacyPlaylist, f.legacyPlaylistErr
+	return f.legacyPlaylist, nil
 }
 
 func (f *fakeSourceClient) PlaylistByUUID(string) (*model.Playlist, error) {
-	return f.uuidPlaylist, f.uuidPlaylistErr
+	return f.uuidPlaylist, nil
 }
 
 func (f *fakeSourceClient) Chart(string) (*model.Playlist, error) {
-	return f.chart, f.chartErr
+	return f.chart, nil
 }
 
-func TestResolveAlbumFlattensVolumes(t *testing.T) {
-	client := &fakeSourceClient{
-		album: &model.Album{
-			Volumes: [][]model.Track{
-				{{ID: model.FlexibleID("1"), Title: "A"}},
-				{{ID: model.FlexibleID("2"), Title: "B"}},
+func singleTrackPlaylist(id model.FlexibleID, title string) *model.Playlist {
+	return &model.Playlist{
+		Tracks: []model.TrackShort{
+			{Track: model.Track{ID: id, Title: title}},
+		},
+	}
+}
+
+func TestResolveExtractsTracks(t *testing.T) {
+	tests := []struct {
+		name    string
+		url     string
+		client  *fakeSourceClient
+		wantIDs []string
+	}{
+		{
+			name: "album flattens volumes",
+			url:  "https://music.yandex.ru/album/123",
+			client: &fakeSourceClient{
+				album: &model.Album{Volumes: [][]model.Track{
+					{{ID: "1", Title: "A"}},
+					{{ID: "2", Title: "B"}},
+				}},
 			},
+			wantIDs: []string{"1", "2"},
+		},
+		{
+			name:    "legacy playlist",
+			url:     "https://music.yandex.ru/users/user/playlists/99",
+			client:  &fakeSourceClient{legacyPlaylist: singleTrackPlaylist("10", "One")},
+			wantIDs: []string{"10"},
+		},
+		{
+			name:    "playlist UUID",
+			url:     "https://music.yandex.ru/playlists/" + uuid.NewString(),
+			client:  &fakeSourceClient{uuidPlaylist: singleTrackPlaylist("20", "Two")},
+			wantIDs: []string{"20"},
+		},
+		{
+			name:    "chart",
+			url:     "https://music.yandex.ru/chart/world",
+			client:  &fakeSourceClient{chart: singleTrackPlaylist("30", "Chart hit")},
+			wantIDs: []string{"30"},
 		},
 	}
 
-	result, err := Resolve(client, "https://music.yandex.ru/album/123")
-	require.NoError(t, err)
-	require.Len(t, result.Tracks, 2)
-	assert.Equal(t, "1", result.Tracks[0].ID.String())
-	assert.Equal(t, "2", result.Tracks[1].ID.String())
-}
-
-func TestResolveLegacyPlaylistExtractsTracks(t *testing.T) {
-	client := &fakeSourceClient{
-		legacyPlaylist: &model.Playlist{
-			Tracks: []model.TrackShort{
-				{Track: model.Track{ID: model.FlexibleID("10"), Title: "One"}},
-			},
-		},
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Resolve(tt.client, tt.url)
+			require.NoError(t, err)
+			require.Len(t, result.Tracks, len(tt.wantIDs))
+			for i, want := range tt.wantIDs {
+				assert.Equal(t, want, result.Tracks[i].ID.String())
+			}
+		})
 	}
-
-	result, err := Resolve(client, "https://music.yandex.ru/users/user/playlists/99")
-	require.NoError(t, err)
-	require.Len(t, result.Tracks, 1)
-	assert.Equal(t, "10", result.Tracks[0].ID.String())
-}
-
-func TestResolveUUIDPlaylistExtractsTracks(t *testing.T) {
-	playlistUUID := uuid.NewString()
-	client := &fakeSourceClient{
-		uuidPlaylist: &model.Playlist{
-			Tracks: []model.TrackShort{
-				{Track: model.Track{ID: model.FlexibleID("20"), Title: "Two"}},
-			},
-		},
-	}
-
-	result, err := Resolve(client, "https://music.yandex.ru/playlists/"+playlistUUID)
-	require.NoError(t, err)
-	require.Len(t, result.Tracks, 1)
-	assert.Equal(t, "20", result.Tracks[0].ID.String())
-}
-
-func TestResolveChartExtractsTracks(t *testing.T) {
-	client := &fakeSourceClient{
-		chart: &model.Playlist{
-			Tracks: []model.TrackShort{
-				{Track: model.Track{ID: model.FlexibleID("30"), Title: "Chart hit"}},
-			},
-		},
-	}
-
-	result, err := Resolve(client, "https://music.yandex.ru/chart/world")
-	require.NoError(t, err)
-	require.Len(t, result.Tracks, 1)
-	assert.Equal(t, "30", result.Tracks[0].ID.String())
 }
 
 func TestResolvePlaylistLoadsTracks(t *testing.T) {
 	tracks, err := resolvePlaylist(func() (*model.Playlist, error) {
-		return &model.Playlist{
-			Tracks: []model.TrackShort{
-				{Track: model.Track{ID: model.FlexibleID("40"), Title: "Loaded"}},
-			},
-		}, nil
+		return singleTrackPlaylist("40", "Loaded"), nil
 	})
 	require.NoError(t, err)
 	require.Len(t, tracks, 1)
@@ -165,20 +153,36 @@ func TestResolveRejectsInvalidURL(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid URL")
 }
 
-func TestResolveReturnsEmptyAlbumWithoutError(t *testing.T) {
-	client := &fakeSourceClient{album: &model.Album{}}
+func TestResolveReturnsEmptyTracksWithoutError(t *testing.T) {
+	tests := []struct {
+		name   string
+		url    string
+		client *fakeSourceClient
+	}{
+		{
+			name:   "album without tracks",
+			url:    "https://music.yandex.ru/album/123",
+			client: &fakeSourceClient{album: &model.Album{}},
+		},
+		{
+			name:   "playlist without tracks",
+			url:    "https://music.yandex.ru/users/user/playlists/99",
+			client: &fakeSourceClient{legacyPlaylist: &model.Playlist{}},
+		},
+		{
+			name:   "artist without albums",
+			url:    "https://music.yandex.ru/artist/170660",
+			client: &fakeSourceClient{directAlbums: []model.Album{}},
+		},
+	}
 
-	result, err := Resolve(client, "https://music.yandex.ru/album/123")
-	require.NoError(t, err)
-	assert.Empty(t, result.Tracks)
-}
-
-func TestResolveReturnsEmptyPlaylistWithoutError(t *testing.T) {
-	client := &fakeSourceClient{legacyPlaylist: &model.Playlist{}}
-
-	result, err := Resolve(client, "https://music.yandex.ru/users/user/playlists/99")
-	require.NoError(t, err)
-	assert.Empty(t, result.Tracks)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Resolve(tt.client, tt.url)
+			require.NoError(t, err)
+			assert.Empty(t, result.Tracks)
+		})
+	}
 }
 
 func TestResolvePropagatesClientErrors(t *testing.T) {
@@ -192,8 +196,8 @@ func TestResolvePropagatesClientErrors(t *testing.T) {
 func TestResolveArtistFlattensAlbums(t *testing.T) {
 	client := &fakeSourceClient{
 		directAlbums: []model.Album{
-			{ID: model.FlexibleID("1"), Title: "Arrival", Year: 1976},
-			{ID: model.FlexibleID("2"), Title: "SOS", Year: 1975},
+			{ID: "1", Title: "Arrival", Year: 1976},
+			{ID: "2", Title: "SOS", Year: 1975},
 		},
 		albumsByID: map[string]*model.Album{
 			"1": {
@@ -208,7 +212,11 @@ func TestResolveArtistFlattensAlbums(t *testing.T) {
 				ID:    model.FlexibleID("2"),
 				Title: "SOS",
 				Volumes: [][]model.Track{
-					{{ID: model.FlexibleID("20"), Title: "SOS", Albums: []model.Album{{ID: model.FlexibleID("2"), Title: "SOS"}}}},
+					{{
+						ID:     "20",
+						Title:  "SOS",
+						Albums: []model.Album{{ID: "2", Title: "SOS"}},
+					}},
 				},
 			},
 		},
@@ -224,16 +232,6 @@ func TestResolveArtistFlattensAlbums(t *testing.T) {
 	assert.Equal(t, 1975, result.Tracks[1].Albums[0].Year)
 }
 
-func TestResolveArtistReturnsEmptyDiscographyWithoutError(t *testing.T) {
-	client := &fakeSourceClient{
-		directAlbums: []model.Album{},
-	}
-
-	result, err := Resolve(client, "https://music.yandex.ru/artist/170660")
-	require.NoError(t, err)
-	assert.Empty(t, result.Tracks)
-}
-
 func TestResolveArtistPropagatesAlbumLoadError(t *testing.T) {
 	client := &fakeSourceClient{
 		directAlbums: []model.Album{{ID: model.FlexibleID("1")}},
@@ -246,9 +244,7 @@ func TestResolveArtistPropagatesAlbumLoadError(t *testing.T) {
 }
 
 func TestResolveArtistRetriesRetryableAlbumError(t *testing.T) {
-	prev := albumFetchRetryBackoff
-	albumFetchRetryBackoff = func(int) time.Duration { return 0 }
-	t.Cleanup(func() { albumFetchRetryBackoff = prev })
+	withoutAlbumRetryBackoff(t)
 
 	client := &fakeSourceClient{
 		directAlbums: []model.Album{{ID: model.FlexibleID("1"), Title: "Arrival", Year: 1976}},
@@ -260,9 +256,7 @@ func TestResolveArtistRetriesRetryableAlbumError(t *testing.T) {
 				Volumes: [][]model.Track{{{ID: model.FlexibleID("10"), Title: "Dancing Queen"}}},
 			},
 		},
-		albumCallErrs: map[string][]error{
-			"1": {&utils.HTTPStatusError{StatusCode: 429, Body: "Captcha required"}},
-		},
+		albumCallErrs: map[string][]error{"1": {errCaptchaRequired}},
 	}
 
 	result, err := Resolve(client, "https://music.yandex.ru/artist/170660")
@@ -272,14 +266,12 @@ func TestResolveArtistRetriesRetryableAlbumError(t *testing.T) {
 }
 
 func TestResolveArtistSkipsAlbumThatKeepsFailing(t *testing.T) {
-	prev := albumFetchRetryBackoff
-	albumFetchRetryBackoff = func(int) time.Duration { return 0 }
-	t.Cleanup(func() { albumFetchRetryBackoff = prev })
+	withoutAlbumRetryBackoff(t)
 
 	client := &fakeSourceClient{
 		directAlbums: []model.Album{
-			{ID: model.FlexibleID("1"), Title: "Arrival", Year: 1976},
-			{ID: model.FlexibleID("2"), Title: "SOS", Year: 1975},
+			{ID: "1", Title: "Arrival", Year: 1976},
+			{ID: "2", Title: "SOS", Year: 1975},
 		},
 		albumsByID: map[string]*model.Album{
 			"2": {
@@ -290,12 +282,7 @@ func TestResolveArtistSkipsAlbumThatKeepsFailing(t *testing.T) {
 			},
 		},
 		albumCallErrs: map[string][]error{
-			"1": {
-				&utils.HTTPStatusError{StatusCode: 429, Body: "Captcha required"},
-				&utils.HTTPStatusError{StatusCode: 429, Body: "Captcha required"},
-				&utils.HTTPStatusError{StatusCode: 429, Body: "Captcha required"},
-				&utils.HTTPStatusError{StatusCode: 429, Body: "Captcha required"},
-			},
+			"1": {errCaptchaRequired, errCaptchaRequired, errCaptchaRequired, errCaptchaRequired},
 		},
 	}
 

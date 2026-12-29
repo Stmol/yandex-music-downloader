@@ -1,12 +1,6 @@
 package model
 
 type ErrorResponse struct {
-	InvocationInfo struct {
-		ReqID              string `json:"req-id"`
-		Hostname           string `json:"hostname"`
-		ExecDurationMillis int    `json:"exec-duration-millis"`
-	} `json:"invocationInfo"`
-
 	APIError struct {
 		Name    string `json:"name"`
 		Message string `json:"message"`

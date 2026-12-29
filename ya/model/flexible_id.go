@@ -33,9 +33,7 @@ func (id *FlexibleID) UnmarshalJSON(data []byte) error {
 	}
 
 	var value json.Number
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&value); err != nil {
+	if err := json.Unmarshal(data, &value); err != nil {
 		return err
 	}
 

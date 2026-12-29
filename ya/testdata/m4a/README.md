@@ -2,12 +2,14 @@
 
 These binary fixtures are checked in so CI never needs `ffmpeg` to exercise M4A behavior.
 
+Run the commands from the repository root. Use the checked-in `taggable-stco.m4a` to reproduce the six derived files byte for byte. The original AAC stream was encoded with Lavc62.28.102 and muxed with Lavf62.12.102. Other FFmpeg versions can produce a different baseline and checksums.
+
 ## `taggable-stco.m4a`
 
 - Source command:
 
 ```sh
-/opt/homebrew/bin/ffmpeg -y -f lavfi -i sine=frequency=440:duration=1 -c:a aac -b:a 128k -map_metadata -1 -vn ya/testdata/m4a/taggable-stco.m4a
+ffmpeg -y -f lavfi -i sine=frequency=440:duration=1 -c:a aac -b:a 128k -map_metadata -1 -vn ya/testdata/m4a/taggable-stco.m4a
 ```
 
 - Intended atom: `stco`
@@ -85,10 +87,10 @@ go run ./ya/testdata/m4a/generate move-moov-before-mdat ya/testdata/m4a/taggable
 - Source command:
 
 ```sh
-/opt/homebrew/bin/ffmpeg -y -f lavfi -i sine=frequency=440:duration=1 -c:a aac -b:a 128k -map_metadata -1 -metadata track=1/9 -vn /tmp/source-with-track.m4a
-go run ./ya/testdata/m4a/generate truncate-trkn /tmp/source-with-track.m4a ya/testdata/m4a/malformed-truncated-track.m4a
+go run ./ya/testdata/m4a/generate truncate-trkn ya/testdata/m4a/taggable-stco.m4a ya/testdata/m4a/malformed-truncated-track.m4a
 ```
 
+- The generator adds track 1 of 9 to the baseline and removes the last two bytes of the `trkn` atom.
 - Intended atom: truncated `trkn`
 - SHA-256: `66c48eafd91c768fa511b2a551ad0e8a32307f1719da010c746d1436cd15f975`
 - Audio: no, the committed fixture is intentionally malformed and truncated from a valid one-audio-stream source file

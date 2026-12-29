@@ -40,8 +40,7 @@ type artifactSpec struct {
 }
 
 type artifactPublishResult struct {
-	Filename      string
-	CoverFilename string
+	Filename string
 }
 
 func (c *Client) publishAudioArtifact(
@@ -96,7 +95,13 @@ func (c *Client) publishAudioArtifact(
 	}
 
 	coverCh := c.startCoverDownload(track, destination, options)
-	cover := c.waitCoverDownload(trackCtx, coverCh)
+	cover := <-coverCh
+	if cover.err != nil {
+		c.logTrack(slog.LevelWarn, trackCtx, "cover download ignored",
+			"stage", "download_cover",
+			"error", cover.err,
+		)
+	}
 	if cover.filename != "" {
 		defer c.removeCoverFile(trackCtx, cover.filename)
 	}
@@ -109,7 +114,7 @@ func (c *Client) publishAudioArtifact(
 				"temp_filename", tempFilename,
 				"cover_filename", cover.filename,
 			)
-			return artifactPublishResult{Filename: destination, CoverFilename: cover.filename},
+			return artifactPublishResult{Filename: destination},
 				fmt.Errorf("failed to write %s tags: %w", spec.Format, err)
 		}
 
@@ -142,7 +147,7 @@ func (c *Client) publishAudioArtifact(
 		"filename", destination,
 		"cover_filename", cover.filename,
 	)
-	return artifactPublishResult{Filename: destination, CoverFilename: cover.filename}, nil
+	return artifactPublishResult{Filename: destination}, nil
 }
 
 type mp3ArtifactTagger struct{}

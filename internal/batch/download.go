@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"strings"
 	"sync"
 
 	"ya-music/ya"
@@ -23,14 +21,6 @@ const (
 	StatusError       Status = "error"
 )
 
-type Container string
-
-const (
-	ContainerMP3  Container = "mp3"
-	ContainerFLAC Container = "flac"
-	ContainerM4A  Container = "m4a"
-)
-
 const (
 	SkipUnavailable   = "unavailable"
 	SkipDuplicate     = "duplicate"
@@ -41,7 +31,6 @@ type Event struct {
 	Index  int
 	Track  model.Track
 	Status Status
-	Format Container
 	Reason string
 }
 
@@ -134,17 +123,15 @@ func Run(config Config) <-chan Event {
 				event.Status = StatusDownloading
 				events <- event
 
-				filename, err := config.Client.DownloadTrackWithOptions(event.Track, config.OutputDir, options)
+				_, err := config.Client.DownloadTrackWithOptions(event.Track, config.OutputDir, options)
 				if errors.Is(err, ya.ErrTrackAlreadyExists) {
 					event.Status = StatusSkipped
 					event.Reason = SkipAlreadyExists
-					event.Format = formatFromFilename(filename)
 				} else if err != nil {
 					event.Status = StatusError
 					event.Reason = err.Error()
 				} else {
 					event.Status = StatusDone
-					event.Format = formatFromFilename(filename)
 				}
 				events <- event
 			}(event, options)
@@ -174,15 +161,4 @@ func filenameSuffixes(tracks []model.Track) []string {
 	}
 
 	return suffixes
-}
-
-func formatFromFilename(filename string) Container {
-	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".flac":
-		return ContainerFLAC
-	case ".m4a", ".mp4":
-		return ContainerM4A
-	default:
-		return ContainerMP3
-	}
 }

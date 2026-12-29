@@ -59,7 +59,7 @@ func run(args []string) error {
 }
 
 func stripMetadataTree(data []byte) ([]byte, error) {
-	moov, ok, err := findTopLevelAtom(data, "moov")
+	moov, ok, err := findDirectChildAtom(data, "moov")
 	if err != nil {
 		return nil, err
 	}
@@ -87,14 +87,14 @@ func stripMetadataTree(data []byte) ([]byte, error) {
 }
 
 func moveMoovBeforeMdat(data []byte) ([]byte, error) {
-	moov, ok, err := findTopLevelAtom(data, "moov")
+	moov, ok, err := findDirectChildAtom(data, "moov")
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, errors.New("moov atom not found")
 	}
-	mdat, ok, err := findTopLevelAtom(data, "mdat")
+	mdat, ok, err := findDirectChildAtom(data, "mdat")
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,28 @@ func truncateTrackAtom(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	if !ok {
-		return nil, errors.New("trkn atom not found")
+		// The checked-in AAC baseline has no track number. Add track 1 of 9
+		// without re-encoding the stream with a different FFmpeg version.
+		data, err = rebuildAtoms(data, "", func(typ string, payload []byte) ([]byte, bool, error) {
+			if typ != "ilst" {
+				return nil, false, nil
+			}
+			value := make([]byte, 16)
+			binary.BigEndian.PutUint16(value[10:12], 1)
+			binary.BigEndian.PutUint16(value[12:14], 9)
+			track := buildAtom("trkn", buildAtom("data", value))
+			return buildAtom("ilst", append(payload[:len(payload):len(payload)], track...)), true, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		trkn, ok, err = findAtom(data, "", "trkn")
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, errors.New("missing ilst for track metadata")
+		}
 	}
 	if trkn.size <= 10 {
 		return nil, fmt.Errorf("trkn atom too small to truncate safely: %d", trkn.size)
@@ -240,20 +261,6 @@ func rebuildAtoms(data []byte, parentType string, rewrite func(typ string, paylo
 
 func findAtom(data []byte, parentType string, targetType string) (atom, bool, error) {
 	return findAtomFrom(data, 0, parentType, targetType)
-}
-
-func findTopLevelAtom(data []byte, targetType string) (atom, bool, error) {
-	for offset := 0; offset < len(data); {
-		current, err := parseAtom(data, offset)
-		if err != nil {
-			return atom{}, false, err
-		}
-		if current.typ == targetType {
-			return current, true, nil
-		}
-		offset = current.end
-	}
-	return atom{}, false, nil
 }
 
 func findDirectChildAtom(data []byte, targetType string) (atom, bool, error) {

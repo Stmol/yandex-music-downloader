@@ -13,8 +13,6 @@ import (
 	"golang.org/x/net/proxy"
 )
 
-const ProxyDialTimeout = 30 * time.Second
-
 func ParseProxyURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -76,7 +74,7 @@ func defaultProxyPort(scheme string) string {
 
 func NewProxyTransport(u *url.URL) (http.RoundTripper, error) {
 	dialer := &net.Dialer{
-		Timeout:   ProxyDialTimeout,
+		Timeout:   30 * time.Second,
 		KeepAlive: 30 * time.Second,
 	}
 

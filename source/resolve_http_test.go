@@ -17,18 +17,24 @@ import (
 
 // fakeMusicAPI serves the artist and album endpoints used by artist resolution.
 // albumFailures lists the HTTP statuses returned, in order, before an album
-// request succeeds; each failure carries a JSON API error body.
+// request succeeds; each failure carries a JSON API error body. directAlbums
+// body, when set, replaces the default /direct-albums response.
 type fakeMusicAPI struct {
-	mu            sync.Mutex
-	albumFailures map[string][]int
-	albumCalls    map[string]int
+	mu               sync.Mutex
+	albumFailures    map[string][]int
+	albumCalls       map[string]int
+	directAlbumsBody string
 }
 
 func (api *fakeMusicAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/direct-albums"):
-		_, _ = fmt.Fprint(w, `{"result":{"albums":[{"id":1,"title":"Arrival","year":1976},{"id":2,"title":"SOS","year":1975}],"pager":{"total":2,"page":0,"perPage":50}}}`)
+		body := api.directAlbumsBody
+		if body == "" {
+			body = `{"result":{"albums":[{"id":1,"title":"Arrival","year":1976},{"id":2,"title":"SOS","year":1975}],"pager":{"total":2,"page":0,"perPage":50}}}`
+		}
+		_, _ = fmt.Fprint(w, body)
 	case strings.HasPrefix(r.URL.Path, "/albums/"):
 		id := strings.Split(strings.TrimPrefix(r.URL.Path, "/albums/"), "/")[0]
 		api.mu.Lock()
@@ -80,11 +86,8 @@ func withoutAlbumRetryBackoff(t *testing.T) {
 func TestResolveArtistRetriesJSONRateLimitAndServerErrors(t *testing.T) {
 	withoutAlbumRetryBackoff(t)
 	api := &fakeMusicAPI{
-		albumFailures: map[string][]int{
-			"1": {http.StatusTooManyRequests},
-			"2": {http.StatusServiceUnavailable},
-		},
-		albumCalls: map[string]int{},
+		albumFailures: map[string][]int{"1": {http.StatusTooManyRequests}, "2": {http.StatusServiceUnavailable}},
+		albumCalls:    map[string]int{},
 	}
 
 	result, err := Resolve(newResolverClient(t, api), "https://music.yandex.ru/artist/170660")
@@ -100,10 +103,8 @@ func TestResolveArtistReportsAlbumThatExhaustsRetries(t *testing.T) {
 	withoutAlbumRetryBackoff(t)
 	unavailable := http.StatusServiceUnavailable
 	api := &fakeMusicAPI{
-		albumFailures: map[string][]int{
-			"2": {unavailable, unavailable, unavailable, unavailable},
-		},
-		albumCalls: map[string]int{},
+		albumFailures: map[string][]int{"2": {unavailable, unavailable, unavailable, unavailable}},
+		albumCalls:    map[string]int{},
 	}
 
 	result, err := Resolve(newResolverClient(t, api), "https://music.yandex.ru/artist/170660")
@@ -122,23 +123,13 @@ func TestResolveArtistReportsAlbumThatExhaustsRetries(t *testing.T) {
 
 func TestResolveArtistEscapesSkippedAlbumIDWithoutTitle(t *testing.T) {
 	withoutAlbumRetryBackoff(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/direct-albums"):
-			_, _ = fmt.Fprint(w, `{"result":{"albums":[{"id":1,"title":"Arrival"},{"id":"2\u001b[2J"}],"pager":{"total":2,"page":0,"perPage":50}}}`)
-		case strings.HasPrefix(r.URL.Path, "/albums/1/"):
-			_, _ = fmt.Fprint(w, `{"result":{"id":1,"title":"Arrival","volumes":[[{"id":"10","title":"Track","available":true}]]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = fmt.Fprint(w, `{"error":{"name":"not-found","message":"Album not found"}}`)
-		}
-	}))
-	t.Cleanup(server.Close)
-	httpClient := utils.NewHttpClient()
-	httpClient.SetTransport(rewriteToServer{host: server.Listener.Addr().String()})
+	api := &fakeMusicAPI{
+		directAlbumsBody: `{"result":{"albums":[{"id":1,"title":"Arrival"},{"id":"2\u001b[2J"}],"pager":{"total":2,"page":0,"perPage":50}}}`,
+		albumFailures:    map[string][]int{"2\x1b[2J": {http.StatusNotFound}},
+		albumCalls:       map[string]int{},
+	}
 
-	result, err := Resolve(ya.NewClient(httpClient), "https://music.yandex.ru/artist/170660")
+	result, err := Resolve(newResolverClient(t, api), "https://music.yandex.ru/artist/170660")
 
 	require.NoError(t, err)
 	require.Len(t, result.SkippedAlbums, 1)

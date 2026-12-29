@@ -15,8 +15,10 @@ const (
 var ErrOutputPathNotDirectory = errors.New("output path is not a directory")
 
 func EnsureOutputDir(path string) error {
-	if err := CreateDirIfNotExists(path); err != nil {
-		return fmt.Errorf("failed to create output directory: %w", err)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		if err := os.MkdirAll(path, 0755); err != nil {
+			return fmt.Errorf("failed to create output directory: %w", err)
+		}
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -37,13 +39,6 @@ func EnsureOutputDir(path string) error {
 		return fmt.Errorf("failed to finalize output directory probe: %w", err)
 	}
 
-	return nil
-}
-
-func CreateDirIfNotExists(path string) error {
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return os.MkdirAll(path, 0755)
-	}
 	return nil
 }
 
