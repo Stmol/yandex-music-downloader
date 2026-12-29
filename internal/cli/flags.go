@@ -33,15 +33,9 @@ func parseFlags(flags *flag.FlagSet, args []string) (int, bool) {
 	return 0, true
 }
 
-// newSettingFlagSet creates the command's flag set and registers the shared
-// settings flags. setup, when not nil, registers command-specific flags
-// before the shared ones.
-func newSettingFlagSet(name string, stderr io.Writer, setup func(*flag.FlagSet)) (*flag.FlagSet, *config.Flags) {
+func newSettingFlagSet(name string, stderr io.Writer) (*flag.FlagSet, *config.Flags) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	if setup != nil {
-		setup(flags)
-	}
 	return flags, config.RegisterFlags(flags)
 }
 
@@ -55,7 +49,7 @@ func resolveSettings(settingFlags *config.Flags, stderr io.Writer) (config.Setti
 }
 
 func parseTUIOptions(args []string, stderr io.Writer) parseOutcome[config.Settings] {
-	flags, settingFlags := newSettingFlagSet("yamdl", stderr, nil)
+	flags, settingFlags := newSettingFlagSet("yamdl", stderr)
 	if code, ok := parseFlags(flags, args); !ok {
 		return parseOutcome[config.Settings]{exitCode: code}
 	}
@@ -72,14 +66,13 @@ func parseTUIOptions(args []string, stderr io.Writer) parseOutcome[config.Settin
 
 func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[downloadOptions] {
 	options := downloadOptions{}
-	flags, settingFlags := newSettingFlagSet("yamdl download", stderr, func(flags *flag.FlagSet) {
-		flags.StringVar(&options.token, "token", "", "Yandex Music authentication token (required)")
-		flags.StringVar(&options.link, "link", "", "Yandex Music track, album, artist, playlist, or chart URL (required)")
-		flags.Usage = func() {
-			fmt.Fprintln(stderr, "Usage: yamdl download --token TOKEN --link URL [options]")
-			flags.PrintDefaults()
-		}
-	})
+	flags, settingFlags := newSettingFlagSet("yamdl download", stderr)
+	flags.StringVar(&options.token, "token", "", "Yandex Music authentication token (required)")
+	flags.StringVar(&options.link, "link", "", "Yandex Music track, album, artist, playlist, or chart URL (required)")
+	flags.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: yamdl download --token TOKEN --link URL [options]")
+		flags.PrintDefaults()
+	}
 	if code, ok := parseFlags(flags, args); !ok {
 		return parseOutcome[downloadOptions]{exitCode: code}
 	}
@@ -106,13 +99,12 @@ func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[download
 }
 
 func parseConfigOptions(args []string, stderr io.Writer) parseOutcome[config.Settings] {
-	flags, settingFlags := newSettingFlagSet("yamdl config", stderr, func(flags *flag.FlagSet) {
-		flags.Usage = func() {
-			fmt.Fprintln(stderr, "Usage: yamdl config [options]")
-			fmt.Fprintln(stderr, "Prints the effective settings and where each value comes from.")
-			flags.PrintDefaults()
-		}
-	})
+	flags, settingFlags := newSettingFlagSet("yamdl config", stderr)
+	flags.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: yamdl config [options]")
+		fmt.Fprintln(stderr, "Prints the effective settings and where each value comes from.")
+		flags.PrintDefaults()
+	}
 	if code, ok := parseFlags(flags, args); !ok {
 		return parseOutcome[config.Settings]{exitCode: code}
 	}

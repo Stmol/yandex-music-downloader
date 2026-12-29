@@ -17,17 +17,61 @@ func TestParseURLs(t *testing.T) {
 		raw  string
 		want *Ref
 	}{
-		{"track with query", "https://music.yandex.com/album/1231231/track/12312345?utm_source=web", &Ref{Kind: KindTrack, TrackID: "12312345"}},
-		{"album with query", "https://music.yandex.ru/album/5942930?utm_source=web&utm_medium=copy_link", &Ref{Kind: KindAlbum, AlbumID: "5942930"}},
-		{"album without query", "https://music.yandex.com/album/5942930", &Ref{Kind: KindAlbum, AlbumID: "5942930"}},
-		{"legacy playlist", "https://music.yandex.ru/users/username/playlists/12312311?utm_source=web", &Ref{Kind: KindLegacyPlaylist, PlaylistID: "12312311", Username: "username"}},
-		{"playlist UUID", "https://music.yandex.ru/playlists/" + plainUUID + "?utm_source=web&utm_medium=copy_link", &Ref{Kind: KindPlaylistUUID, PlaylistUUID: plainUUID}},
-		{"playlist UUID with likes prefix", "https://music.yandex.ru/playlists/lk." + likesUUID + "?utm_source=web&utm_medium=copy_link", &Ref{Kind: KindPlaylistUUID, PlaylistUUID: "lk." + likesUUID}},
-		{"playlist UUID with generic prefix", "https://music.yandex.ru/playlists/ps." + genericUUID + "?utm_source=web&utm_medium=copy_link", &Ref{Kind: KindPlaylistUUID, PlaylistUUID: "ps." + genericUUID}},
-		{"chart", "https://music.yandex.ru/chart?utm_source=web", &Ref{Kind: KindChart}},
-		{"chart with region", "https://music.yandex.com/chart/world", &Ref{Kind: KindChart, Region: "world"}},
-		{"artist", "https://music.yandex.ru/artist/170660", &Ref{Kind: KindArtist, ArtistID: "170660"}},
-		{"artist with path and query", "https://music.yandex.com/artist/170660/albums?utm_source=web", &Ref{Kind: KindArtist, ArtistID: "170660"}},
+		{
+			name: "track with query",
+			raw:  "https://music.yandex.com/album/1231231/track/12312345?utm_source=web",
+			want: &Ref{Kind: KindTrack, TrackID: "12312345"},
+		},
+		{
+			name: "album with query",
+			raw:  "https://music.yandex.ru/album/5942930?utm_source=web&utm_medium=copy_link",
+			want: &Ref{Kind: KindAlbum, AlbumID: "5942930"},
+		},
+		{
+			name: "album without query",
+			raw:  "https://music.yandex.com/album/5942930",
+			want: &Ref{Kind: KindAlbum, AlbumID: "5942930"},
+		},
+		{
+			name: "legacy playlist",
+			raw:  "https://music.yandex.ru/users/username/playlists/12312311?utm_source=web",
+			want: &Ref{Kind: KindLegacyPlaylist, PlaylistID: "12312311", Username: "username"},
+		},
+		{
+			name: "playlist UUID",
+			raw:  "https://music.yandex.ru/playlists/" + plainUUID + "?utm_source=web&utm_medium=copy_link",
+			want: &Ref{Kind: KindPlaylistUUID, PlaylistUUID: plainUUID},
+		},
+		{
+			name: "playlist UUID with likes prefix",
+			raw:  "https://music.yandex.ru/playlists/lk." + likesUUID + "?utm_source=web&utm_medium=copy_link",
+			want: &Ref{Kind: KindPlaylistUUID, PlaylistUUID: "lk." + likesUUID},
+		},
+		{
+			name: "playlist UUID with generic prefix",
+			raw:  "https://music.yandex.ru/playlists/ps." + genericUUID + "?utm_source=web&utm_medium=copy_link",
+			want: &Ref{Kind: KindPlaylistUUID, PlaylistUUID: "ps." + genericUUID},
+		},
+		{
+			name: "chart",
+			raw:  "https://music.yandex.ru/chart?utm_source=web",
+			want: &Ref{Kind: KindChart},
+		},
+		{
+			name: "chart with region",
+			raw:  "https://music.yandex.com/chart/world",
+			want: &Ref{Kind: KindChart, Region: "world"},
+		},
+		{
+			name: "artist",
+			raw:  "https://music.yandex.ru/artist/170660",
+			want: &Ref{Kind: KindArtist, ArtistID: "170660"},
+		},
+		{
+			name: "artist with path and query",
+			raw:  "https://music.yandex.com/artist/170660/albums?utm_source=web",
+			want: &Ref{Kind: KindArtist, ArtistID: "170660"},
+		},
 	}
 
 	for _, tt := range tests {

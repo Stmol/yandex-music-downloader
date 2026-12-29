@@ -71,29 +71,50 @@ func (f *fakeSourceClient) Chart(string) (*model.Playlist, error) {
 	return f.chart, nil
 }
 
+func singleTrackPlaylist(id model.FlexibleID, title string) *model.Playlist {
+	return &model.Playlist{
+		Tracks: []model.TrackShort{
+			{Track: model.Track{ID: id, Title: title}},
+		},
+	}
+}
+
 func TestResolveExtractsTracks(t *testing.T) {
-	playlistUUID := uuid.NewString()
 	tests := []struct {
 		name    string
 		url     string
 		client  *fakeSourceClient
 		wantIDs []string
 	}{
-		{"album flattens volumes", "https://music.yandex.ru/album/123", &fakeSourceClient{
-			album: &model.Album{Volumes: [][]model.Track{
-				{{ID: model.FlexibleID("1"), Title: "A"}},
-				{{ID: model.FlexibleID("2"), Title: "B"}},
-			}},
-		}, []string{"1", "2"}},
-		{"legacy playlist", "https://music.yandex.ru/users/user/playlists/99", &fakeSourceClient{
-			legacyPlaylist: &model.Playlist{Tracks: []model.TrackShort{{Track: model.Track{ID: model.FlexibleID("10"), Title: "One"}}}},
-		}, []string{"10"}},
-		{"playlist UUID", "https://music.yandex.ru/playlists/" + playlistUUID, &fakeSourceClient{
-			uuidPlaylist: &model.Playlist{Tracks: []model.TrackShort{{Track: model.Track{ID: model.FlexibleID("20"), Title: "Two"}}}},
-		}, []string{"20"}},
-		{"chart", "https://music.yandex.ru/chart/world", &fakeSourceClient{
-			chart: &model.Playlist{Tracks: []model.TrackShort{{Track: model.Track{ID: model.FlexibleID("30"), Title: "Chart hit"}}}},
-		}, []string{"30"}},
+		{
+			name: "album flattens volumes",
+			url:  "https://music.yandex.ru/album/123",
+			client: &fakeSourceClient{
+				album: &model.Album{Volumes: [][]model.Track{
+					{{ID: "1", Title: "A"}},
+					{{ID: "2", Title: "B"}},
+				}},
+			},
+			wantIDs: []string{"1", "2"},
+		},
+		{
+			name:    "legacy playlist",
+			url:     "https://music.yandex.ru/users/user/playlists/99",
+			client:  &fakeSourceClient{legacyPlaylist: singleTrackPlaylist("10", "One")},
+			wantIDs: []string{"10"},
+		},
+		{
+			name:    "playlist UUID",
+			url:     "https://music.yandex.ru/playlists/" + uuid.NewString(),
+			client:  &fakeSourceClient{uuidPlaylist: singleTrackPlaylist("20", "Two")},
+			wantIDs: []string{"20"},
+		},
+		{
+			name:    "chart",
+			url:     "https://music.yandex.ru/chart/world",
+			client:  &fakeSourceClient{chart: singleTrackPlaylist("30", "Chart hit")},
+			wantIDs: []string{"30"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -110,7 +131,7 @@ func TestResolveExtractsTracks(t *testing.T) {
 
 func TestResolvePlaylistLoadsTracks(t *testing.T) {
 	tracks, err := resolvePlaylist(func() (*model.Playlist, error) {
-		return &model.Playlist{Tracks: []model.TrackShort{{Track: model.Track{ID: model.FlexibleID("40"), Title: "Loaded"}}}}, nil
+		return singleTrackPlaylist("40", "Loaded"), nil
 	})
 	require.NoError(t, err)
 	require.Len(t, tracks, 1)
@@ -138,9 +159,21 @@ func TestResolveReturnsEmptyTracksWithoutError(t *testing.T) {
 		url    string
 		client *fakeSourceClient
 	}{
-		{"album without tracks", "https://music.yandex.ru/album/123", &fakeSourceClient{album: &model.Album{}}},
-		{"playlist without tracks", "https://music.yandex.ru/users/user/playlists/99", &fakeSourceClient{legacyPlaylist: &model.Playlist{}}},
-		{"artist without albums", "https://music.yandex.ru/artist/170660", &fakeSourceClient{directAlbums: []model.Album{}}},
+		{
+			name:   "album without tracks",
+			url:    "https://music.yandex.ru/album/123",
+			client: &fakeSourceClient{album: &model.Album{}},
+		},
+		{
+			name:   "playlist without tracks",
+			url:    "https://music.yandex.ru/users/user/playlists/99",
+			client: &fakeSourceClient{legacyPlaylist: &model.Playlist{}},
+		},
+		{
+			name:   "artist without albums",
+			url:    "https://music.yandex.ru/artist/170660",
+			client: &fakeSourceClient{directAlbums: []model.Album{}},
+		},
 	}
 
 	for _, tt := range tests {
@@ -162,7 +195,10 @@ func TestResolvePropagatesClientErrors(t *testing.T) {
 
 func TestResolveArtistFlattensAlbums(t *testing.T) {
 	client := &fakeSourceClient{
-		directAlbums: []model.Album{{ID: model.FlexibleID("1"), Title: "Arrival", Year: 1976}, {ID: model.FlexibleID("2"), Title: "SOS", Year: 1975}},
+		directAlbums: []model.Album{
+			{ID: "1", Title: "Arrival", Year: 1976},
+			{ID: "2", Title: "SOS", Year: 1975},
+		},
 		albumsByID: map[string]*model.Album{
 			"1": {
 				ID:    model.FlexibleID("1"),
@@ -176,7 +212,11 @@ func TestResolveArtistFlattensAlbums(t *testing.T) {
 				ID:    model.FlexibleID("2"),
 				Title: "SOS",
 				Volumes: [][]model.Track{
-					{{ID: model.FlexibleID("20"), Title: "SOS", Albums: []model.Album{{ID: model.FlexibleID("2"), Title: "SOS"}}}},
+					{{
+						ID:     "20",
+						Title:  "SOS",
+						Albums: []model.Album{{ID: "2", Title: "SOS"}},
+					}},
 				},
 			},
 		},
@@ -229,7 +269,10 @@ func TestResolveArtistSkipsAlbumThatKeepsFailing(t *testing.T) {
 	withoutAlbumRetryBackoff(t)
 
 	client := &fakeSourceClient{
-		directAlbums: []model.Album{{ID: model.FlexibleID("1"), Title: "Arrival", Year: 1976}, {ID: model.FlexibleID("2"), Title: "SOS", Year: 1975}},
+		directAlbums: []model.Album{
+			{ID: "1", Title: "Arrival", Year: 1976},
+			{ID: "2", Title: "SOS", Year: 1975},
+		},
 		albumsByID: map[string]*model.Album{
 			"2": {
 				ID:      model.FlexibleID("2"),

@@ -108,51 +108,28 @@ func TestAddTracks(t *testing.T) {
 	assert.Equal(t, 1, m.downloadableCount)
 }
 
-func TestFocusStepWalksThroughCommandDeck(t *testing.T) {
+func TestActionFocusWithTabAndShiftTab(t *testing.T) {
 	m := NewDownloadModel(nil)
-
+	tab := keyCode(tea.KeyTab)
+	prev := tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift})
+	m, _ = m.Update(tab)
+	assert.Equal(t, viewFormatMP3, m.focusedView)
+	m, _ = m.Update(tab)
 	assert.Equal(t, viewList, m.focusedView)
-
-	for _, want := range []focusable{
-		viewFormatMP3,
-		viewFormatFLAC,
-		viewDownloadButton,
-		viewBackButton,
-		viewQuitButton,
-		viewList,
-	} {
-		m.focusStep(1)
+	for _, want := range []focusable{viewQuitButton, viewBackButton, viewDownloadButton, viewFormatFLAC, viewFormatMP3, viewList} {
+		m, _ = m.Update(prev)
 		assert.Equal(t, want, m.focusedView)
 	}
 
-	updated, _ := m.Update(keyText("shift+tab"))
-	assert.Equal(t, viewQuitButton, updated.focusedView)
-
-	updated, _ = updated.Update(keyText("shift+tab"))
-	assert.Equal(t, viewBackButton, updated.focusedView)
-}
-
-func TestFocusStepSkipsBackWhenDownloading(t *testing.T) {
-	m := NewDownloadModel(nil)
 	m.isDownloading = true
-
-	m.focusStep(1)
+	m, _ = m.Update(tab)
 	assert.Equal(t, viewQuitButton, m.focusedView)
-
-	m.focusStep(1)
+	m, _ = m.Update(prev)
 	assert.Equal(t, viewList, m.focusedView)
 }
 
-func TestFocusStepMovesOffDisabledControlWhenDownloadingStarts(t *testing.T) {
-	m := NewDownloadModel(nil)
-	m.focusedView = viewBackButton
-	m.isDownloading = true
-
-	m.focusStep(1)
-	assert.Equal(t, viewQuitButton, m.focusedView)
-}
-
 func TestAudioFormatSelection(t *testing.T) {
+	const mp3, flac = ya.AudioFormatMP3, ya.AudioFormatFLAC
 	tests := []struct {
 		name        string
 		key         tea.KeyPressMsg
@@ -161,14 +138,14 @@ func TestAudioFormatSelection(t *testing.T) {
 		initial     ya.AudioFormat
 		want        ya.AudioFormat
 	}{
-		{"enter toggles flac control", keyCode(tea.KeyEnter), viewFormatFLAC, false, "", ya.AudioFormatFLAC},
-		{"space toggles mp3 control", keyCode(tea.KeySpace), viewFormatMP3, false, "", ya.AudioFormatMP3},
-		{"enter on flac control disabled while downloading", keyCode(tea.KeyEnter), viewFormatFLAC, true, ya.AudioFormatMP3, ya.AudioFormatMP3},
-		{"2 shortcut selects flac while idle", keyText("2"), viewList, false, "", ya.AudioFormatFLAC},
-		{"1 shortcut selects mp3 while idle", keyText("1"), viewList, false, "", ya.AudioFormatMP3},
-		{"2 shortcut disabled while downloading", keyText("2"), viewList, true, ya.AudioFormatMP3, ya.AudioFormatMP3},
-		{"space activates flac control", keyCode(tea.KeySpace), viewFormatFLAC, false, "", ya.AudioFormatFLAC},
-		{"enter activates mp3 control", keyCode(tea.KeyEnter), viewFormatMP3, false, "", ya.AudioFormatMP3},
+		{"enter toggles flac control", keyCode(tea.KeyEnter), viewFormatFLAC, false, "", flac},
+		{"space toggles mp3 control", keyCode(tea.KeySpace), viewFormatMP3, false, flac, mp3},
+		{"enter disabled during download", keyCode(tea.KeyEnter), viewFormatFLAC, true, mp3, mp3},
+		{"2 shortcut selects flac while idle", keyText("2"), viewList, false, "", flac},
+		{"1 shortcut selects mp3 while idle", keyText("1"), viewList, false, flac, mp3},
+		{"2 disabled during download", keyText("2"), viewList, true, mp3, mp3},
+		{"space activates flac control", keyCode(tea.KeySpace), viewFormatFLAC, false, "", flac},
+		{"enter activates mp3 control", keyCode(tea.KeyEnter), viewFormatMP3, false, flac, mp3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

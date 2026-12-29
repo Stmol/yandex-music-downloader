@@ -373,13 +373,13 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 
 		case key.Matches(msg, downloadKeys.Next):
 			if m.focusedView == viewList {
-				m.focusStep(1)
+				m.focusFirstAction()
 			} else {
 				m.focusedView = viewList
 			}
 
 		case key.Matches(msg, downloadKeys.Prev):
-			m.focusStep(-1)
+			m.focusPrevious()
 
 		case key.Matches(msg, downloadKeys.Right):
 			if m.focusedView != viewList {
@@ -831,35 +831,19 @@ func (m *DownloadModel) quitOrCancel(reason string) (DownloadModel, tea.Cmd) {
 	return m.quitOrCancelAfter(reason, false)
 }
 
-// focusStep moves focus delta positions along the action bar, falling back
-// to the track list at either end. From the list it enters the first (delta >
-// 0) or last (delta < 0) enabled control.
-func (m *DownloadModel) focusStep(delta int) {
-	if m.focusedView == viewList {
-		if delta > 0 {
-			m.focusFirstAction()
-		} else {
-			m.focusLastAction()
-		}
-		return
+func (m *DownloadModel) focusPrevious() {
+	index := len(actionFocusOrder)
+	if m.focusedView != viewList {
+		index = actionIndex(m.focusedView)
 	}
-
-	index := actionIndex(m.focusedView)
-	for offset := 1; offset <= len(actionFocusOrder); offset++ {
-		nextIndex := index + delta*offset
-		if nextIndex < 0 || nextIndex >= len(actionFocusOrder) {
-			m.focusedView = viewList
-			return
-		}
-
-		next := actionFocusOrder[nextIndex]
-		if m.controlEnabled(next) {
-			m.focusedView = next
-			m.lastActionFocus = next
+	for i := index - 1; i >= 0; i-- {
+		control := actionFocusOrder[i]
+		if m.controlEnabled(control) {
+			m.focusedView = control
+			m.lastActionFocus = control
 			return
 		}
 	}
-
 	m.focusedView = viewList
 }
 
@@ -869,18 +853,6 @@ func (m *DownloadModel) focusFirstAction() {
 		return
 	}
 	m.focusedView = firstEnabledAction(*m)
-}
-
-func (m *DownloadModel) focusLastAction() {
-	for index := len(actionFocusOrder) - 1; index >= 0; index-- {
-		control := actionFocusOrder[index]
-		if m.controlEnabled(control) {
-			m.focusedView = control
-			m.lastActionFocus = control
-			return
-		}
-	}
-	m.focusedView = viewList
 }
 
 // focusAction moves focus delta positions around the action bar, wrapping

@@ -155,11 +155,31 @@ func TestParseDownloadOptionsRejectsInvalidInput(t *testing.T) {
 		{name: "negative --timeout", args: withDownloadArgs("--timeout", "-1")},
 		{name: "non-numeric --timeout", args: withDownloadArgs("--timeout", "soon")},
 		{name: "blank --output", args: withDownloadArgs("--output", " ")},
-		{name: "proxy with unsupported scheme", args: withDownloadArgs("--proxy", "ftp://127.0.0.1:21"), wantContains: "invalid --proxy value"},
-		{name: "proxy without host", args: withDownloadArgs("--proxy", "http://"), wantContains: "invalid --proxy value"},
-		{name: "proxy with a path", args: withDownloadArgs("--proxy", "http://proxy.local/path"), wantContains: "invalid --proxy value"},
-		{name: "proxy port out of range", args: withDownloadArgs("--proxy", "http://127.0.0.1:99999"), wantContains: "invalid --proxy value"},
-		{name: "proxy credentials with an invalid character", args: withDownloadArgs("--proxy", "http://user:sec ret@proxy.local"), wantContains: "invalid --proxy value"},
+		{
+			name:         "proxy with unsupported scheme",
+			args:         withDownloadArgs("--proxy", "ftp://127.0.0.1:21"),
+			wantContains: "invalid --proxy value",
+		},
+		{
+			name:         "proxy without host",
+			args:         withDownloadArgs("--proxy", "http://"),
+			wantContains: "invalid --proxy value",
+		},
+		{
+			name:         "proxy with a path",
+			args:         withDownloadArgs("--proxy", "http://proxy.local/path"),
+			wantContains: "invalid --proxy value",
+		},
+		{
+			name:         "proxy port out of range",
+			args:         withDownloadArgs("--proxy", "http://127.0.0.1:99999"),
+			wantContains: "invalid --proxy value",
+		},
+		{
+			name:         "proxy credentials with an invalid character",
+			args:         withDownloadArgs("--proxy", "http://user:sec ret@proxy.local"),
+			wantContains: "invalid --proxy value",
+		},
 	}
 
 	for _, tt := range tests {

@@ -505,9 +505,18 @@ func (*artistPreflightClient) AlbumWithTracks(id string) (*model.Album, error) {
 	if id == "2" {
 		return nil, &utils.HTTPStatusError{StatusCode: http.StatusNotFound}
 	}
-	return &model.Album{ID: model.FlexibleID(id), Title: "Arrival", Volumes: [][]model.Track{{{ID: model.FlexibleID("10"), Title: "Dancing Queen", Available: true}}}}, nil
+	return &model.Album{
+		ID:    model.FlexibleID(id),
+		Title: "Arrival",
+		Volumes: [][]model.Track{
+			{{ID: "10", Title: "Dancing Queen", Available: true}},
+		},
+	}, nil
 }
 
 func (*artistPreflightClient) ArtistDirectAlbums(string) ([]model.Album, error) {
-	return []model.Album{{ID: model.FlexibleID("1"), Title: "Arrival"}, {ID: model.FlexibleID("2"), Title: "SOS"}}, nil
+	return []model.Album{
+		{ID: "1", Title: "Arrival"},
+		{ID: "2", Title: "SOS"},
+	}, nil
 }
