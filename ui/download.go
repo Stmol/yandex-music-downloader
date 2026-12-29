@@ -109,6 +109,18 @@ var downloadKeys = downloadKeyMap{
 		key.WithKeys("2"),
 		key.WithHelp("2", "FLAC"),
 	),
+	Mark: key.NewBinding(
+		key.WithKeys("space"),
+		key.WithHelp("space", "mark"),
+	),
+	MarkVisible: key.NewBinding(
+		key.WithKeys("a"),
+		key.WithHelp("a", "toggle matches"),
+	),
+	DownloadSelected: key.NewBinding(
+		key.WithKeys("s"),
+		key.WithHelp("s", "download selected"),
+	),
 	Download: key.NewBinding(
 		key.WithKeys("D"),
 		key.WithHelp("D", "download all"),
@@ -128,21 +140,24 @@ var downloadKeys = downloadKeyMap{
 }
 
 type downloadKeyMap struct {
-	Next       key.Binding
-	Prev       key.Binding
-	Left       key.Binding
-	Right      key.Binding
-	Up         key.Binding
-	Down       key.Binding
-	Activate   key.Binding
-	FocusList  key.Binding
-	Duplicates key.Binding
-	FormatMP3  key.Binding
-	FormatFLAC key.Binding
-	Download   key.Binding
-	Back       key.Binding
-	Quit       key.Binding
-	Help       key.Binding
+	Next             key.Binding
+	Prev             key.Binding
+	Left             key.Binding
+	Right            key.Binding
+	Up               key.Binding
+	Down             key.Binding
+	Activate         key.Binding
+	FocusList        key.Binding
+	Duplicates       key.Binding
+	FormatMP3        key.Binding
+	FormatFLAC       key.Binding
+	Mark             key.Binding
+	MarkVisible      key.Binding
+	DownloadSelected key.Binding
+	Download         key.Binding
+	Back             key.Binding
+	Quit             key.Binding
+	Help             key.Binding
 }
 
 type DownloadEndMsg struct{}
@@ -155,9 +170,16 @@ type DownloadProgressUpdateMsg struct {
 	completed bool
 }
 
+type downloadClient interface {
+	downloadTrackClient
+	Logger() *utils.DownloadLogger
+	Cancel()
+	ResetCancel()
+}
+
 type DownloadModel struct {
 	// External dependencies.
-	client          *ya.Client
+	client          downloadClient
 	downloadOptions ya.DownloadOptions
 	// downloadDir is where downloads are saved; empty means utils.DefaultOutputDir.
 	downloadDir string
@@ -173,13 +195,16 @@ type DownloadModel struct {
 	help      help.Model
 
 	// Download progress channel and tracking.
-	sessionEvents  <-chan DownloadSessionEvent
-	tracksProgress []*TrackProgress
+	sessionEvents    <-chan DownloadSessionEvent
+	tracksProgress   []*TrackProgress
+	marked           map[string]bool
+	sessionSelection map[string]bool // nil for Download all
 
 	// Counters.
 	tracksTotalCount      int
 	downloadedCount       int
 	downloadableCount     int
+	sessionTotal          int
 	sessionCompletedCount int
 	errorCount            int
 
@@ -227,6 +252,7 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 		trackList:         l,
 		help:              newDownloadHelp(),
 		tracksProgress:    []*TrackProgress{},
+		marked:            make(map[string]bool),
 		focusedView:       viewList,
 		lastActionFocus:   viewFormatMP3,
 		hideDuplicates:    false,
@@ -269,6 +295,9 @@ func (m DownloadModel) Init() tea.Cmd {
 
 func (m *DownloadModel) Reset() {
 	m.tracksProgress = nil
+	m.marked = make(map[string]bool)
+	m.sessionSelection = nil
+	m.sessionTotal = 0
 	m.sessionEvents = nil
 	m.tracksTotalCount = 0
 	m.downloadedCount = 0
@@ -309,25 +338,53 @@ func (m *DownloadModel) AddTracks(tracks []model.Track) {
 	findDuplicates(m.tracksProgress)
 	sortTracksByTitle(m.tracksProgress)
 
+	m.refreshQueueCounts()
 	m.updateTrackList()
-	m.tracksTotalCount = len(m.tracksProgress)
-	m.downloadableCount = countStatus(m.tracksProgress, TrackStatusReady)
-
-	m.syncSelectedTrackInfo()
 }
 
 func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
-	wasFiltering := m.isFiltering()
 
-	if keyMsg, ok := msg.(tea.KeyPressMsg); ok && key.Matches(keyMsg, downloadKeys.Help) && !wasFiltering {
+	// Filter commands capture old list items. Once applied, only use current rows.
+	if _, ok := msg.(list.FilterMatchesMsg); ok && !m.isFiltering() {
+		return *m, nil
+	}
+	keyMsg, isKey := msg.(tea.KeyPressMsg)
+	if isKey && m.isFiltering() {
+		if query := m.trackList.FilterValue(); query != "" && key.Matches(keyMsg, m.trackList.KeyMap.AcceptWhileFiltering) {
+			// Bubbles clears an empty result on accept, which would let 'a' mark the entire queue.
+			m.trackList.FilterInput.Blur()
+			m.trackList.SetFilterText(query)
+		} else {
+			m.trackList, cmd = m.trackList.Update(msg)
+		}
+		m.syncSelectedTrackInfo()
+		return *m, cmd
+	}
+	if isKey && key.Matches(keyMsg, downloadKeys.Help) {
 		m.help.ShowAll = !m.help.ShowAll
 		m.resizeToWindow()
 		return *m, nil
 	}
-	if keyMsg, ok := msg.(tea.KeyPressMsg); ok && !wasFiltering && !m.isDownloading && m.focusedView == viewList {
+	if isKey && !m.isDownloading && m.focusedView == viewList {
 		switch {
+		case key.Matches(keyMsg, downloadKeys.Mark):
+			if item, ok := m.trackList.SelectedItem().(TrackListItem); ok && item.status == TrackStatusReady {
+				if m.marked[item.uid] {
+					delete(m.marked, item.uid)
+				} else {
+					m.marked[item.uid] = true
+				}
+				m.updateTrackList()
+			}
+			return *m, nil
+		case key.Matches(keyMsg, downloadKeys.MarkVisible):
+			m.toggleVisibleMarks()
+			return *m, nil
+		case key.Matches(keyMsg, downloadKeys.DownloadSelected):
+			cmd = m.startDownloadSession(true)
+			return *m, cmd
 		case key.Matches(keyMsg, downloadKeys.Download):
 			m.focusedView = viewDownloadButton
 			m.resizeToWindow()
@@ -351,13 +408,13 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	case tea.KeyPressMsg:
 		previousFocus := m.focusedView
 		switch {
-		case key.Matches(msg, downloadKeys.FormatMP3) && !m.isFiltering():
+		case key.Matches(msg, downloadKeys.FormatMP3):
 			m.setAudioFormat(ya.AudioFormatMP3)
 
-		case key.Matches(msg, downloadKeys.FormatFLAC) && !m.isFiltering():
+		case key.Matches(msg, downloadKeys.FormatFLAC):
 			m.setAudioFormat(ya.AudioFormatFLAC)
 
-		case key.Matches(msg, downloadKeys.Quit) && !m.isFiltering():
+		case key.Matches(msg, downloadKeys.Quit):
 			*m, cmd = m.quitOrCancel("quit_shortcut")
 
 		case key.Matches(msg, downloadKeys.Download) && m.focusedView != viewList && !m.isDownloading:
@@ -402,9 +459,8 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			}
 
 		case key.Matches(msg, downloadKeys.FocusList):
-			if m.focusedView != viewList {
-				m.focusedView = viewList
-			}
+			m.focusedView = viewList
+			m.syncSelectedTrackInfo()
 
 		case key.Matches(msg, downloadKeys.Duplicates):
 			if m.focusedView == viewList {
@@ -424,10 +480,9 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	case DownloadProgressUpdateMsg:
 		if m.applyProgress(msg.progress) {
 			if msg.completed {
-				m.downloadedCount++
 				m.sessionCompletedCount++
 			}
-			m.errorCount = countStatus(m.tracksProgress, TrackStatusError)
+			m.refreshQueueCounts()
 			m.updateTrackList()
 		}
 		cmd = nextDownloadSessionEvent(m.sessionEvents)
@@ -442,6 +497,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			}
 		}
 		m.sessionEvents = nil
+		m.sessionSelection = nil
 		m.resizeToWindow()
 		if m.quitAfterCancel {
 			m.quitAfterCancel = false
@@ -592,15 +648,41 @@ func capLinesToWidth(content string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m DownloadModel) startDownloadSession() tea.Cmd {
-	progress := make([]TrackProgress, 0, len(m.tracksProgress))
+func (m *DownloadModel) startDownloadSession(selectedOnly bool) tea.Cmd {
+	if m.isDownloading || (selectedOnly && len(m.marked) == 0) {
+		return nil
+	}
+	m.errorMsg = ""
+	targetDir := m.targetDir()
+	if err := utils.EnsureOutputDir(targetDir); err != nil {
+		downloadLogger(m.client).Error("failed to prepare output directory", "error", err, "path", targetDir)
+		m.errorMsg = fmt.Sprintf("Directory error: %v", err)
+		return nil
+	}
+
+	selection := m.marked
+	m.marked = make(map[string]bool)
+	if selectedOnly {
+		m.sessionSelection = selection
+		m.recountQueue()
+		m.sessionTotal = len(m.sessionSelection)
+	} else {
+		m.sessionSelection = nil
+		m.resetState()
+	}
+	m.isDownloading = true
+	m.focusedView = viewList
+	m.resizeToWindow()
+
+	progress := make([]TrackProgress, 0, m.sessionTotal)
 	for _, item := range m.tracksProgress {
-		progress = append(progress, *item)
+		if !selectedOnly || m.sessionSelection[item.uid] {
+			progress = append(progress, *item)
+		}
 	}
 	client := m.client
 	logger := downloadLogger(client)
 	options := m.downloadOptions
-	targetDir := m.targetDir()
 
 	return func() tea.Msg {
 		session := NewDownloadSession(client, logger, options, targetDir)
@@ -609,6 +691,9 @@ func (m DownloadModel) startDownloadSession() tea.Cmd {
 }
 
 func (m *DownloadModel) applyProgress(progress TrackProgress) bool {
+	if m.sessionSelection != nil && !m.sessionSelection[progress.uid] {
+		return false
+	}
 	for _, current := range m.tracksProgress {
 		if current.uid == progress.uid {
 			*current = progress
@@ -630,6 +715,30 @@ func (m *DownloadModel) resetState() {
 	m.recountQueue()
 }
 
+func (m *DownloadModel) toggleVisibleMarks() {
+	var ready []string
+	allMarked := true
+	for _, row := range m.trackList.VisibleItems() {
+		item, ok := row.(TrackListItem)
+		if !ok || item.status != TrackStatusReady {
+			continue
+		}
+		ready = append(ready, item.uid)
+		allMarked = allMarked && m.marked[item.uid]
+	}
+	if len(ready) == 0 {
+		return
+	}
+	for _, uid := range ready {
+		if allMarked {
+			delete(m.marked, uid)
+		} else {
+			m.marked[uid] = true
+		}
+	}
+	m.updateTrackList()
+}
+
 func (m *DownloadModel) updateTrackList() {
 	items := make([]list.Item, 0, len(m.tracksProgress))
 	trackNumberDigits := trackNumberColumnDigits(len(m.tracksProgress))
@@ -639,13 +748,21 @@ func (m *DownloadModel) updateTrackList() {
 		}
 		items = append(items, TrackListItem{
 			uid:               tp.uid,
+			marked:            m.marked[tp.uid],
 			track:             tp.track,
 			status:            tp.status,
 			format:            tp.format,
 			trackNumberDigits: trackNumberDigits,
 		})
 	}
-	m.trackList.SetItems(items)
+	index := m.trackList.Index()
+	if filter := m.trackList.SetItems(items); filter != nil {
+		// SetItems clears filtered rows. Rebuild them before restoring the cursor.
+		m.trackList, _ = m.trackList.Update(filter())
+		m.trackList.SetHeight(m.trackList.Height())
+	}
+	m.trackList.Select(max(0, min(index, len(m.trackList.VisibleItems())-1)))
+	m.syncSelectedTrackInfo()
 }
 
 func (m *DownloadModel) getTrackInfo(uid string) string {
@@ -674,11 +791,11 @@ func (m DownloadModel) renderProgress() string {
 }
 
 func (m DownloadModel) sessionProgress() float64 {
-	if m.downloadableCount <= 0 {
+	if m.sessionTotal <= 0 {
 		return 0
 	}
 
-	percent := float64(m.sessionCompletedCount) / float64(m.downloadableCount)
+	percent := float64(m.sessionCompletedCount) / float64(m.sessionTotal)
 	if percent > 1 {
 		return 1
 	}
@@ -722,6 +839,12 @@ func (m DownloadModel) renderQueueHeader() string {
 		m.errorCount,
 	)
 
+	if n := len(m.marked); n > 0 {
+		verboseStats = fmt.Sprintf("%d selected · %s", n, verboseStats)
+		compactStats = fmt.Sprintf("%d selected · %s", n, compactStats)
+	}
+
+	formatLabel := headerFormatStyle.Render("[ " + format + " ]")
 	render := func(section, stats string) string {
 		return lipgloss.JoinHorizontal(
 			lipgloss.Center,
@@ -731,7 +854,7 @@ func (m DownloadModel) renderQueueHeader() string {
 			headerDividerStyle.Render("  "),
 			headerValueStyle.Render(stats),
 			headerDividerStyle.Render("  "),
-			headerFormatStyle.Render("[ "+format+" ]"),
+			formatLabel,
 		)
 	}
 
@@ -745,7 +868,12 @@ func (m DownloadModel) renderQueueHeader() string {
 		return header
 	}
 
-	return ansi.Truncate(render("Q", compactStats), width, "…")
+	header = render("Q", compactStats)
+	if len(m.marked) > 0 && lipgloss.Width(header) > width {
+		stats := ansi.Truncate(compactStats, width-lipgloss.Width(formatLabel)-2, "…")
+		return headerValueStyle.Render(stats) + "  " + formatLabel
+	}
+	return ansi.Truncate(header, width, "…")
 }
 
 // setAudioFormat switches the download format while no session is running.
@@ -755,19 +883,25 @@ func (m *DownloadModel) setAudioFormat(format ya.AudioFormat) {
 	}
 }
 
-// recountQueue recomputes the queue counters from the current track statuses.
-func (m *DownloadModel) recountQueue() {
+// refreshQueueCounts recomputes the queue counters from the current track statuses.
+func (m *DownloadModel) refreshQueueCounts() {
 	m.downloadedCount = completedTrackCount(m.tracksProgress)
 	m.errorCount = countStatus(m.tracksProgress, TrackStatusError)
 	m.downloadableCount = countStatus(m.tracksProgress, TrackStatusReady)
-	m.sessionCompletedCount = 0
 	m.tracksTotalCount = len(m.tracksProgress)
+}
+
+func (m *DownloadModel) recountQueue() {
+	m.refreshQueueCounts()
+	m.sessionCompletedCount = 0
+	m.sessionTotal = m.downloadableCount
 	m.updateTrackList()
 }
 
 // syncSelectedTrackInfo refreshes the header info for the selected list item.
 func (m *DownloadModel) syncSelectedTrackInfo() {
-	if item, ok := m.trackList.SelectedItem().(TrackListItem); ok {
+	m.selectedTrackInfo = ""
+	if item, ok := m.trackList.SelectedItem().(TrackListItem); ok && item.track != nil {
 		m.selectedTrackInfo = m.getTrackInfo(item.uid)
 	}
 }
@@ -786,23 +920,8 @@ func (m *DownloadModel) activateFocusedControl() (DownloadModel, tea.Cmd) {
 		}
 
 	case viewDownloadButton:
-		if m.isDownloading {
-			return *m, nil
-		}
-		m.errorMsg = ""
-		targetDir := m.targetDir()
-		if err := utils.EnsureOutputDir(targetDir); err != nil {
-			downloadLogger(m.client).Error("failed to prepare output directory", "error", err, "path", targetDir)
-			m.errorMsg = fmt.Sprintf("Directory error: %v", err)
-			return *m, nil
-		}
-
-		m.isDownloading = true
-		m.resetState()
-		m.focusedView = viewList
-		m.resizeToWindow()
-
-		return *m, m.startDownloadSession()
+		cmd := m.startDownloadSession(false)
+		return *m, cmd
 
 	case viewQuitButton:
 		return m.quitOrCancel("quit_button")
@@ -1048,11 +1167,18 @@ func (m downloadHelpKeyMap) FullHelp() [][]key.Binding {
 func (m DownloadModel) renderDownloadHelp(width int) string {
 	h := m.help
 	if width <= 0 {
-		return h.View(m.downloadHelpKeyMap())
+		return h.View(m.downloadHelpKeyMap(false))
 	}
 
 	h.SetWidth(width)
-	view := h.View(m.downloadHelpKeyMap())
+	compact := width < 55 && !h.ShowAll
+	if compact {
+		h.ShortSeparator = "  "
+		if width < 42 {
+			h.ShortSeparator = " "
+		}
+	}
+	view := h.View(m.downloadHelpKeyMap(compact))
 	lines := strings.Split(view, "\n")
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, width, "…")
@@ -1060,11 +1186,21 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m DownloadModel) downloadHelpKeyMap() downloadHelpKeyMap {
+func (m DownloadModel) downloadHelpKeyMap(compact bool) downloadHelpKeyMap {
 	formatMP3 := downloadKeys.FormatMP3
 	formatMP3.SetEnabled(!m.isDownloading)
 	formatFLAC := downloadKeys.FormatFLAC
 	formatFLAC.SetEnabled(!m.isDownloading)
+	canSelect := !m.isDownloading && m.focusedView == viewList && !m.isFiltering()
+	mark := downloadKeys.Mark
+	mark.SetEnabled(canSelect)
+	visible := downloadKeys.MarkVisible
+	visible.SetEnabled(canSelect)
+	if compact {
+		visible.SetHelp("a", "matches")
+	}
+	selected := downloadKeys.DownloadSelected
+	selected.SetEnabled(canSelect)
 	download := downloadKeys.Download
 	download.SetEnabled(!m.isDownloading)
 	back := downloadKeys.Back
@@ -1077,6 +1213,7 @@ func (m DownloadModel) downloadHelpKeyMap() downloadHelpKeyMap {
 	}
 
 	short := [][]key.Binding{{
+		mark, visible, selected,
 		m.trackList.KeyMap.CursorUp,
 		m.trackList.KeyMap.CursorDown,
 		m.trackList.KeyMap.Filter,
@@ -1101,6 +1238,7 @@ func (m DownloadModel) downloadHelpKeyMap() downloadHelpKeyMap {
 		short: short,
 		full: [][]key.Binding{
 			{
+				mark, visible, selected,
 				m.trackList.KeyMap.CursorUp,
 				m.trackList.KeyMap.CursorDown,
 				next,
@@ -1217,6 +1355,9 @@ func (m *DownloadModel) requestShutdown(reason string, quitAfterCancel bool) {
 
 func (m *DownloadModel) normalizeCanceledTracks() {
 	for _, tp := range m.tracksProgress {
+		if m.sessionSelection != nil && !m.sessionSelection[tp.uid] {
+			continue
+		}
 		if tp.status == TrackStatusDownloaded || tp.status == TrackStatusAlreadyExists {
 			continue
 		}

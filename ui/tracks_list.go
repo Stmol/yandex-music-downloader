@@ -68,6 +68,7 @@ type ListSelectedItemMsg string
 
 type TrackListItem struct {
 	uid               string
+	marked            bool
 	track             *model.Track
 	status            TrackStatus
 	format            string
@@ -223,6 +224,9 @@ func truncateToWidth(s string, width int) string {
 }
 
 func (t TrackListItem) statusLabel() string {
+	if t.marked {
+		return "[x] " + t.status.String()
+	}
 	if t.status != TrackStatusDownloaded {
 		return t.status.String()
 	}
