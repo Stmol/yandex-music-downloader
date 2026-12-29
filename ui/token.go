@@ -13,6 +13,7 @@ import (
 
 type TokenModel struct {
 	theme           *theme
+	width           int
 	client          *ya.Client      // Yandex client for token validation
 	inputField      textinput.Model // Text input field for token entry
 	loadingSpinner  spinner.Model   // Spinner for loading indication
@@ -65,7 +66,8 @@ func (m TokenModel) inputFrame() lipgloss.Style {
 }
 
 func (m *TokenModel) Resize(width, height int) {
-	resizeInput(&m.inputField, width-marginLeftStyle.GetHorizontalMargins()-m.inputFrame().GetHorizontalFrameSize())
+	m.width = width - marginLeftStyle.GetHorizontalMargins()
+	resizeInput(&m.inputField, m.width-m.inputFrame().GetHorizontalFrameSize())
 }
 
 func (m TokenModel) Init() tea.Cmd {
@@ -158,7 +160,7 @@ func (m *TokenModel) handleTokenFile(msg TokenReadFromFileMsg) tea.Cmd {
 }
 
 func (m TokenModel) render() string {
-	header := m.theme.renderScreenHeader("AUTH", "Connect to Yandex Music")
+	header := m.theme.renderScreenHeader("Connect to Yandex Music")
 
 	switch {
 	case m.isCheckingToken:
@@ -215,6 +217,9 @@ func (m TokenModel) renderSaveConfirmation() string {
 	if m.errorMessage != "" {
 		status = m.theme.failure.Render(m.errorMessage)
 	}
+	if m.width < len("Y  Save in plain text to "+utils.TokenFileName) {
+		return fmt.Sprintf("%s\n\n%s  Plain text in %s\n%s  This session only", status, yesOption, fileName, noOption)
+	}
 	return fmt.Sprintf("%s\n\n%s  Save in plain text to %s\n%s  Use for this session only",
 		status, yesOption, fileName, noOption)
 }
@@ -226,6 +231,10 @@ func (m TokenModel) renderInputField() string {
 		s += "\n" + m.theme.failure.Render(m.errorMessage)
 	}
 
-	s += "\n" + m.theme.muted.Render("A blank token may limit downloads.")
+	hint := "A blank token may limit downloads."
+	if m.width < len(hint) {
+		hint = "Blank may limit downloads."
+	}
+	s += "\n" + m.theme.muted.Render(hint)
 	return s + "\n\n" + m.theme.key.Render("Enter  Continue")
 }

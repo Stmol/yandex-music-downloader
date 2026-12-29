@@ -158,13 +158,15 @@ func (m Model) View() tea.View {
 		content = m.downloadModel.render()
 	case UiStateSelectSource:
 		content = marginLeftStyle.Render(m.sourceModel.render())
+	case UiStateTokenInput:
+		content = marginLeftStyle.Render(m.tokenModel.render())
+	}
+	if m.initState == UiStateTokenInput || m.initState == UiStateSelectSource {
 		padding := rootTopPadding
-		if m.sourceModel.showExamples && m.windowHeight > 0 {
+		if m.windowHeight > 0 {
 			padding = min(padding, max(0, m.windowHeight-lipgloss.Height(content)))
 		}
 		content = strings.Repeat("\n", padding) + content
-	case UiStateTokenInput:
-		content = "\n\n" + marginLeftStyle.Render(m.tokenModel.render())
 	}
 
 	view := tea.NewView(content)

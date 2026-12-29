@@ -127,7 +127,7 @@ func TestActionFocusWithTabAndShiftTab(t *testing.T) {
 	assert.Equal(t, viewFormatMP3, m.focusedView)
 	m, _ = m.Update(tab)
 	assert.Equal(t, viewList, m.focusedView)
-	for _, want := range []focusable{viewQuitButton, viewBackButton, viewDownloadButton, viewFormatFLAC, viewFormatMP3, viewList} {
+	for _, want := range []focusable{viewQuitButton, viewBackButton, viewRefreshButton, viewDownloadButton, viewFormatFLAC, viewFormatMP3, viewList} {
 		m, _ = m.Update(prev)
 		assert.Equal(t, want, m.focusedView)
 	}

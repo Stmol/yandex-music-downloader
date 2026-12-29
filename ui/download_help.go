@@ -18,7 +18,7 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 		// Keep both control hints together even at 36 columns.
 		m.help.ShortSeparator = " "
 	}
-	// The action row already shows q, format, download and back.
+	// The action row already shows q, format, download, refresh and back.
 	more, tab, order := downloadKeys.Help, downloadKeys.Next, downloadKeys.Order
 	more.SetHelp("?", "help")
 	tab.SetHelp("tab", "controls")
@@ -28,7 +28,7 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 		order.SetHelp("o", "By source")
 	}
 	hints := []key.Binding{more, order}
-	if m.hasDetails() {
+	if m.showDetails || m.hasDetails() {
 		hints = append(hints, downloadKeys.Details)
 	}
 	if !m.isDownloading && m.errorCount > 0 {
@@ -59,9 +59,6 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 		if !m.isDownloading {
 			extra = []key.Binding{downloadKeys.Left, downloadKeys.Right}
 		}
-	}
-	if !m.isDownloading && m.downloadedCount > 0 {
-		hints = append(hints, downloadKeys.Refresh)
 	}
 	var lines []string
 	start := 0
@@ -140,10 +137,8 @@ func (m DownloadModel) helpContent() string {
 	group("Tracks")
 	command("↑/↓ or k/j", "move between tracks")
 	command("←/→ or PgUp/PgDn", "change pages")
-	command("i", "open or close track details")
-	command("↑↓ or k/j", "change track in details")
-	command("PgUp/PgDn", "scroll details")
-	command("Esc", "close details")
+	command("i", "toggle track details")
+	command("K/J", "scroll details up/down")
 	nextError := downloadKeys.NextError.Help()
 	command(nextError.Key, nextError.Desc)
 	command("Home/End", "first/last track")
@@ -159,7 +154,8 @@ func (m DownloadModel) helpContent() string {
 	download := downloadKeys.Download.Help()
 	command(download.Key, download.Desc)
 	command("r", "retry failed tracks, including hidden")
-	command("R", "refresh files locally")
+	refresh := downloadKeys.Refresh.Help()
+	command(refresh.Key, refresh.Desc+" locally")
 	command("b", "back to link input")
 	group("Focus")
 	command("tab", "switch list and controls")

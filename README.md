@@ -38,7 +38,7 @@ The examples below use Bash. In PowerShell, run `.\yamdl.exe` and use PowerShell
 Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmol/yandex-oauth-token), a local QR sign-in helper, or follow the [yandex-music API guide](https://yandex-music.readthedocs.io/en/main/token.html).
 
 1. YAMDL checks `token.txt` in the working directory. If prompted, paste the token into the masked field and press `Enter`. Choose `Y` to save it in plain text or `N` for this session. You can leave the field blank, but downloads may fail or contain only previews.
-2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL. It detects the source type locally. Press `Tab` for examples. Press `Tab` again or `Esc` to return to the same cursor position. Press `Enter` to load the tracks.
+2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL. It detects the source type locally. Press `Tab` to show examples below the shortcuts. You can keep editing the link. Press `Tab` again or `Esc` to hide the examples. Press `Enter` to load the tracks.
 3. Move with `↑` and `↓`, mark tracks with `Space`, then press uppercase `D`. With no marks, `D` downloads the whole queue.
 4. Find your files in `./downloads` where you started YAMDL.
 
@@ -139,7 +139,9 @@ Status | Meaning
 
 In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
 
-Press `i` to see the title, artist, status, saved or existing file path, and any download error. When available, the panel also shows the album, year, genre, disc and track number. The number in the heading matches the row in the filtered list. Details appear beside the list in wide windows and replace it in smaller ones. Use `↑` / `↓` or `k` / `j` to move between matching tracks across pages. Scroll long details with `Page Up` / `Page Down`. Press `i` again or `Esc` to close details. The current track stays selected and focus returns to the list or control you were using. Downloads continue while you read.
+Press `i` to see the title, artist, status, saved or existing file path, and any download error. When available, the panel also shows the album, year, genre, disc and track number. The number in the heading matches the row in the filtered list.
+
+Details follow the selected track beside the list in wide windows or below it in smaller ones. The queue keeps focus. You can still change pages with `Page Up` / `Page Down`, mark tracks with `Space` and start a download with `D`. Scroll the details with uppercase `K` / `J` and press `i` again to hide them.
 
 In a wide color terminal with enough space, opening details fetches a small track or album cover from the Yandex artwork CDN without sending your OAuth token. The preview stays in memory. If artwork is unavailable, the panel shows text only. `--skip-cover` also disables previews.
 
@@ -150,7 +152,7 @@ For artists, a red warning above the list identifies albums that failed to load.
 Wait for the queue to stop.
 
 - **Failed tracks** — press `r` when you see `retry failed (N)` to retry all failed tracks, including those hidden by the filter. Retries use the current format and directory, preserving other marks and results.
-- **Moved or deleted files** — `Shift+R` checks completed and `Already Exists` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `D` to download again.
+- **Moved or deleted files** — press `Shift+R` or select `R Refresh` in Actions to check completed and `Already Exists` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `D` to download again.
 - **Cancelled downloads** — select unfinished tracks again once they return to `Ready`.
 
 <details>
@@ -178,6 +180,8 @@ Key | Action
 --- | ---
 `↑` / `↓` or `k` / `j` | Move between tracks
 `←` / `→` or `Page Up` / `Page Down` | Change pages. `f` also advances
+`i` | Show or hide track details
+`K` / `J` | Scroll details up or down
 `/` → `Enter` → `Esc` | Type, apply and clear a title, version or artist filter
 `o` | Toggle title (default) and source order. The bottom hints show the current order
 `t` | Show or hide duplicates

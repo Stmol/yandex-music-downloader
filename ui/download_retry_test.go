@@ -260,7 +260,7 @@ func TestNextErrorAcrossFilteredPages(t *testing.T) {
 	m.Resize(45, 16)
 	m, _ = m.Update(keyText("i"))
 	m, _ = m.Update(keyText("]"))
-	require.Contains(t, ansi.Strip(m.render()), d.errMsg)
+	require.Contains(t, ansi.Strip(m.renderDetails()), c.errMsg)
 }
 
 func TestNextErrorHiddenOrAbsent(t *testing.T) {

@@ -14,6 +14,79 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRefreshVerticalFocus(t *testing.T) {
+	for _, tc := range []struct {
+		width  int
+		marked bool
+	}{
+		{36, false},
+		{47, true},
+	} {
+		m := NewDownloadModel(nil)
+		addReadyTracks(&m, 1)
+		m.Resize(tc.width, 12)
+		if tc.marked {
+			m, _ = m.Update(keyCode(tea.KeySpace))
+		}
+		for _, code := range []rune{tea.KeyTab, tea.KeyDown, tea.KeyRight, tea.KeyDown} {
+			m, _ = m.Update(keyCode(code))
+		}
+		require.Contains(t, ansi.Strip(m.render()), "▶R Refresh")
+		m, _ = m.Update(keyCode(tea.KeyUp))
+		require.Equal(t, viewBackButton, m.focusedView)
+		m, _ = m.Update(keyCode(tea.KeyRight))
+		require.Equal(t, viewQuitButton, m.focusedView)
+		m, _ = m.Update(keyCode(tea.KeyDown))
+		require.Equal(t, viewRefreshButton, m.focusedView)
+		m.Resize(48, 12)
+		m, _ = m.Update(keyCode(tea.KeyDown))
+		require.Equal(t, viewQuitButton, m.focusedView)
+	}
+}
+
+func TestRefreshAction(t *testing.T) {
+	for _, key := range []tea.KeyPressMsg{keyCode(tea.KeyEnter), keyCode(tea.KeySpace)} {
+		m := NewDownloadModel(nil)
+		m.AddTracks([]model.Track{
+			{ID: "1", Title: "Alpha", Available: true},
+			{ID: "2", Title: "Beta", Available: true},
+			{ID: "3", Title: "Gamma", Available: true},
+		})
+		m.Resize(36, 12)
+		require.Contains(t, ansi.Strip(m.render()), "R Refresh")
+		m, _ = m.Update(keyCode(tea.KeySpace))
+		m, _ = m.Update(keyCode(tea.KeyTab))
+		m, _ = m.Update(keyCode(tea.KeyDown))
+		m, _ = m.Update(keyCode(tea.KeyRight))
+		row := m.tracksProgress[1]
+		row.status, row.filename = TrackStatusDownloaded, filepath.Join(t.TempDir(), "missing.mp3")
+		m.tracksProgress[2].status = TrackStatusError
+		m.recountQueue()
+		m.sessionTotal, m.sessionCompletedCount = 2, 2
+		for _, size := range []tea.WindowSizeMsg{{Width: 36, Height: 12}, {Width: 120, Height: 34}} {
+			m, _ = m.Update(size)
+			for range 2 {
+				view := ansi.Strip(m.render())
+				for _, label := range []string{"▶R Refresh", "D Download selected", "b Back", "q Quit", "r retry failed (1)", "> ✓"} {
+					require.Contains(t, view, label)
+				}
+				if m.showDetails {
+					require.Contains(t, view, "Title: Alpha")
+				}
+				require.LessOrEqual(t, lipgloss.Width(view), size.Width)
+				require.LessOrEqual(t, lipgloss.Height(view), size.Height)
+				m, _ = m.Update(keyText("i"))
+			}
+		}
+		m, cmd := m.Update(key)
+		require.NotNil(t, cmd)
+		m, _ = m.Update(cmd())
+		require.Equal(t, TrackStatusReady, row.status)
+		require.False(t, m.isDownloading)
+		require.Contains(t, ansi.Strip(m.render()), "▶R Refresh")
+	}
+}
+
 func TestRefreshFilesAcrossPagesAndFilter(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.downloadDir = t.TempDir()
@@ -100,7 +173,7 @@ func TestRefreshFilesIgnoresStaleResults(t *testing.T) {
 }
 
 func TestDownloadHelpReflowsOnCancel(t *testing.T) {
-	for _, width := range []int{45, 46, 48, 50, 77, 80, 82, 90, 138} {
+	for _, width := range []int{36, 45, 46, 48, 50, 77, 80, 82, 90, 138} {
 		m := NewDownloadModel(nil)
 		addReadyTracks(&m, 40)
 		m.isDownloading = true
@@ -112,6 +185,7 @@ func TestDownloadHelpReflowsOnCancel(t *testing.T) {
 		assert.LessOrEqual(t, lipgloss.Width(view), width)
 		assert.Regexp(t, `[?] (more )?help`, view)
 		assert.Contains(t, view, "q Cancelling...")
+		assert.NotContains(t, view, "R Refresh")
 	}
 }
 
@@ -146,9 +220,10 @@ func TestDownloadHelpReflows(t *testing.T) {
 		m.Resize(width, 24-rootTopPadding)
 		for range 2 {
 			view := ansi.Strip(m.render())
-			for _, label := range []string{"R refresh files", "r retry failed (1)", "? help", "q Quit"} {
+			for _, label := range []string{"R Refresh", "r retry failed (1)", "? help", "q Quit"} {
 				require.Equal(t, 1, strings.Count(view, label), "%s at width %d\n%s", label, width, view)
 			}
+			assert.NotContains(t, view, "R refresh files")
 			assert.NotContains(t, view, "space mark")
 			if m.focusedView != viewList {
 				assert.Contains(t, view, "enter/space select action")

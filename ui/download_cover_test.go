@@ -74,7 +74,7 @@ func TestCoverPreviewUsesConfiguredProxy(t *testing.T) {
 	require.Len(t, connect, 1)
 	require.Equal(t, "CONNECT avatars.yandex.net:443", <-connect)
 	require.Empty(t, root.View().Images)
-	require.Contains(t, root.View().Content, "Title: Alpha")
+	require.Contains(t, ansi.Strip(root.View().Content), "Title: Alpha")
 }
 
 func TestCoverPreviewInDetails(t *testing.T) {
@@ -109,7 +109,12 @@ func TestCoverPreviewInDetails(t *testing.T) {
 		require.Empty(t, strings.TrimSpace(ansi.Cut(line, img.X, img.X+img.Width)))
 	}
 	require.Contains(t, lines[img.Y+img.Height], "Title: Alpha")
-	require.Contains(t, view.Content, "Album: Record")
+	require.Contains(t, ansi.Strip(view.Content), "Album: Record")
+	root, _ = root.Update(keyText("?"))
+	require.Empty(t, root.View().Images)
+	require.Contains(t, ansi.Strip(root.View().Content), "K/J  scroll details")
+	root, _ = root.Update(keyCode(tea.KeyEsc))
+	require.Same(t, img.Image, root.View().Images[0].Image)
 	root, resize = root.Update(tea.WindowSizeMsg{Width: 130, Height: 30})
 	require.Nil(t, resize)
 	require.Same(t, img.Image, root.View().Images[0].Image)
@@ -135,7 +140,7 @@ func TestCoverPreviewInDetails(t *testing.T) {
 	root, cmd = root.Update(keyText("j"))
 	require.Nil(t, cmd)
 	require.Empty(t, root.View().Images)
-	require.Contains(t, root.View().Content, "Title: Gamma")
+	require.Contains(t, ansi.Strip(root.View().Content), "Title: Gamma")
 	root, cmd = root.Update(keyText("k"))
 	root, _ = root.Update(cmd())
 	require.Len(t, root.View().Images, 1)
@@ -148,7 +153,7 @@ func TestCoverPreviewInDetails(t *testing.T) {
 		root, cmd = root.Update(msg)
 		require.Nil(t, cmd)
 		require.Empty(t, root.View().Images)
-		require.Contains(t, root.View().Content, "Title: Beta")
+		require.Contains(t, ansi.Strip(root.View().Content), "Title: Beta")
 	}
 	root = previewModel(nil, true)
 	root, _ = root.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
@@ -157,7 +162,7 @@ func TestCoverPreviewInDetails(t *testing.T) {
 }
 
 func TestCoverPreviewAfterFileRefresh(t *testing.T) {
-	for name, height := range map[string]int{"space restored": 18, "still too short": 17} {
+	for name, height := range map[string]int{"space restored": 19, "still too short": 18} {
 		t.Run(name, func(t *testing.T) {
 			calls := 0
 			m := previewModel(func(req *http.Request) (*http.Response, error) {
@@ -186,8 +191,8 @@ func TestCoverPreviewAfterFileRefresh(t *testing.T) {
 			root, check := root.Update(keyText("R"))
 			require.NotNil(t, check)
 			root, load := root.Update(check())
-			require.Contains(t, root.View().Content, "Title: Alpha")
-			if height == 17 {
+			require.Contains(t, ansi.Strip(root.View().Content), "Title: Alpha")
+			if height == 18 {
 				require.Nil(t, load)
 				require.Zero(t, calls)
 				return
@@ -221,7 +226,7 @@ func TestCoverPreviewAfterDownloadCancellation(t *testing.T) {
 			root, _ = root.Update(key)
 			root, cmd := root.Update(keyText("j"))
 			require.Nil(t, cmd)
-			require.Contains(t, root.View().Content, "Title: Beta")
+			require.Contains(t, ansi.Strip(root.View().Content), "Title: Beta")
 			root, cmd = root.Update(DownloadEndMsg{})
 			require.NotNil(t, cmd)
 			if name == "quit" {
@@ -238,7 +243,7 @@ func TestCoverPreviewCancellation(t *testing.T) {
 	for name, msg := range map[string]tea.Msg{
 		"narrow":   tea.WindowSizeMsg{Width: 70, Height: 30},
 		"short":    tea.WindowSizeMsg{Width: 130, Height: 12},
-		"close":    keyCode(tea.KeyEsc),
+		"close":    keyText("i"),
 		"next":     keyText("j"),
 		"quit":     keyText("q"),
 		"shutdown": ShutdownRequestedMsg{},
@@ -288,4 +293,36 @@ func TestCoverPreviewRejectsUnsafeOrInvalidArtwork(t *testing.T) {
 		require.Nil(t, fetchPreview(context.Background(), tr, previewURL(trackArt)))
 		require.Equal(t, 1, calls)
 	}
+}
+
+func TestDetailsFollowFilterAtSameIndex(t *testing.T) {
+	m := previewModel(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(previewPNG(t, 8)))}, nil
+	}, false).(Model).downloadModel
+	m.hasColor = true
+	m, load := m.Update(keyText("i"))
+	m, _ = m.Update(load())
+	require.Len(t, m.coverImages(), 1)
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(keyText("Beta"))
+	filtering := m.trackList
+	matches := filtering.SetItems(filtering.Items())
+	m, load = m.Update(matches())
+	require.True(t, m.isFiltering())
+	require.Empty(t, m.coverImages())
+	require.Contains(t, ansi.Strip(m.renderDetails()), "Title: Beta")
+	require.NotNil(t, load)
+	m, _ = m.Update(load())
+	require.Len(t, m.coverImages(), 1)
+	m, _ = m.Update(keyText("i"))
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	require.Equal(t, "Betai", m.trackList.FilterValue())
+	require.Empty(t, m.coverImages())
+	require.NotContains(t, ansi.Strip(m.render()), "Title:")
+	require.Contains(t, ansi.Strip(m.render()), "No matches")
+	m, load = m.Update(keyCode(tea.KeyEsc))
+	require.NotNil(t, load)
+	m, _ = m.Update(load())
+	require.Len(t, m.coverImages(), 1)
+	require.Contains(t, ansi.Strip(m.renderDetails()), "Title: Alpha")
 }

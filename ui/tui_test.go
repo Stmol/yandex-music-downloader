@@ -207,13 +207,23 @@ func TestStartUiPassesDownloadOptions(t *testing.T) {
 }
 
 func TestInputScreensUseSharedBrandHeader(t *testing.T) {
-	tokenView := ansi.Strip(NewTokenModel(nil).render())
-	sourceView := ansi.Strip(NewSourceModel(nil).render())
-
-	assert.Contains(t, tokenView, "yamdl  //  AUTH")
-	assert.Contains(t, tokenView, "Connect to Yandex Music")
-	assert.Contains(t, sourceView, "yamdl  //  SOURCE")
-	assert.Contains(t, sourceView, "Paste a Yandex Music link")
+	const logo = "█▄█ █▀█ █▄ ▄█ █▀▄ █\n █  █▀█ █ ▀ █ █▄▀ █▄▄"
+	for _, palette := range []*theme{darkTheme, lightTheme} {
+		token := NewTokenModel(nil)
+		token.setTheme(palette)
+		source := NewSourceModel(nil)
+		source.setTheme(palette)
+		for title, view := range map[string]string{
+			"Connect to Yandex Music":   token.render(),
+			"Paste a Yandex Music link": source.render(),
+		} {
+			plain := ansi.Strip(view)
+			assert.Contains(t, plain, logo)
+			assert.NotContains(t, plain, "yamdl")
+			assert.Equal(t, 1, strings.Count(plain, title))
+		}
+	}
+	assert.NotEqual(t, darkTheme.logo, lightTheme.logo)
 }
 
 func TestWindowSizeMsgIsStoredAndAppliedToChildModels(t *testing.T) {
