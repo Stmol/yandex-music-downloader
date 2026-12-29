@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -21,6 +22,7 @@ type parseOutcome[T any] struct {
 }
 
 type downloadOptions struct {
+	json     bool
 	token    string
 	links    []downloadLink
 	settings config.Settings
@@ -76,6 +78,16 @@ func parseTUIOptions(args []string, stderr io.Writer) parseOutcome[config.Settin
 func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[downloadOptions] {
 	options := downloadOptions{}
 	flags, settingFlags := newSettingFlagSet("yamdl download", stderr)
+	var invalidJSON bool
+	flags.BoolFunc("json", "Stream JSON Lines to stdout for a single source", func(value string) error {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			// Returning an error makes flag print the raw argument.
+			invalidJSON = true
+		}
+		options.json = enabled
+		return nil
+	})
 	flags.StringVar(&options.token, "token", "", "Yandex Music authentication token (required)")
 	flags.Func("link", "Yandex Music track, album, artist, playlist, or chart URL (repeatable)", func(value string) error {
 		options.links = append(options.links, downloadLink{url: strings.TrimSpace(value)})
@@ -89,9 +101,14 @@ func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[download
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: yamdl download --token TOKEN (--link URL [--link URL ...] | --file PATH) [options]")
 		flags.PrintDefaults()
+		fmt.Fprintln(stderr, jsonDownloadHelp)
 	}
 	if code, ok := parseFlags(flags, args); !ok {
 		return parseOutcome[downloadOptions]{exitCode: code}
+	}
+	if invalidJSON {
+		fmt.Fprintln(stderr, "--json requires a boolean value")
+		return parseOutcome[downloadOptions]{exitCode: 2}
 	}
 	if flags.NArg() != 0 {
 		fmt.Fprintln(stderr, "download does not accept positional arguments")
@@ -119,6 +136,10 @@ func parseDownloadOptions(args []string, stderr io.Writer) parseOutcome[download
 	}
 	if len(options.links) == 0 {
 		fmt.Fprintln(stderr, "--link or --file is required")
+		return parseOutcome[downloadOptions]{exitCode: 2}
+	}
+	if options.json && len(options.links) > 1 {
+		fmt.Fprintln(stderr, "--json requires a single source")
 		return parseOutcome[downloadOptions]{exitCode: 2}
 	}
 	if len(options.links) == 1 && options.links[0].url == "" {

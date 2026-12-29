@@ -97,7 +97,7 @@ func TestConsumeDownloadEventsWritesEventsAsTheyArrive(t *testing.T) {
 	close(events)
 
 	var stdout bytes.Buffer
-	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, nil, nil, nil, nil, nil)
+	summary, interrupted := consumeDownloadEventsWithFlush(&downloadOutput{human: &stdout}, events, nil, nil, nil, nil, nil)
 
 	if interrupted {
 		t.Fatal("expected interrupted = false")
@@ -131,7 +131,7 @@ func TestConsumeDownloadEventsDrainsAllEventsWithoutInterrupt(t *testing.T) {
 
 	var stdout bytes.Buffer
 	cancelCalled := false
-	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, make(chan struct{}), nil, func() {
+	summary, interrupted := consumeDownloadEventsWithFlush(&downloadOutput{human: &stdout}, events, make(chan struct{}), nil, func() {
 		cancelCalled = true
 	}, nil, nil)
 
@@ -166,7 +166,7 @@ func TestConsumeDownloadEventsCallsCancelAndDrainsOnInterrupt(t *testing.T) {
 
 	var stdout bytes.Buffer
 	cancelCalled := false
-	summary, interrupted := consumeDownloadEventsWithFlush(&stdout, events, interrupt, nil, func() {
+	summary, interrupted := consumeDownloadEventsWithFlush(&downloadOutput{human: &stdout}, events, interrupt, nil, func() {
 		cancelCalled = true
 	}, nil, nil)
 
@@ -242,7 +242,7 @@ func TestConsumeDownloadEventsGracefulInterruptDrainsStartedDownload(t *testing.
 
 	go func() {
 		summary, interrupted := consumeDownloadEventsWithFlush(
-			&stdout,
+			&downloadOutput{human: &stdout},
 			events,
 			firstInterrupt,
 			forceInterrupt,
@@ -286,7 +286,7 @@ func TestConsumeDownloadEventsForceInterruptCancelsOnlyInFlightRequests(t *testi
 
 	go func() {
 		summary, interrupted := consumeDownloadEventsWithFlush(
-			&bytes.Buffer{},
+			&downloadOutput{human: &bytes.Buffer{}},
 			events,
 			firstInterrupt,
 			forceInterrupt,
@@ -342,7 +342,7 @@ func TestConsumeDownloadEventsFlushesReceivedRouterSignalsBeforeReturning(t *tes
 
 	go func() {
 		summary, interrupted := consumeDownloadEventsWithFlush(
-			&bytes.Buffer{},
+			&downloadOutput{human: &bytes.Buffer{}},
 			events,
 			interrupts.first,
 			interrupts.force,
@@ -380,7 +380,7 @@ func TestConsumeDownloadEventsPreservesSummaryWhileDrainingAfterInterrupt(t *tes
 
 	var stdout bytes.Buffer
 	summary, interrupted := consumeDownloadEventsWithFlush(
-		&stdout,
+		&downloadOutput{human: &stdout},
 		events,
 		firstInterrupt,
 		nil,
