@@ -45,18 +45,28 @@ func (m DownloadModel) hasDetails() bool {
 	return m.trackList.SelectedItem() != nil || m.skippedAlbumsMsg != "" || m.errorMsg != ""
 }
 
-func (m DownloadModel) detailContent() string {
+func (m DownloadModel) detailLines(width int) []string {
 	var lines []string
+	appendField := func(label, text string) {
+		rows := wrapDetails(label+" "+text, width)
+		// Style only the known ASCII prefix after wrapping the plain text.
+		for i, remaining := 0, len(label); remaining > 0; i++ {
+			n := min(remaining, len(rows[i]))
+			rows[i] = m.theme.muted.Render(rows[i][:n]) + rows[i][n:]
+			remaining -= n
+		}
+		lines = append(lines, rows...)
+	}
 	if item, ok := m.trackList.SelectedItem().(TrackListItem); ok && item.track != nil {
 		track := item.track
 		field := func(label, value string) {
 			if text := strings.TrimSpace(queueText(value)); text != "" {
-				lines = append(lines, label+": "+text)
+				appendField(label+":", text)
 			}
 		}
 		field("Title", track.FullTitle())
 		field("Artist", track.ArtistsString())
-		lines = append(lines, "Status: "+item.statusLabel())
+		appendField("Status:", item.statusLabel())
 		year := track.MetaData.Year
 		if len(track.Albums) > 0 {
 			album := track.Albums[0]
@@ -87,21 +97,21 @@ func (m DownloadModel) detailContent() string {
 				continue
 			}
 			if row.status == TrackStatusError && row.errMsg != "" {
-				lines = append(lines, queueDiagnostic(row.errMsg))
+				lines = append(lines, wrapDetails(queueDiagnostic(row.errMsg), width)...)
 			}
 			if row.hasResultFile() {
-				lines = append(lines, "File: "+queueText(row.filename))
+				appendField("File:", queueText(row.filename))
 			}
 			break
 		}
 	}
 	if m.errorMsg != "" {
-		lines = append(lines, queueDiagnostic(m.errorMsg))
+		lines = append(lines, wrapDetails(queueDiagnostic(m.errorMsg), width)...)
 	}
 	if m.skippedAlbumsMsg != "" {
-		lines = append(lines, "", "Skipped albums (not retried by r)", m.skippedAlbumsMsg)
+		lines = append(lines, wrapDetails("\nSkipped albums (not retried by r)\n"+m.skippedAlbumsMsg, width)...)
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 func (m DownloadModel) detailsBesideList() bool {
@@ -135,14 +145,14 @@ func (m *DownloadModel) resizeDetails() {
 	bottom := !m.detailsPage.AtTop() && m.detailsPage.AtBottom()
 	m.detailsPage.SetWidth(width)
 	m.detailsPage.SetHeight(max(1, height))
-	m.detailsPage.SetContentLines(wrapDetails(m.detailContent(), width))
+	m.detailsPage.SetContentLines(m.detailLines(width))
 	m.detailsPage.SetXOffset(0)
 	if bottom {
 		m.detailsPage.GotoBottom()
 	}
 }
 
-// Details are plain text. ansi.Hardwrap counts ASCII digits separately
+// ansi.Hardwrap counts ASCII digits separately
 // even when they start a two-cell keycap grapheme.
 func wrapDetails(text string, width int) []string {
 	var lines []string

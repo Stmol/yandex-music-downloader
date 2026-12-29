@@ -74,7 +74,7 @@ func TestCoverPreviewUsesConfiguredProxy(t *testing.T) {
 	require.Len(t, connect, 1)
 	require.Equal(t, "CONNECT avatars.yandex.net:443", <-connect)
 	require.Empty(t, root.View().Images)
-	require.Contains(t, root.View().Content, "Title: Alpha")
+	require.Contains(t, ansi.Strip(root.View().Content), "Title: Alpha")
 }
 
 func TestCoverPreviewInDetails(t *testing.T) {
@@ -109,7 +109,7 @@ func TestCoverPreviewInDetails(t *testing.T) {
 		require.Empty(t, strings.TrimSpace(ansi.Cut(line, img.X, img.X+img.Width)))
 	}
 	require.Contains(t, lines[img.Y+img.Height], "Title: Alpha")
-	require.Contains(t, view.Content, "Album: Record")
+	require.Contains(t, ansi.Strip(view.Content), "Album: Record")
 	root, resize = root.Update(tea.WindowSizeMsg{Width: 130, Height: 30})
 	require.Nil(t, resize)
 	require.Same(t, img.Image, root.View().Images[0].Image)
@@ -135,7 +135,7 @@ func TestCoverPreviewInDetails(t *testing.T) {
 	root, cmd = root.Update(keyText("j"))
 	require.Nil(t, cmd)
 	require.Empty(t, root.View().Images)
-	require.Contains(t, root.View().Content, "Title: Gamma")
+	require.Contains(t, ansi.Strip(root.View().Content), "Title: Gamma")
 	root, cmd = root.Update(keyText("k"))
 	root, _ = root.Update(cmd())
 	require.Len(t, root.View().Images, 1)
@@ -148,7 +148,7 @@ func TestCoverPreviewInDetails(t *testing.T) {
 		root, cmd = root.Update(msg)
 		require.Nil(t, cmd)
 		require.Empty(t, root.View().Images)
-		require.Contains(t, root.View().Content, "Title: Beta")
+		require.Contains(t, ansi.Strip(root.View().Content), "Title: Beta")
 	}
 	root = previewModel(nil, true)
 	root, _ = root.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
@@ -186,7 +186,7 @@ func TestCoverPreviewAfterFileRefresh(t *testing.T) {
 			root, check := root.Update(keyText("R"))
 			require.NotNil(t, check)
 			root, load := root.Update(check())
-			require.Contains(t, root.View().Content, "Title: Alpha")
+			require.Contains(t, ansi.Strip(root.View().Content), "Title: Alpha")
 			if height == 17 {
 				require.Nil(t, load)
 				require.Zero(t, calls)
@@ -221,7 +221,7 @@ func TestCoverPreviewAfterDownloadCancellation(t *testing.T) {
 			root, _ = root.Update(key)
 			root, cmd := root.Update(keyText("j"))
 			require.Nil(t, cmd)
-			require.Contains(t, root.View().Content, "Title: Beta")
+			require.Contains(t, ansi.Strip(root.View().Content), "Title: Beta")
 			root, cmd = root.Update(DownloadEndMsg{})
 			require.NotNil(t, cmd)
 			if name == "quit" {

@@ -61,7 +61,7 @@ func TestDetailsWrapKeycapAndNavigate(t *testing.T) {
 			m, _ = m.Update(keyText("i"))
 			content := m.detailsPage.GetContent()
 			require.LessOrEqual(t, lipgloss.Width(content), m.detailsPage.Width())
-			require.Contains(t, strings.ReplaceAll(content, "\n", ""), "Title: "+title)
+			require.Contains(t, strings.ReplaceAll(ansi.Strip(content), "\n", ""), "Title: "+title)
 			view := ansi.Strip(m.render())
 			require.Contains(t, view, "Title: 1️⃣ Acoustic")
 			if width >= 105 {
@@ -77,7 +77,8 @@ func TestDetailsWrapKeycapAndNavigate(t *testing.T) {
 			require.Contains(t, view, "Status: Ready")
 			content = m.detailsPage.GetContent()
 			require.Equal(t, 200, strings.Count(content, "1️⃣"))
-			require.Equal(t, strings.ReplaceAll(m.detailContent(), "\n", ""), strings.ReplaceAll(content, "\n", ""))
+			want := "Title: BravoStatus: ReadyAlbum: " + strings.Repeat("1️⃣  ", 200) + "End"
+			require.Equal(t, want, strings.ReplaceAll(ansi.Strip(content), "\n", ""))
 			require.True(t, strings.HasSuffix(content, "\nEnd"))
 			m, _ = m.Update(keyCode(tea.KeyPgDown))
 			require.False(t, m.detailsPage.AtTop())
@@ -177,10 +178,11 @@ func TestDetailsScrollAndReturnToFilteredControl(t *testing.T) {
 		require.LessOrEqual(t, lipgloss.Width(view), sz.Width)
 		require.Contains(t, view, "PgUp/PgDn")
 		require.Contains(t, view, "i/esc")
-		require.Contains(t, view, "Title: Имя 22")
-		require.Contains(t, view, "Artist: Артист")
+		plain := ansi.Strip(view)
+		require.Contains(t, plain, "Title: Имя 22")
+		require.Contains(t, plain, "Artist: Артист")
 		require.Contains(t, view, "Ошибка")
-		require.Equal(t, sz.Width == 120, strings.Contains(ansi.Strip(view), ">   23."))
+		require.Equal(t, sz.Width == 120, strings.Contains(plain, ">   23."))
 	}
 	var seen strings.Builder
 	for range 10 {
@@ -242,7 +244,7 @@ func TestDetailsFollowProgressAndMissingFile(t *testing.T) {
 	m, cmd = m.Update(keyText("R"))
 	require.NotNil(t, cmd)
 	m, _ = m.Update(cmd())
-	require.Contains(t, m.render(), "Status: Ready")
+	require.Contains(t, ansi.Strip(m.render()), "Status: Ready")
 	require.NotContains(t, m.render(), ".mp3")
 }
 
@@ -254,7 +256,7 @@ func TestDetailsKeepSearchableTitleWithToken(t *testing.T) {
 	m.trackList.SetFilterText("London")
 	require.Len(t, m.trackList.VisibleItems(), 1)
 	m, _ = m.Update(keyText("i"))
-	require.Contains(t, m.render(), "Title: "+title)
+	require.Contains(t, ansi.Strip(m.render()), "Title: "+title)
 	require.NotContains(t, queueText("X-Auth-Token: PRIVATE\nToken: PRIVATE\ntoken=PRIVATE"), "PRIVATE")
 	require.NotContains(t, queueDiagnostic("rejected token: PRIVATE"), "PRIVATE")
 }
@@ -280,6 +282,33 @@ func TestDetailsDistinguishCredentialsFromNames(t *testing.T) {
 	require.Equal(t, "Sign: Love.mp3", queueText("Sign: Love.mp3"))
 }
 
+func TestDetailsStyleOnlyFieldLabels(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{{
+		Title: "Song\nFile: subtitle", Artists: []model.Artist{{Name: "Band"}},
+		Albums: []model.Album{{Title: "Record", Genre: "Rock", Year: 2024,
+			TrackPosition: model.TrackPosition{Index: 7}}},
+		Available: true,
+	}})
+	row := m.tracksProgress[0]
+	row.status, row.filename = TrackStatusDownloaded, "song.mp3"
+	m.errorMsg = "Error\nArtist: diagnostic"
+	m.Resize(80, 24)
+	m, _ = m.Update(keyText("i"))
+	for _, palette := range []*theme{darkTheme, lightTheme} {
+		m.setTheme(palette)
+		view := m.render()
+		for _, label := range []string{"Title:", "Artist:", "Status:", "Album:", "Genre:", "Position:", "Year:", "File:"} {
+			require.Contains(t, view, palette.muted.Render(label)+" ")
+		}
+		require.Contains(t, view, "File: subtitle")
+		require.Contains(t, view, "Artist: diagnostic")
+		rows := m.detailLines(4)
+		require.Equal(t, palette.muted.Render("Titl"), rows[0])
+		require.Equal(t, palette.muted.Render("e:")+" S", rows[1])
+	}
+}
+
 func TestDetailsPanelLayoutAndMetadata(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.AddTracks([]model.Track{
@@ -292,9 +321,10 @@ func TestDetailsPanelLayoutAndMetadata(t *testing.T) {
 	})
 	m.Resize(105, 12)
 	m, _ = m.Update(keyText("i"))
-	require.Contains(t, m.detailContent(), "Year: 2001")
-	require.NotContains(t, m.detailContent(), "Album:")
-	require.NotContains(t, m.detailContent(), "Artist:")
+	content := ansi.Strip(m.detailsPage.GetContent())
+	require.Contains(t, content, "Year: 2001")
+	require.NotContains(t, content, "Album:")
+	require.NotContains(t, content, "Artist:")
 	m, _ = m.Update(keyText("j"))
 	for _, sz := range []tea.WindowSizeMsg{{Width: 105, Height: 12}, {Width: 36, Height: 12}, {Width: 120, Height: 34}} {
 		m, _ = m.Update(sz)
