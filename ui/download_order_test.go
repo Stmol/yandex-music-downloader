@@ -65,6 +65,7 @@ func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.downloadDir = t.TempDir()
 	m.client = selectionClient{}
+	m.concurrency = 1
 	m.AddTracks([]model.Track{
 		{ID: "1", Title: "Zoo", Available: true},
 		{ID: "2", Title: "Away", Available: true},
@@ -100,6 +101,12 @@ func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
 				started = append(started, event.progress.uid)
 				if len(started) == 1 {
 					m, _ = m.Update(keyText("o"))
+					if shortcut == "s" {
+						rows := m.trackList.VisibleItems()
+						assert.Equal(t, "Ready", rows[0].(TrackListItem).statusLabel())
+						assert.Equal(t, "Queued", rows[1].(TrackListItem).statusLabel())
+						assert.Equal(t, "● Downloading...", rows[2].(TrackListItem).statusLabel())
+					}
 				}
 			}
 		}

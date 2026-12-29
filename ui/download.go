@@ -218,6 +218,7 @@ type DownloadModel struct {
 	tracksTotalCount      int
 	downloadedCount       int
 	downloadableCount     int
+	queuedCount           int
 	sessionTotal          int
 	sessionCompletedCount int
 	errorCount            int
@@ -320,6 +321,7 @@ func (m *DownloadModel) Reset() {
 	m.tracksTotalCount = 0
 	m.downloadedCount = 0
 	m.downloadableCount = 0
+	m.queuedCount = 0
 	m.sessionCompletedCount = 0
 	m.errorCount = 0
 	m.isDownloading = false
@@ -512,7 +514,6 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 
 	case downloadSessionStartedMsg:
 		m.sessionEvents = msg.events
-		m.updateTrackList()
 		cmd = nextDownloadSessionEvent(m.sessionEvents)
 
 	case DownloadProgressUpdateMsg:
@@ -540,6 +541,9 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		}
 		m.sessionEvents = nil
 		m.sessionSelection = nil
+		if m.queuedCount > 0 {
+			m.updateTrackList()
+		}
 		m.resizeToWindow()
 		if m.quitAfterCancel {
 			m.quitAfterCancel = false
@@ -735,13 +739,13 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 		}
 	}
 	m.sessionSelection = selection
+	m.isDownloading = true
 	if selection != nil {
 		m.recountQueue()
 		m.sessionTotal = len(selection)
 	} else {
 		m.resetState()
 	}
-	m.isDownloading = true
 	m.focusedView = viewList
 	m.resizeToWindow()
 
@@ -813,16 +817,22 @@ func (m *DownloadModel) toggleVisibleMarks() {
 
 func (m *DownloadModel) updateTrackList() {
 	items := make([]list.Item, 0, len(m.tracksProgress))
+	m.queuedCount = 0
 	trackNumberDigits := trackNumberColumnDigits(len(m.tracksProgress))
 	for _, tp := range m.tracksProgress {
 		if m.hideDuplicates && tp.status == TrackStatusDuplicate {
 			continue
 		}
+		status := tp.status
+		if status == TrackStatusReady && m.isDownloading && (m.sessionSelection == nil || m.sessionSelection[tp.uid]) {
+			status = TrackStatusQueued
+			m.queuedCount++
+		}
 		items = append(items, TrackListItem{
 			uid:               tp.uid,
 			marked:            m.marked[tp.uid],
 			track:             tp.track,
-			status:            tp.status,
+			status:            status,
 			format:            tp.format,
 			trackNumberDigits: trackNumberDigits,
 		})
@@ -906,17 +916,25 @@ func (m DownloadModel) renderQueueHeader() string {
 	}
 
 	format := strings.ToUpper(string(m.downloadOptions.FormatOrDefault()))
+	ready := m.downloadableCount - m.queuedCount
+	queued, compactQueued := "", ""
+	if m.queuedCount > 0 {
+		queued = fmt.Sprintf(" · %d queued", m.queuedCount)
+		compactQueued = fmt.Sprintf("/%dq", m.queuedCount)
+	}
 	verboseStats := fmt.Sprintf(
-		"%d total · %d ready · %d done · %d errors",
+		"%d total · %d ready%s · %d done · %d errors",
 		m.tracksTotalCount,
-		m.downloadableCount,
+		ready,
+		queued,
 		m.downloadedCount,
 		m.errorCount,
 	)
 	compactStats := fmt.Sprintf(
-		"%dt/%dr/%dd/%de",
+		"%dt/%dr%s/%dd/%de",
 		m.tracksTotalCount,
-		m.downloadableCount,
+		ready,
+		compactQueued,
 		m.downloadedCount,
 		m.errorCount,
 	)
@@ -951,7 +969,7 @@ func (m DownloadModel) renderQueueHeader() string {
 	}
 
 	header = render("Q", compactStats)
-	if len(m.marked) > 0 && lipgloss.Width(header) > width {
+	if (len(m.marked) > 0 || m.queuedCount > 0) && lipgloss.Width(header) > width {
 		stats := ansi.Truncate(compactStats, width-lipgloss.Width(formatLabel)-2, "…")
 		return headerValueStyle.Render(stats) + "  " + formatLabel
 	}

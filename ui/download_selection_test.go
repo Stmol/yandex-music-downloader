@@ -53,11 +53,11 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	m, _ = m.Update(keyCode(tea.KeyEnter))
 	m, _ = m.Update(keyText("t"))
 	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "1 selected")
-	assert.Contains(t, ansi.Strip(m.renderTrackList()), "[x] Ready")
+	assert.Contains(t, ansi.Strip(m.renderTrackList()), "> ✓ 01. Blue Sky")
 	m, _ = m.Update(keyCode(tea.KeySpace))
 	assert.Empty(t, m.marked)
 	m, _ = m.Update(lateMatches())
-	assert.NotContains(t, ansi.Strip(m.renderTrackList()), "[x]")
+	assert.NotContains(t, ansi.Strip(m.renderTrackList()), "✓")
 	assert.Contains(t, ansi.Strip(m.renderTrackList()), "01. Blue Sky")
 
 	m, _ = m.Update(keyCode(tea.KeySpace))
@@ -77,6 +77,37 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	assert.Len(t, m.marked, 1)
 	m.Reset()
 	assert.Empty(t, m.marked)
+}
+
+func TestLateFilterMatchesKeepCurrentQueueStatus(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Alpha", Available: true},
+		{ID: "2", Title: "Beta", Available: true},
+		{ID: "3", Title: "Blue", Available: true},
+	})
+	m.trackList.Select(2)
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, _ = m.Update(keyText("s"))
+	defer m.cancelSession()
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(keyText("B"))
+	filtering := m.trackList
+	lateMatches := filtering.SetItems(filtering.Items())
+
+	started := *m.tracksProgress[2]
+	started.status = TrackStatusDownloading
+	m, _ = m.Update(DownloadProgressUpdateMsg{progress: started})
+	m, _ = m.Update(lateMatches())
+	require.True(t, m.isFiltering())
+	assert.Equal(t, "B", m.trackList.FilterValue())
+	require.Len(t, m.trackList.VisibleItems(), 2)
+	view := ansi.Strip(m.renderTrackList())
+	assert.Contains(t, view, ">   01. Beta")
+	assert.NotContains(t, view, ">   02. Blue")
+	assert.Contains(t, view, "● Downloading...")
+	assert.NotContains(t, view, "Queued")
 }
 
 func TestSelectionFitsNarrowWindow(t *testing.T) {
@@ -162,6 +193,7 @@ func (selectionClient) DownloadTrackWithOptions(track model.Track, _ string, _ y
 
 func TestDownloadSelectedRunsOnlyMarkedRows(t *testing.T) {
 	m := NewDownloadModel(nil)
+	m.Resize(45, 28)
 	m.downloadDir = t.TempDir()
 	m.client = selectionClient{}
 	m.AddTracks([]model.Track{
@@ -183,6 +215,8 @@ func TestDownloadSelectedRunsOnlyMarkedRows(t *testing.T) {
 	m, cmd := m.Update(keyText("s"))
 	require.NotNil(t, cmd)
 	assert.Empty(t, m.marked)
+	assert.Contains(t, ansi.Strip(m.renderTrackList()), "Queued")
+	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "5t/1r/2q/1d/1e")
 	assert.Equal(t, 2, m.sessionTotal)
 	m, _ = m.Update(keyCode(tea.KeySpace))
 	assert.Empty(t, m.marked)
@@ -210,6 +244,7 @@ func TestDownloadSelectedRunsOnlyMarkedRows(t *testing.T) {
 	require.NotNil(t, cmd)
 	assert.Empty(t, m.marked)
 	assert.Equal(t, 5, m.sessionTotal)
+	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "5t/0r/5q")
 	for cmd != nil {
 		m, cmd = m.Update(cmd())
 	}

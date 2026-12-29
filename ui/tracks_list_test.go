@@ -39,10 +39,19 @@ func TestTrackListItemRenderKeepsStatusColumnAlignedForTripleDigitIndexes(t *tes
 		}
 	}
 
-	twoDigitRow := renderItemAt(items, 80, 90)
-	threeDigitRow := renderItemAt(items, 80, 100)
+	marked := items[90].(TrackListItem)
+	marked.marked = true
+	items[90] = marked
+	twoDigitRow := renderItemAt(items, 40, 90)
+	threeDigitRow := renderItemAt(items, 40, 100)
 
-	assert.Equal(t, strings.Index(twoDigitRow, "Ready"), strings.Index(threeDigitRow, "Ready"))
+	assert.True(t, strings.HasPrefix(twoDigitRow, "  ✓  91. Mystic"))
+	assert.True(t, strings.HasPrefix(threeDigitRow, "    101. Mystic"))
+	for _, row := range []string{twoDigitRow, threeDigitRow} {
+		assert.Equal(t, 40, ansi.StringWidth(row))
+		prefix, _, _ := strings.Cut(row, "Ready")
+		assert.Equal(t, 24, ansi.StringWidth(prefix))
+	}
 }
 
 func TestTrackListItemRenderFillsListWidth(t *testing.T) {
