@@ -3,8 +3,6 @@ package utils
 import (
 	"fmt"
 	"os"
-
-	tea "charm.land/bubbletea/v2"
 )
 
 const DefaultDebugLogPath = "debug.log"
@@ -16,7 +14,7 @@ func Debug(message string) error {
 		return nil
 	}
 
-	f, err := tea.LogToFile(DefaultDebugLogPath, "debug")
+	f, err := os.OpenFile(DefaultDebugLogPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return fmt.Errorf("failed to open log file: %w", err)
 	}

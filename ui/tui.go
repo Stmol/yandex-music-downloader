@@ -43,7 +43,8 @@ func (m Model) Init() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
-	utils.Debug(fmt.Sprintf("Update: %T - %v", msg, msg))
+	// Message values can contain OAuth tokens, pasted text or keystrokes.
+	utils.Debug(fmt.Sprintf("Update: %T", msg))
 
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:

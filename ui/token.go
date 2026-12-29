@@ -34,6 +34,7 @@ type (
 
 func NewTokenModel(client *ya.Client) TokenModel {
 	input := textinput.New()
+	input.EchoMode = textinput.EchoPassword
 	input.Placeholder = "Enter your token..."
 	input.SetWidth(minInputWidth)
 	input.Focus()
@@ -63,41 +64,18 @@ func (m TokenModel) Init() tea.Cmd {
 }
 
 func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
-	var (
-		cmd      tea.Cmd
-		fieldCmd tea.Cmd
-	)
-
+	var cmd, fieldCmd tea.Cmd
 	m.inputField, fieldCmd = m.inputField.Update(msg)
 
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
-		if m.confirmSave {
-			switch msg.String() {
-			case "y", "Y":
-				cmd = m.saveTokenToFile(m.currentToken)
-			case "n", "N":
-				m.confirmSave = false
-				cmd = func() tea.Msg { return TokenOkMsg{} }
-			}
-		} else if msg.String() == "enter" && !m.isCheckingToken {
-			m.isCheckingToken = true
-			m.tokenFromFile = false
-			m.inputField.Blur()
-
-			if m.inputField.Value() == "" {
-				cmd = func() tea.Msg { return TokenCorrectMsg("") }
-				break
-			}
-
-			cmd = tea.Batch(
-				m.loadingSpinner.Tick,
-				m.checkToken(m.inputField.Value()),
-			)
-		}
+		cmd = m.handleKey(msg)
 	case TokenIncorrectMsg:
 		m.isCheckingToken = false
 		m.errorMessage = string(msg)
+		if m.confirmSave {
+			break
+		}
 		if m.tokenFromFile {
 			m.errorMessage = "Token from file is invalid"
 		}
@@ -107,39 +85,57 @@ func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 		m.errorMessage = ""
 		m.isCheckingToken = false
 		m.currentToken = string(msg)
-
 		if m.tokenFromFile || m.currentToken == "" {
 			cmd = func() tea.Msg { return TokenOkMsg{} }
-			break
+		} else {
+			m.confirmSave = true
 		}
-
-		m.confirmSave = true
 	case TokenReadFromFileMsg:
-		if msg.Err != nil {
-			m.isCheckingToken = false
-			m.displayInput = true
-			cmd = m.inputField.Focus()
-			break
-		}
-
-		m.tokenFromFile = true
-		m.currentToken = msg.Token
-		cmd = tea.Batch(
-			m.loadingSpinner.Tick,
-			m.checkToken(msg.Token),
-		)
+		cmd = m.handleTokenFile(msg)
 	case spinner.TickMsg:
 		if m.isCheckingToken {
-			var spinnerCmd tea.Cmd
-			m.loadingSpinner, spinnerCmd = m.loadingSpinner.Update(msg)
-			cmd = spinnerCmd
+			m.loadingSpinner, cmd = m.loadingSpinner.Update(msg)
 		}
 	}
 
-	return m, tea.Batch(
-		cmd,
-		fieldCmd,
-	)
+	return m, tea.Batch(cmd, fieldCmd)
+}
+
+func (m *TokenModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+	if m.confirmSave {
+		switch msg.String() {
+		case "y", "Y":
+			return m.saveTokenToFile(m.currentToken)
+		case "n", "N":
+			m.confirmSave = false
+			return func() tea.Msg { return TokenOkMsg{} }
+		}
+		return nil
+	}
+	if msg.String() != "enter" || m.isCheckingToken {
+		return nil
+	}
+
+	m.isCheckingToken = true
+	m.tokenFromFile = false
+	m.inputField.Blur()
+	token := m.inputField.Value()
+	if token == "" {
+		return func() tea.Msg { return TokenCorrectMsg("") }
+	}
+	return tea.Batch(m.loadingSpinner.Tick, m.checkToken(token))
+}
+
+func (m *TokenModel) handleTokenFile(msg TokenReadFromFileMsg) tea.Cmd {
+	if msg.Err != nil {
+		m.isCheckingToken = false
+		m.displayInput = true
+		return m.inputField.Focus()
+	}
+
+	m.tokenFromFile = true
+	m.currentToken = msg.Token
+	return tea.Batch(m.loadingSpinner.Tick, m.checkToken(msg.Token))
 }
 
 func (m TokenModel) render() string {
@@ -193,16 +189,12 @@ func (m TokenModel) renderSaveConfirmation() string {
 	yesOption := boldRedStyle.Render("Y")
 	noOption := boldRedStyle.Render("N")
 
-	token := m.currentToken
-	tokenLen := len(token)
-	tokenDisplay := token
-	if tokenLen > 10 {
-		tokenDisplay = token[:5] + "....." + token[tokenLen-5:]
+	status := "Valid token."
+	if m.errorMessage != "" {
+		status = redForeground.Render(m.errorMessage)
 	}
-	tokenDisplay = boldStyle.Render(tokenDisplay)
-
-	return fmt.Sprintf("Valid token: %s\n\nSave token to %s for future use? (%s)es/(%s)o",
-		tokenDisplay, fileName, yesOption, noOption)
+	return fmt.Sprintf("%s\n\nSave token to %s for future use? (%s)es/(%s)o",
+		status, fileName, yesOption, noOption)
 }
 
 func (m TokenModel) renderInputField() string {

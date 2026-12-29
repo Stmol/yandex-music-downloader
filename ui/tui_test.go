@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"ya-music/source"
@@ -13,7 +14,63 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestDebugLogOmitsTokenValues(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("DEBUG", "1")
+	m := StartUi(nil)
+	m.Update(TokenReadFromFileMsg{Token: "TOKEN_FROM_FILE"})
+	m.Update(TokenCorrectMsg("TOKEN_FROM_INPUT"))
+
+	data, err := os.ReadFile(utils.DefaultDebugLogPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "TokenReadFromFileMsg")
+	assert.Contains(t, string(data), "TokenCorrectMsg")
+	if strings.Contains(string(data), "TOKEN_") {
+		t.Fatal("debug log contains a token value")
+	}
+}
+
+func TestTokenEntryAndSavePromptHideToken(t *testing.T) {
+	m := NewTokenModel(nil)
+	m, _ = m.Update(TokenReadFromFileMsg{Err: os.ErrNotExist})
+	m.inputField.SetValue("TOKEN")
+	assert.NotContains(t, ansi.Strip(m.inputField.View()), "TOKEN")
+
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	assert.True(t, m.isCheckingToken)
+	m, _ = m.Update(TokenCorrectMsg("TOKEN"))
+	assert.True(t, m.confirmSave)
+	assert.NotContains(t, ansi.Strip(m.render()), "TOKEN")
+	m, cmd := m.Update(keyText("n"))
+	assert.False(t, m.confirmSave)
+	require.NotNil(t, cmd)
+	assert.IsType(t, TokenOkMsg{}, cmd())
+}
+
+func TestTokenSaveFailureAllowsRetryOrSkip(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir(utils.TokenFileName, 0700))
+	m := NewTokenModel(nil)
+	m, _ = m.Update(TokenReadFromFileMsg{Err: os.ErrNotExist})
+	m.inputField.SetValue("TOKEN")
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	m, _ = m.Update(TokenCorrectMsg("TOKEN"))
+	m, save := m.Update(keyText("y"))
+	require.NotNil(t, save)
+	m, _ = m.Update(save())
+	assert.Contains(t, m.render(), "Failed to save token")
+	assert.NotContains(t, m.render(), "TOKEN")
+	_, skip := m.Update(keyText("n"))
+	require.NotNil(t, skip)
+	assert.IsType(t, TokenOkMsg{}, skip())
+	require.NoError(t, os.Remove(utils.TokenFileName))
+	_, retry := m.Update(keyText("y"))
+	require.NotNil(t, retry)
+	assert.IsType(t, TokenOkMsg{}, retry())
+}
 
 func TestShutdownRequestedMsgCancelsDownloadsBeforeQuit(t *testing.T) {
 	client := ya.NewClient(utils.NewHttpClient())
