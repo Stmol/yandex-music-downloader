@@ -1,14 +1,42 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 	"ya-music/ya/model"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestOrderHintBelowActions(t *testing.T) {
+	for _, width := range []int{36, 41, 57, 120} {
+		m := NewDownloadModel(nil)
+		addReadyTracks(&m, 20)
+		m.Resize(width, 24)
+		for _, focus := range []focusable{viewList, viewFormatMP3} {
+			height := m.trackList.Height()
+			for _, order := range []string{"o By title", "o By source"} {
+				view := ansi.Strip(m.render())
+				controls, hints, ok := strings.Cut(view, "? help")
+				require.True(t, ok, view)
+				require.Contains(t, controls, "MP3")
+				require.Contains(t, controls, "FLAC")
+				require.NotContains(t, controls, order)
+				require.Contains(t, hints, order)
+				require.Equal(t, focus, m.focusedView)
+				require.Equal(t, height, m.trackList.Height())
+				require.LessOrEqual(t, lipgloss.Width(view), width)
+				require.Equal(t, 24, lipgloss.Height(view))
+				m, _ = m.Update(keyText("o"))
+			}
+			m, _ = m.Update(keyCode(tea.KeyTab))
+		}
+	}
+}
 
 func TestTrackOrderPreservesOccurrencesAndCursor(t *testing.T) {
 	m := NewDownloadModel(nil)
@@ -89,9 +117,10 @@ func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
 	assert.Equal(t, away.uid, rows[1].(TrackListItem).uid)
 	m.trackList.Select(0)
 
-	run := func(shortcut string) []string {
+	run := func() []string {
+		selected := len(m.marked) > 0
 		var started []string
-		updated, cmd := m.Update(keyText(shortcut))
+		updated, cmd := m.Update(keyText("D"))
 		m = updated
 		require.NotNil(t, cmd)
 		for cmd != nil {
@@ -101,7 +130,7 @@ func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
 				started = append(started, event.progress.uid)
 				if len(started) == 1 {
 					m, _ = m.Update(keyText("o"))
-					if shortcut == "s" {
+					if selected {
 						rows := m.trackList.VisibleItems()
 						assert.Equal(t, "Ready", rows[0].(TrackListItem).statusLabel())
 						assert.Equal(t, "Queued", rows[1].(TrackListItem).statusLabel())
@@ -112,10 +141,10 @@ func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
 		}
 		return started
 	}
-	assert.Equal(t, []string{zoo.uid, ocean.uid}, run("s"))
+	assert.Equal(t, []string{zoo.uid, ocean.uid}, run())
 	assert.Equal(t, TrackStatusReady, away.status)
 	assert.Equal(t, TrackStatusDownloaded, zoo.status)
 	assert.Equal(t, "Zoo.mp3", zoo.filename)
 	assert.Equal(t, "Downloaded: Zoo.mp3", m.selectedTrackInfo)
-	assert.Equal(t, []string{away.uid, ocean.uid, zoo.uid}, run("D"))
+	assert.Equal(t, []string{away.uid, ocean.uid, zoo.uid}, run())
 }

@@ -14,11 +14,23 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 	if m.isFiltering() {
 		return m.help.ShortHelpView([]key.Binding{keys.AcceptWhileFiltering, keys.CancelWhileFiltering})
 	}
-	// The action row already shows q, format, order, download and back.
-	more, tab := downloadKeys.Help, downloadKeys.Next
+	if width < 55 {
+		// Keep both control hints together even at 36 columns.
+		m.help.ShortSeparator = " "
+	}
+	// The action row already shows q, format, download and back.
+	more, tab, order := downloadKeys.Help, downloadKeys.Next, downloadKeys.Order
 	more.SetHelp("?", "help")
 	tab.SetHelp("tab", "controls")
-	hints := []key.Binding{more}
+	// Keep both labels the same width so toggling order never repaginates the list.
+	order.SetHelp("o", "By title ")
+	if m.bySource {
+		order.SetHelp("o", "By source")
+	}
+	hints := []key.Binding{more, order}
+	if m.hasDetails() {
+		hints = append(hints, downloadKeys.Details)
+	}
 	if !m.isDownloading && m.errorCount > 0 {
 		retry := downloadKeys.RetryFailed
 		retry.SetHelp("r", fmt.Sprintf("retry failed (%d)", m.errorCount))
@@ -27,13 +39,9 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 	var extra []key.Binding
 	if m.focusedView == viewList {
 		if !m.isDownloading {
-			selected, matches := downloadKeys.DownloadSelected, downloadKeys.MarkVisible
+			matches := downloadKeys.MarkVisible
 			if width < 55 {
 				matches.SetHelp("a", "matches")
-			}
-			if n := len(m.marked); n > 0 {
-				selected.SetHelp("s", fmt.Sprintf("download selected (%d)", n))
-				hints = append(hints, selected)
 			}
 			if _, ready := m.selectedReadyTrack(); ready {
 				hints = append(hints, downloadKeys.Mark)
@@ -132,7 +140,10 @@ func (m DownloadModel) helpContent() string {
 	group("Tracks")
 	command("↑/↓ or k/j", "move between tracks")
 	command("←/→ or PgUp/PgDn", "change pages")
-	command("i", "track details (↑↓ scroll, Esc close)")
+	command("i", "open or close track details")
+	command("↑↓ or k/j", "change track in details")
+	command("PgUp/PgDn", "scroll details")
+	command("Esc", "close details")
 	nextError := downloadKeys.NextError.Help()
 	command(nextError.Key, nextError.Desc)
 	command("Home/End", "first/last track")
@@ -143,10 +154,10 @@ func (m DownloadModel) helpContent() string {
 	group("Selection · idle list")
 	command("space", "mark a Ready track")
 	command("a", "toggle all Ready matches")
-	command("s", "download marks, including hidden")
 	group("Downloads · idle queue")
 	command("1/2", "MP3 / FLAC")
-	command("D", "download all")
+	download := downloadKeys.Download.Help()
+	command(download.Key, download.Desc)
 	command("r", "retry failed tracks, including hidden")
 	command("R", "refresh files locally")
 	command("b", "back to link input")

@@ -28,7 +28,7 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	help := ansi.Strip(renderActionBar(m))
 	assert.Contains(t, help, "space mark")
 	assert.Contains(t, help, "a matches")
-	assert.NotContains(t, help, "s download selected")
+	assert.Contains(t, help, "D Download all")
 	for _, i := range []int{1, 3} {
 		m.trackList.Select(i)
 		m, _ = m.Update(keyCode(tea.KeySpace))
@@ -70,7 +70,7 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	help = ansi.Strip(renderActionBar(m))
 	assert.NotContains(t, help, "space mark")
 	assert.NotContains(t, help, "a matches")
-	assert.NotContains(t, help, "s download selected")
+	assert.NotContains(t, help, "D Download")
 	for _, char := range "as tD" {
 		m, _ = m.Update(tea.KeyPressMsg{Code: char, Text: string(char)})
 	}
@@ -121,7 +121,7 @@ func TestLateFilterMatchesKeepCurrentQueueStatus(t *testing.T) {
 	})
 	m.trackList.Select(2)
 	m, _ = m.Update(keyCode(tea.KeySpace))
-	m, _ = m.Update(keyText("s"))
+	m, _ = m.Update(keyText("D"))
 	defer m.cancelSession()
 	m, _ = m.Update(keyText("/"))
 	m, _ = m.Update(keyText("B"))
@@ -157,7 +157,7 @@ func TestSelectionFitsNarrowWindow(t *testing.T) {
 		assert.LessOrEqual(t, ansi.StringWidth(header), m.trackList.Width())
 		assert.Contains(t, header, "15 selected")
 		assert.Contains(t, header, "[ FLAC ]")
-		assert.Contains(t, ansi.Strip(renderActionBar(m)), "s download selected")
+		assert.Contains(t, ansi.Strip(renderActionBar(m)), "D Download selected")
 	}
 }
 
@@ -224,11 +224,12 @@ func TestMarkVisibleAcrossPagesAndOverlappingFilters(t *testing.T) {
 	view := ansi.Strip(m.render())
 	require.Contains(t, view, "Esc clear filter")
 	require.Contains(t, view, "3 selected · 3 hidden")
-	require.Contains(t, view, "s download selected (3)")
-	require.Contains(t, view, "D Download all")
+	require.Contains(t, view, "D Download selected")
+	require.NotContains(t, view, "s download selected")
+	require.NotContains(t, view, "D Download all")
 	m, _ = m.Update(keyText("a"))
 	assert.Equal(t, map[string]bool{a: true, b: true, c: true}, m.marked)
-	m, cmd := m.Update(keyText("s"))
+	m, cmd := m.Update(keyText("D"))
 	require.NotNil(t, cmd)
 	require.Equal(t, 3, m.sessionTotal)
 	m, _ = m.Update(keyText("a"))
@@ -278,7 +279,7 @@ func TestHiddenMarksExcludeOtherPages(t *testing.T) {
 		m, _ = m.Update(keyText("o"))
 		view := ansi.Strip(m.render())
 		require.Contains(t, view, "7 selected · 3 hidden")
-		require.Contains(t, view, "s download selected (7)")
+		require.Contains(t, view, "D Download selected")
 		require.LessOrEqual(t, lipgloss.Height(view), m.windowHeight)
 	}
 	m, _ = m.Update(keyCode(tea.KeyEsc))
@@ -317,7 +318,7 @@ func TestDownloadSelectedRunsOnlyMarkedRows(t *testing.T) {
 	m, _ = m.Update(keyCode(tea.KeySpace))
 	m.trackList.SetFilterText("E")
 	m, _ = m.Update(keyCode(tea.KeySpace))
-	m, cmd := m.Update(keyText("s"))
+	m, cmd := m.Update(keyText("D"))
 	require.NotNil(t, cmd)
 	assert.Empty(t, m.marked)
 	assert.Contains(t, ansi.Strip(m.renderTrackList()), "Queued")
@@ -346,6 +347,9 @@ func TestDownloadSelectedRunsOnlyMarkedRows(t *testing.T) {
 	m.trackList.ResetFilter()
 	m.trackList.Select(2)
 	m, _ = m.Update(keyCode(tea.KeySpace))
+	require.Contains(t, ansi.Strip(renderActionBar(m)), "D Download selected")
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	require.Contains(t, ansi.Strip(renderActionBar(m)), "D Download all")
 	m.trackList.SetFilterText("E")
 	m, cmd = m.Update(keyText("D"))
 	require.NotNil(t, cmd)
@@ -372,7 +376,7 @@ func TestCancelSelectionLeavesEarlierErrorsIntact(t *testing.T) {
 	old.errMsg = "request canceled"
 	m.recountQueue()
 	m, _ = m.Update(keyCode(tea.KeySpace))
-	m, _ = m.Update(keyText("s"))
+	m, _ = m.Update(keyText("D"))
 	m, _ = m.Update(keyText("q"))
 	require.True(t, m.shutdownRequested)
 	progress := *m.tracksProgress[0]
@@ -405,7 +409,7 @@ func TestSessionCountsAcrossFilterAndOrder(t *testing.T) {
 	for _, row := range m.tracksProgress[:10] {
 		m.marked[row.uid] = true
 	}
-	m, cmd := m.Update(keyText("s"))
+	m, cmd := m.Update(keyText("D"))
 	// Receive the session and both starts before releasing any worker.
 	for range 3 {
 		m, cmd = m.Update(cmd())
@@ -473,4 +477,39 @@ func TestArtistFilterPreservesMarksOnSameTitle(t *testing.T) {
 	filter("летзим")
 	require.Empty(t, m.trackList.VisibleItems())
 	require.Equal(t, map[string]bool{uid: true}, m.marked)
+}
+
+func TestDownloadControlsRespectHiddenSelection(t *testing.T) {
+	for _, key := range []tea.KeyPressMsg{keyText("D"), keyCode(tea.KeyEnter), keyCode(tea.KeySpace)} {
+		t.Run(key.String(), func(t *testing.T) {
+			m := NewDownloadModel(nil)
+			m.downloadDir = t.TempDir()
+			m.Resize(36, 12)
+			m.AddTracks([]model.Track{
+				{ID: "1", Title: "Alpha", Available: true},
+				{ID: "2", Title: "Beta", Available: true},
+			})
+			m, _ = m.Update(keyCode(tea.KeySpace))
+			m.trackList.SetFilterText("zzz")
+			require.Empty(t, m.trackList.VisibleItems())
+			m, _ = m.Update(keyText("s"))
+			require.False(t, m.isDownloading)
+			m, _ = m.Update(keyCode(tea.KeyTab))
+			if key.String() != "D" {
+				m, _ = m.Update(keyCode(tea.KeyDown))
+				require.Equal(t, viewDownloadButton, m.focusedView)
+			}
+			view := ansi.Strip(m.render())
+			require.Contains(t, view, "D Download selected")
+			require.Contains(t, view, "q Quit")
+			require.LessOrEqual(t, lipgloss.Width(view), 36)
+			require.LessOrEqual(t, lipgloss.Height(view), 12)
+			m, cmd := m.Update(key)
+			require.NotNil(t, cmd)
+			require.True(t, m.isDownloading)
+			defer m.cancelSession()
+			require.Equal(t, map[string]bool{m.tracksProgress[0].uid: true}, m.sessionSelection)
+			require.Equal(t, 1, m.sessionTotal)
+		})
+	}
 }

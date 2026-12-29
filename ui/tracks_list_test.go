@@ -143,17 +143,23 @@ func TestFormatTrackNumberAddsLeadingZeroOnlyToSingleDigits(t *testing.T) {
 	assert.Equal(t, "100. ", formatTrackNumber(99, 3))
 }
 
-func TestTrackListItemRenderHandlesWideTitleCharacters(t *testing.T) {
-	row := renderRow(TrackListItem{
+func TestTrackArtistFollowsTitleWithoutMovingStatus(t *testing.T) {
+	item := TrackListItem{
 		uid: "item",
 		track: &model.Track{
 			Title:   "広いタイトル🙂",
 			Artists: []model.Artist{{Name: "演奏者"}},
 		},
 		trackListStatus: &trackListStatus{status: TrackStatusReady},
-	}, 80)
-
-	assert.LessOrEqual(t, ansi.StringWidth(row), 80)
+	}
+	for _, width := range []int{80, 120, 200} {
+		row := renderRow(item, width)
+		require.Contains(t, row, ">   01. 広いタイトル🙂 演奏者 ")
+		require.Equal(t, width, ansi.StringWidth(row))
+		prefix, _, found := strings.Cut(row, "Ready")
+		require.True(t, found)
+		require.Equal(t, width-trackStatusColumnWidth, ansi.StringWidth(prefix))
+	}
 }
 
 func TestTrackStatusKeepsGapAfterLongText(t *testing.T) {
@@ -215,14 +221,14 @@ func TestTrackFilterHighlightsUnicodeAndKeepsStatus(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.AddTracks([]model.Track{{
 		ID: "1", Title: "ab🎸1234567Яz 👩‍💻   Дом Mix", Version: "Live", Available: true,
-		Artists: []model.Artist{{Name: "First"}, {Name: "🎸  Весна и лето 🌊 Зной"}},
+		Artists: []model.Artist{{Name: "First"}, {Name: "🎸  Весна и лето 🌊 " + strings.Repeat("風", 100) + "Зной"}},
 	}})
 	for _, tc := range []struct{ query, highlight string }{
 		{"я", "Я"}, {"дом", "Дом"}, {"м mi", "м Mi"}, {"live", "Live"}, {"вес", "Вес"}, {"👩", "👩‍💻"}, {"зной", "Зной"},
 	} {
 		m.trackList.SetFilterText(tc.query)
 		require.Len(t, m.trackList.VisibleItems(), 1, tc.query)
-		for _, width := range []int{31, 36, 116} {
+		for _, width := range []int{31, 36, 120, 200} {
 			m.trackList.SetWidth(width)
 			var row bytes.Buffer
 			trackDelegate{&theme{}}.Render(&row, m.trackList, 0, m.trackList.SelectedItem())

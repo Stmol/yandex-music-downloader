@@ -52,9 +52,9 @@ func TestCancelStopsWaitingTracks(t *testing.T) {
 }
 
 func TestDownloadConcurrency(t *testing.T) {
-	for _, key := range []string{"D", "s"} {
+	for _, scope := range []string{"all", "selected"} {
 		for _, limit := range []int{1, 2} {
-			t.Run(key+strconv.Itoa(limit), func(t *testing.T) {
+			t.Run(scope+strconv.Itoa(limit), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					root := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
 					root.SetConcurrency(limit)
@@ -66,10 +66,10 @@ func TestDownloadConcurrency(t *testing.T) {
 						{ID: "1", Title: "B", Available: true},
 						{ID: "2", Title: "C", Available: true},
 					})
-					if key == "s" {
+					if scope == "selected" {
 						m, _ = m.Update(keyText("a"))
 					}
-					_, cmd := m.Update(keyText(key))
+					_, cmd := m.Update(keyText("D"))
 					events := cmd().(downloadSessionStartedMsg).events
 					done := make(chan []DownloadSessionEvent, 1)
 					go func() { done <- collectEvents(events) }()

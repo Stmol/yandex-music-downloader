@@ -386,7 +386,7 @@ func TestBackgroundNotificationPerRun(t *testing.T) {
 			}
 		}
 	}
-	run("s", "Saved 1, already on disk 1, failed 1")
+	run("D", "Saved 1, already on disk 1, failed 1")
 	d.client = selectionClient{}
 	run("r", "Saved 1, already on disk 0, failed 0")
 }

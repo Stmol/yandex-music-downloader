@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +15,93 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDetailsHintWithNoMatches(t *testing.T) {
+	m := NewDownloadModel(nil)
+	addReadyTracks(&m, 1)
+	m.Resize(62, 16)
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(keyText("no-such-track"))
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	require.Contains(t, ansi.Strip(m.render()), "No matches")
+	require.NotContains(t, ansi.Strip(m.render()), "i details")
+	m, _ = m.Update(keyText("i"))
+	require.False(t, m.showDetails)
+
+	m.SetSkippedAlbums([]source.SkippedAlbum{{Title: "Missing"}})
+	require.Contains(t, ansi.Strip(m.render()), "i details")
+	require.Equal(t, 16, lipgloss.Height(m.render()))
+	m, _ = m.Update(keyText("i"))
+	require.Contains(t, ansi.Strip(m.render()), "Skipped albums")
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	m.SetSkippedAlbums(nil)
+	require.NotContains(t, ansi.Strip(m.render()), "i details")
+	require.Equal(t, 16, lipgloss.Height(m.render()))
+
+	m.downloadDir = filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(m.downloadDir, nil, 0o600))
+	m, _ = m.Update(keyText("D"))
+	require.Contains(t, ansi.Strip(m.render()), "i details")
+	require.Equal(t, 16, lipgloss.Height(m.render()))
+	m, _ = m.Update(keyText("i"))
+	require.Contains(t, ansi.Strip(m.render()), "Directory error")
+}
+
+func TestDetailsNavigateFilteredPages(t *testing.T) {
+	for _, size := range []tea.WindowSizeMsg{{Width: 120, Height: 24}, {Width: 36, Height: 12}} {
+		m := NewDownloadModel(nil)
+		tracks := nTracks(80)
+		for i := range tracks {
+			tracks[i].ID = model.FlexibleID(fmt.Sprint(i + 1))
+			tracks[i].Title = fmt.Sprintf("Song %02d", i)
+			if i%2 == 0 {
+				tracks[i].Title += " live"
+			}
+		}
+		m.AddTracks(tracks)
+		m.Resize(size.Width, size.Height)
+		m.SetSkippedAlbums([]source.SkippedAlbum{{Title: strings.Repeat("Album ", 200)}})
+		m, _ = m.Update(keyText("/"))
+		m, _ = m.Update(keyText("live"))
+		m, _ = m.Update(keyCode(tea.KeyEnter))
+		m, _ = m.Update(keyCode(tea.KeySpace))
+		marked := m.trackList.SelectedItem().(TrackListItem).uid
+		for _, focus := range []focusable{viewList, viewFormatMP3} {
+			require.Contains(t, ansi.Strip(m.render()), "i details")
+			m, _ = m.Update(keyText("i"))
+			pageSize := m.trackList.Paginator.PerPage
+			require.Less(t, pageSize, len(m.trackList.VisibleItems()))
+			for range pageSize - 1 {
+				m, _ = m.Update(keyText("j"))
+			}
+			m, _ = m.Update(keyCode(tea.KeyPgDown))
+			require.False(t, m.detailsPage.AtTop())
+			m, _ = m.Update(keyCode(tea.KeyPgUp))
+			require.True(t, m.detailsPage.AtTop())
+			m, _ = m.Update(keyCode(tea.KeyPgDown))
+			for _, step := range []struct {
+				key  tea.KeyPressMsg
+				page int
+			}{{keyCode(tea.KeyDown), 1}, {keyText("k"), 0}, {keyText("j"), 1}, {keyCode(tea.KeyUp), 0}} {
+				m, _ = m.Update(step.key)
+				require.Equal(t, step.page, m.trackList.Paginator.Page)
+				require.True(t, m.detailsPage.AtTop())
+				title := fmt.Sprintf("Song %02d live", 2*(pageSize-1+step.page))
+				require.Contains(t, ansi.Strip(m.render()), "Title: "+title)
+				require.Contains(t, m.selectedTrackInfo, title)
+			}
+			uid := m.trackList.SelectedItem().(TrackListItem).uid
+			m, _ = m.Update(keyText("i"))
+			require.False(t, m.showDetails)
+			require.Equal(t, focus, m.focusedView)
+			require.Equal(t, uid, m.trackList.SelectedItem().(TrackListItem).uid)
+			require.True(t, m.marked[marked])
+			require.Equal(t, "live", m.trackList.FilterValue())
+			m.trackList.Select(0)
+			m, _ = m.Update(keyCode(tea.KeyTab))
+		}
+	}
+}
 
 func TestDetailsScrollAndReturnToFilteredControl(t *testing.T) {
 	m := NewDownloadModel(nil)
@@ -49,6 +137,8 @@ func TestDetailsScrollAndReturnToFilteredControl(t *testing.T) {
 		require.True(t, utf8.ValidString(view))
 		require.LessOrEqual(t, lipgloss.Height(view), sz.Height)
 		require.LessOrEqual(t, lipgloss.Width(view), sz.Width)
+		require.Contains(t, view, "PgUp/PgDn")
+		require.Contains(t, view, "i/esc")
 		require.Contains(t, view, "Title: Имя 22")
 		require.Contains(t, view, "Artist: Артист")
 		require.Contains(t, view, "Ошибка")
@@ -86,20 +176,30 @@ func TestDetailsScrollAndReturnToFilteredControl(t *testing.T) {
 func TestDetailsFollowProgressAndMissingFile(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.downloadDir = t.TempDir()
-	addReadyTracks(&m, 1)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "First"},
+		{ID: "2", Title: "Second", Available: true},
+	})
 	m.Resize(80, 24)
 	m, _ = m.Update(keyText("D"))
+	require.Contains(t, ansi.Strip(m.render()), "i details")
 	m, _ = m.Update(keyText("i"))
-	row := *m.tracksProgress[0]
+	m, _ = m.Update(keyCode(tea.KeyDown))
+	require.True(t, m.isDownloading)
+	row := *m.tracksProgress[1]
+	require.Equal(t, row.uid, m.trackList.SelectedItem().(TrackListItem).uid)
 	row.status = TrackStatusDownloaded
 	row.filename = filepath.Join(m.downloadDir, strings.Repeat("Путь👩‍💻", 10)+".mp3")
 	m, cmd := m.Update(DownloadProgressUpdateMsg{progress: row, completed: true})
 	require.NotNil(t, cmd)
-	m.Resize(120, 34)
-	require.Contains(t, m.render(), "1/1 processed")
-	require.LessOrEqual(t, lipgloss.Height(m.render()), 34)
-	require.LessOrEqual(t, lipgloss.Width(m.render()), 120)
-	require.Contains(t, strings.ReplaceAll(m.detailsPage.GetContent(), "\n", ""), row.filename)
+	for _, sz := range []tea.WindowSizeMsg{{Width: 105, Height: 12}, {Width: 120, Height: 34}} {
+		m.Resize(sz.Width, sz.Height)
+		view := ansi.Strip(m.render())
+		require.Contains(t, view, "1/1 processed")
+		require.Equal(t, sz.Height, lipgloss.Height(view))
+		require.LessOrEqual(t, lipgloss.Width(view), sz.Width)
+		require.Contains(t, strings.ReplaceAll(m.detailsPage.GetContent(), "\n", ""), row.filename)
+	}
 	m, _ = m.Update(DownloadEndMsg{})
 	m, cmd = m.Update(keyText("R"))
 	require.NotNil(t, cmd)
@@ -140,4 +240,48 @@ func TestDetailsDistinguishCredentialsFromNames(t *testing.T) {
 	require.Contains(t, view, "Authorization")
 	require.Contains(t, view, "Bearer of Light")
 	require.Equal(t, "Sign: Love.mp3", queueText("Sign: Love.mp3"))
+}
+
+func TestDetailsPanelLayoutAndMetadata(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "First", MetaData: model.MetaData{Year: 2001}},
+		{ID: "2", Title: "Second", Artists: []model.Artist{{Name: "Artist"}},
+			Albums: []model.Album{{
+				Title: "Album name", Genre: "Rock\nAuthorization: SECRET", Year: 2024,
+				TrackPosition: model.TrackPosition{Volume: 2, Index: 7},
+			}}},
+	})
+	m.Resize(105, 12)
+	m, _ = m.Update(keyText("i"))
+	require.Contains(t, m.detailContent(), "Year: 2001")
+	require.NotContains(t, m.detailContent(), "Album:")
+	require.NotContains(t, m.detailContent(), "Artist:")
+	m, _ = m.Update(keyText("j"))
+	for _, sz := range []tea.WindowSizeMsg{{Width: 105, Height: 12}, {Width: 36, Height: 12}, {Width: 120, Height: 34}} {
+		m, _ = m.Update(sz)
+		view := ansi.Strip(m.render())
+		require.Equal(t, sz.Height, lipgloss.Height(view))
+		require.LessOrEqual(t, lipgloss.Width(view), sz.Width)
+		require.Contains(t, view, "Track details · 02 / 2")
+		require.Contains(t, view, "Title: Second")
+		require.NotContains(t, view, "SECRET")
+		if sz.Width == 36 {
+			require.NotContains(t, view, "╭")
+			continue
+		}
+		lines := strings.Split(view, "\n")
+		require.Contains(t, lines[0], "DOWNLOAD QUEUE")
+		require.Contains(t, lines[2], "╮ ╭")
+		require.Contains(t, lines[3], "│ Track details")
+		require.Contains(t, lines[4], ">   02. Second")
+		require.Contains(t, lines[sz.Height-2], "╯ ╰")
+		for _, line := range lines[2 : sz.Height-1] {
+			require.Equal(t, sz.Width, lipgloss.Width(line), line)
+		}
+	}
+	view := ansi.Strip(m.render())
+	for _, field := range []string{"Album: Album name", "Year: 2024", "Genre: Rock", "Position: Disc 2 · Track 7"} {
+		require.Contains(t, view, field)
+	}
 }
