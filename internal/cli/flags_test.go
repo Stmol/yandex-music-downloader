@@ -217,6 +217,8 @@ func TestDownloadRejectsInvalidLinksFileBeforePreflight(t *testing.T) {
 		{"directory", []string{"--file", dir}, "--file must be a readable regular file"},
 		{"blank", []string{"--file", writeInputFile(t, "links.txt", "\n \r\n\t")}, "--file contains no links"},
 		{"encoding", []string{"--file", writeInputFile(t, "links.txt", "\nTOKEN\xff")}, "--file line 2: invalid UTF-8"},
+		{"NUL", []string{"--file", writeInputFile(t, "links.txt", "\nmusic.yandex.ru/album/3?x=\x00")}, "--file line 2: invalid Yandex Music URL"},
+		{"escape", []string{"--file", writeInputFile(t, "links.txt", "music.yandex.ru/album/3?x=\x1b[2J")}, "--file line 1: invalid Yandex Music URL"},
 		{"two URLs on one line", []string{"--file", writeInputFile(t, "links.txt", "\nmusic.yandex.ru/album/3?x=1 music.yandex.ru/album/4")}, "--file line 2: invalid Yandex Music URL"},
 		{"invalid URL", []string{"--file", writeInputFile(t, "links.txt", "music.yandex.ru/album/3\r\n\nhttps://example.invalid/?token=TOKEN")}, "--file line 3: invalid Yandex Music URL"},
 	} {
