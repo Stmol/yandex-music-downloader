@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	"ya-music/utils"
 	"ya-music/ya"
@@ -99,6 +100,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, newCmd)
 
 	case UiStateDownloading:
+		// A provider error can echo a bare credential without any header.
+		if event, ok := msg.(DownloadProgressUpdateMsg); ok && m.tokenModel.currentToken != "" {
+			event.progress.errMsg = strings.ReplaceAll(event.progress.errMsg, m.tokenModel.currentToken, "[redacted]")
+			msg = event
+		}
 		newDownloadModel, newCmd := m.downloadModel.Update(msg)
 		m.downloadModel = newDownloadModel
 		cmds = append(cmds, newCmd)

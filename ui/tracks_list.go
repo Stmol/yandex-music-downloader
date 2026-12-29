@@ -69,7 +69,7 @@ func (t TrackListItem) FilterValue() string {
 }
 
 func trackText(s string) string {
-	return strings.Join(strings.Fields(s), " ")
+	return strings.Join(strings.Fields(queueText(s)), " ")
 }
 
 func filterTracks(query string, targets []string) []list.Rank {
@@ -263,7 +263,7 @@ func (t TrackListItem) statusLabel() string {
 	if t.status != TrackStatusDownloaded {
 		return t.status.String()
 	}
-	format := strings.TrimSpace(t.format)
+	format := trackText(t.format)
 	if format == "" {
 		format = "MP3"
 	}

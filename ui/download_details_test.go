@@ -1,0 +1,143 @@
+package ui
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+	"ya-music/source"
+	"ya-music/ya/model"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/require"
+)
+
+func TestDetailsScrollAndReturnToFilteredControl(t *testing.T) {
+	m := NewDownloadModel(nil)
+	tracks := nTracks(32)
+	for i := range tracks {
+		tracks[i].ID = model.FlexibleID(fmt.Sprint(i + 1))
+		tracks[i].Title = fmt.Sprintf("Имя %02d", i)
+		tracks[i].Artists = []model.Artist{{Name: "Артист"}}
+	}
+	m.AddTracks(tracks)
+	m.Resize(64, 20)
+	m, _ = m.Update(keyText("o"))
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(keyText("i"))
+	require.Equal(t, "i", m.trackList.FilterValue())
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	m.trackList.SetFilterText("Имя")
+	m.trackList.Select(21)
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	uid := m.trackList.SelectedItem().(TrackListItem).uid
+	m, _ = m.Update(keyCode(tea.KeyDown))
+	row := m.tracksProgress[22]
+	row.status = TrackStatusError
+	row.filename = "incomplete.mp3"
+	row.errMsg = "Ошибка\n" + strings.Repeat("е́👩‍💻", 240) + "Конец\nAuthorization: OAuth SECRET\nhttps://user:SECRET@host/?sign=SECRET\n\x1b]52;c;payload\a"
+	m.recountQueue()
+	m.SetSkippedAlbums([]source.SkippedAlbum{{Title: strings.Repeat("Альбом ", 40)}, {Title: "Последний"}})
+	m, _ = m.Update(keyCode(tea.KeyTab))
+	m, _ = m.Update(keyText("i"))
+	for _, sz := range []tea.WindowSizeMsg{{Width: 120, Height: 34}, {Width: 80, Height: 24}, {Width: 64, Height: 20}, {Width: 45, Height: 16}, {Width: 36, Height: 12}} {
+		m, _ = m.Update(sz)
+		view := m.render()
+		require.True(t, utf8.ValidString(view))
+		require.LessOrEqual(t, lipgloss.Height(view), sz.Height)
+		require.LessOrEqual(t, lipgloss.Width(view), sz.Width)
+		require.Contains(t, view, "Title: Имя 22")
+		require.Contains(t, view, "Artist: Артист")
+		require.Contains(t, view, "Ошибка")
+		require.Equal(t, sz.Width == 120, strings.Contains(ansi.Strip(view), ">   23."))
+	}
+	var seen strings.Builder
+	for range 10 {
+		view := m.render()
+		require.NotContains(t, view, "SECRET")
+		require.NotContains(t, view, "\x1b]")
+		require.NotContains(t, view, "incomplete.mp3")
+		seen.WriteString(ansi.Strip(view))
+		if m.detailsPage.AtBottom() {
+			break
+		}
+		m, _ = m.Update(keyCode(tea.KeyPgDown))
+	}
+	require.Equal(t, 240, strings.Count(seen.String(), "е́👩‍💻"))
+	require.Contains(t, seen.String(), "Конец")
+	require.Contains(t, seen.String(), "Последний")
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	require.Equal(t, viewFormatMP3, m.focusedView)
+	require.Equal(t, "Имя", m.trackList.FilterValue())
+	require.True(t, m.bySource)
+	require.True(t, m.marked[uid])
+	require.Equal(t, row.uid, m.trackList.SelectedItem().(TrackListItem).uid)
+	require.NotContains(t, m.render(), "SECRET")
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	m, _ = m.Update(keyCode(tea.KeyDown))
+	m, _ = m.Update(keyText("i"))
+	require.Contains(t, m.render(), "Имя 23")
+	require.NotContains(t, m.render(), "Ошибка")
+}
+
+func TestDetailsFollowProgressAndMissingFile(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	addReadyTracks(&m, 1)
+	m.Resize(80, 24)
+	m, _ = m.Update(keyText("D"))
+	m, _ = m.Update(keyText("i"))
+	row := *m.tracksProgress[0]
+	row.status = TrackStatusDownloaded
+	row.filename = filepath.Join(m.downloadDir, strings.Repeat("Путь👩‍💻", 10)+".mp3")
+	m, cmd := m.Update(DownloadProgressUpdateMsg{progress: row, completed: true})
+	require.NotNil(t, cmd)
+	m.Resize(120, 34)
+	require.Contains(t, m.render(), "1/1 processed")
+	require.LessOrEqual(t, lipgloss.Height(m.render()), 34)
+	require.LessOrEqual(t, lipgloss.Width(m.render()), 120)
+	require.Contains(t, strings.ReplaceAll(m.detailsPage.GetContent(), "\n", ""), row.filename)
+	m, _ = m.Update(DownloadEndMsg{})
+	m, cmd = m.Update(keyText("R"))
+	require.NotNil(t, cmd)
+	m, _ = m.Update(cmd())
+	require.Contains(t, m.render(), "Status: Ready")
+	require.NotContains(t, m.render(), ".mp3")
+}
+
+func TestDetailsKeepSearchableTitleWithToken(t *testing.T) {
+	const title = "Sleep Token: Live in London"
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{{Title: title, Available: true}})
+	m.Resize(80, 24)
+	m.trackList.SetFilterText("London")
+	require.Len(t, m.trackList.VisibleItems(), 1)
+	m, _ = m.Update(keyText("i"))
+	require.Contains(t, m.render(), "Title: "+title)
+	require.NotContains(t, queueText("X-Auth-Token: PRIVATE\nToken: PRIVATE\ntoken=PRIVATE"), "PRIVATE")
+	require.NotContains(t, queueDiagnostic("rejected token: PRIVATE"), "PRIVATE")
+}
+
+func TestDetailsDistinguishCredentialsFromNames(t *testing.T) {
+	root := StartUi(nil)
+	root.tokenModel.currentToken = "SECRET"
+	root.initState = UiStateDownloading
+	m := &root.downloadModel
+	m.AddTracks([]model.Track{{Title: "Authorization", Artists: []model.Artist{{Name: "Bearer of Light"}}, Available: true}})
+	m.Resize(120, 34)
+	row := *m.tracksProgress[0]
+	row.status = TrackStatusError
+	row.errMsg = "rejected SECRET\nBearer PRIVATE\nhttps://host/path?sign=PRIVATE\n\x1b[2J"
+	updated, _ := root.Update(DownloadProgressUpdateMsg{progress: row, completed: true})
+	updated, _ = updated.Update(keyText("i"))
+	view := updated.View().Content
+	require.NotContains(t, view, "SECRET")
+	require.NotContains(t, view, "PRIVATE")
+	require.NotContains(t, view, "\x1b[2J")
+	require.Contains(t, view, "Authorization")
+	require.Contains(t, view, "Bearer of Light")
+	require.Equal(t, "Sign: Love.mp3", queueText("Sign: Love.mp3"))
+}

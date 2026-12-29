@@ -129,15 +129,19 @@ Status | Meaning
 `✓ MP3`, `✓ FLAC`, `✓ M4A` | Saved in this format
 `Already Exists` | Target file present
 `Duplicate`, `Not Available` | Repeated or unavailable track skipped
-`Error` | Select the row for details
+`Error` | Select the row and press `i` to read the error
 
-For artists, a red warning above the list identifies albums that failed to load. These never enter the queue, so `r` cannot retry them.
+In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
+
+Press `i` to see the title, artist, status, saved or existing file path, and any download error. Details appear beside the list in wide windows and replace it in smaller ones. Scroll with `↑` / `↓` or `Page Up` / `Page Down`. Press `Esc` to return to the same track or control. Downloads continue while you read.
+
+For artists, a red warning above the list identifies albums that failed to load. Press `i` for the full list. These albums never enter the queue, so `r` cannot retry them.
 
 ### Retry or refresh
 
 Wait for the queue to stop.
 
-- **Failed tracks** — press `r` when you see `retry failed (N)`. Retries use the current format and directory, preserving other marks and results.
+- **Failed tracks** — press `r` when you see `retry failed (N)` to retry all failed tracks, including those hidden by the filter. Retries use the current format and directory, preserving other marks and results.
 - **Moved or deleted files** — `Shift+R` checks completed and `Already Exists` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `s` to download again.
 - **Cancelled downloads** — select unfinished tracks again once they return to `Ready`.
 
