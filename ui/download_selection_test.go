@@ -28,7 +28,7 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	help := ansi.Strip(renderActionBar(m))
 	assert.Contains(t, help, "space mark")
 	assert.Contains(t, help, "a matches")
-	assert.Contains(t, help, "s download selected")
+	assert.NotContains(t, help, "s download selected")
 	for _, i := range []int{1, 3} {
 		m.trackList.Select(i)
 		m, _ = m.Update(keyCode(tea.KeySpace))
@@ -238,7 +238,7 @@ func TestHiddenMarksExcludeOtherPages(t *testing.T) {
 		tracks[i].Title += strconv.Itoa(i)
 	}
 	m.AddTracks(tracks)
-	m.Resize(36, 12)
+	m.Resize(36, 10)
 	m, _ = m.Update(keyText("a"))
 	m, _ = m.Update(keyText("/"))
 	m, _ = m.Update(keyText("Live"))

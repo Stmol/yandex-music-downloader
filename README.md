@@ -158,7 +158,7 @@ After moving one live recording, press `Shift+R`.
 
 ### Keyboard shortcuts
 
-Press `?` to toggle help. Hints wrap in narrow terminals. Apply filters with `Enter` before using letter shortcuts.
+Press `?` for all shortcuts. Scroll with `↑` / `↓` or `Page Up` / `Page Down`. Press `?` or `Esc` to return to the same track or control without clearing your filter or marks. Progress stays visible and `q` still cancels an active download or quits when idle. While typing a filter, `?` and `q` enter text. Apply it with `Enter` to use shortcuts.
 
 #### Navigation
 

@@ -1,0 +1,154 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/bubbles/v2/key"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+func (m DownloadModel) renderDownloadHelp(width int) string {
+	keys := m.trackList.KeyMap
+	if m.isFiltering() {
+		return m.help.ShortHelpView([]key.Binding{keys.AcceptWhileFiltering, keys.CancelWhileFiltering})
+	}
+	// The action row already shows q, format, order, download and back.
+	more, tab := downloadKeys.Help, downloadKeys.Next
+	more.SetHelp("?", "help")
+	tab.SetHelp("tab", "controls")
+	hints := []key.Binding{more}
+	if !m.isDownloading && m.errorCount > 0 {
+		retry := downloadKeys.RetryFailed
+		retry.SetHelp("r", fmt.Sprintf("retry failed (%d)", m.errorCount))
+		hints = append(hints, retry)
+	}
+	var extra []key.Binding
+	if m.focusedView == viewList {
+		if !m.isDownloading {
+			selected, matches := downloadKeys.DownloadSelected, downloadKeys.MarkVisible
+			if width < 55 {
+				matches.SetHelp("a", "matches")
+			}
+			if n := len(m.marked); n > 0 {
+				selected.SetHelp("s", fmt.Sprintf("download selected (%d)", n))
+				hints = append(hints, selected)
+			}
+			if _, ready := m.selectedReadyTrack(); ready {
+				hints = append(hints, downloadKeys.Mark)
+			}
+			for _, row := range m.trackList.VisibleItems() {
+				if row.(TrackListItem).status == TrackStatusReady {
+					hints = append(hints, matches)
+					break
+				}
+			}
+		}
+		extra = []key.Binding{keys.Filter, tab, downloadKeys.Duplicates}
+	} else {
+		hints = append(hints, downloadKeys.FocusList, downloadKeys.Activate)
+		if !m.isDownloading {
+			extra = []key.Binding{downloadKeys.Left, downloadKeys.Right}
+		}
+	}
+	if !m.isDownloading && m.downloadedCount > 0 {
+		hints = append(hints, downloadKeys.Refresh)
+	}
+	var lines []string
+	start := 0
+	for i := range hints {
+		if i > start && lipgloss.Width(m.help.ShortHelpView(hints[start:i+1])) > width {
+			lines = append(lines, m.help.ShortHelpView(hints[start:i]))
+			start = i
+		}
+	}
+	hints = hints[start:]
+	view := m.help.ShortHelpView(hints)
+	for _, item := range extra {
+		if candidate := m.help.ShortHelpView(append(hints, item)); lipgloss.Width(candidate) <= width {
+			hints = append(hints, item)
+			view = candidate
+		}
+	}
+	return strings.Join(append(lines, view), "\n")
+}
+
+func (m DownloadModel) helpFooter() string {
+	footer := "↑↓ scroll  ?/esc close  q " + strings.ToLower(quitControlLabel(m))
+	if lipgloss.Width(footer) > m.helpPage.Width() {
+		footer = "↑↓  ?/esc  q " + strings.ToLower(quitControlLabel(m))
+	}
+	return m.theme.key.Render(ansi.Truncate(footer, m.helpPage.Width(), ""))
+}
+
+func (m *DownloadModel) resizeHelp() {
+	if !m.help.ShowAll {
+		return
+	}
+	width, height := m.windowWidth, m.windowHeight
+	if width <= 0 || height <= 0 {
+		width, height = m.trackList.Width(), m.trackList.Height()
+	}
+	height -= 2 // Title and controls stay visible while scrolling.
+	if m.showProgress() {
+		height--
+	}
+	bottom := !m.helpPage.AtTop() && m.helpPage.AtBottom()
+	m.helpPage.SetWidth(width)
+	m.helpPage.SetHeight(max(1, height))
+	m.helpPage.SetContent(ansi.Wrap(m.helpContent(), width, ""))
+	if bottom {
+		m.helpPage.GotoBottom()
+	}
+}
+
+func (m DownloadModel) renderHelpPage() string {
+	content := m.theme.accent.Bold(true).Render("Keyboard shortcuts") + "\n" + m.helpPage.View()
+	if m.showProgress() {
+		content += "\n" + m.renderProgress()
+	}
+	if m.windowHeight > 0 && lipgloss.Height(content) >= m.windowHeight {
+		if m.windowHeight == 1 {
+			return m.helpFooter()
+		}
+		content = m.helpPage.View()
+	}
+	return capLinesToWidth(content+"\n"+m.helpFooter(), m.helpPage.Width())
+}
+
+func (m DownloadModel) helpContent() string {
+	var lines []string
+	group := func(name string) { lines = append(lines, m.theme.accent.Bold(true).Render(name)) }
+	command := func(keys, action string) {
+		lines = append(lines, m.theme.key.Render(keys)+"  "+m.theme.primary.Render(action))
+	}
+	group("Tracks")
+	command("↑/↓ or k/j", "move between tracks")
+	command("←/→ or PgUp/PgDn", "change pages")
+	command("Home/End", "first/last track")
+	command("o", "sort by title or source order")
+	command("t", "show or hide duplicates")
+	command("/", "filter title, version or artist")
+	command("Enter/Esc", "apply or clear filter")
+	group("Selection · idle list")
+	command("space", "mark a Ready track")
+	command("a", "toggle all Ready matches")
+	command("s", "download marks, including hidden")
+	group("Downloads · idle queue")
+	command("1/2", "MP3 / FLAC")
+	command("D", "download all")
+	command("r", "retry failed tracks")
+	command("R", "refresh files locally")
+	command("b", "back to link input")
+	group("Focus")
+	command("tab", "switch list and controls")
+	command("shift+tab", "previous control")
+	command("arrows or hjkl", "move between controls")
+	command("enter/space", "select action")
+	command("esc", "return to tracks")
+	group("Session")
+	command("q", "cancel download or quit when idle")
+	command("ctrl+c", "cancel and quit")
+	return strings.Join(lines, "\n")
+}

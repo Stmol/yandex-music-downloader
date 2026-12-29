@@ -298,8 +298,8 @@ func TestWindowResizeSetsTrackListDimensions(t *testing.T) {
 		wantWidth     int
 		wantHeight    int
 	}{
-		{"shrinks to available height", 100, 30, 96, 23},
-		{"keeps minimum height", 30, 12, 30, 2},
+		{"shrinks to available height", 100, 30, 96, 24},
+		{"keeps minimum height", 30, 12, 30, 5},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -404,11 +404,11 @@ func TestActionBarRendersCommandHelp(t *testing.T) {
 	actionBar := renderActionBar(m)
 	plain := ansi.Strip(actionBar)
 
-	assert.Contains(t, plain, "tab tracks")
+	assert.NotContains(t, plain, "space mark")
 	assert.Contains(t, plain, "esc tracks")
 	assert.Contains(t, plain, "select action")
 	assert.Contains(t, plain, "D Download all")
-	assert.Contains(t, plain, "more help")
+	assert.Contains(t, plain, "? help")
 	assert.NotContains(t, plain, "select/download")
 	assert.NotContains(t, plain, "[ Download all ]")
 
@@ -434,14 +434,15 @@ func TestDownloadAllShortcutUsesUppercaseD(t *testing.T) {
 
 func TestHelpToggleExpandsAndCollapsesCommandHelp(t *testing.T) {
 	m := NewDownloadModel(nil)
-	compactHeight := lipgloss.Height(renderActionBar(m))
+	before := m.render()
 
 	updated, _ := m.Update(keyText("?"))
 	assert.True(t, updated.help.ShowAll)
-	assert.Greater(t, lipgloss.Height(renderActionBar(updated)), compactHeight)
+	assert.Contains(t, ansi.Strip(updated.render()), "Keyboard shortcuts")
 
 	updated, _ = updated.Update(keyText("?"))
 	assert.False(t, updated.help.ShowAll)
+	assert.Equal(t, before, updated.render())
 }
 
 func TestActionBarFitsNarrowTerminalWidth(t *testing.T) {
