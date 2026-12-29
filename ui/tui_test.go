@@ -140,8 +140,51 @@ func TestTerminalProgressFollowsOnlyCurrentSession(t *testing.T) {
 		cmd = update(cmd())
 		require.Nil(t, root.View().ProgressBar)
 	}
-	update(BackToURLMsg{})
+	back := update(keyText("b"))
+	require.NotNil(t, back)
+	update(back())
+	require.Equal(t, UiStateSelectSource, root.initState)
 	require.Nil(t, root.View().ProgressBar)
+}
+
+func TestDelayedBackSurvivesFileRefresh(t *testing.T) {
+	model, _ := StartUi(nil).Update(SourceSubmitMsg{Tracks: []model.Track{
+		{ID: "1", Title: "One", Available: true},
+	}})
+	model, back := model.Update(keyText("b"))
+	require.NotNil(t, back)
+	model, _ = model.Update(keyText("R"))
+	model, _ = model.Update(back())
+	require.Equal(t, UiStateSelectSource, model.(Model).initState)
+}
+
+func TestDelayedBackCannotResetNewDownloadSession(t *testing.T) {
+	root := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
+	root.downloadModel.client = selectionClient{}
+	update := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	update(SourceSubmitMsg{Tracks: []model.Track{
+		{ID: "1", Title: "One", Available: true},
+		{ID: "2", Title: "Two", Available: true},
+	}})
+	back := update(keyText("b"))
+	require.NotNil(t, back)
+	start := update(keyText("D"))
+	require.NotNil(t, start)
+	delayed := back()
+	update(delayed)
+	require.Equal(t, UiStateDownloading, root.initState)
+	require.True(t, root.downloadModel.isDownloading)
+	for cmd := start; cmd != nil; {
+		cmd = update(cmd())
+	}
+	require.False(t, root.downloadModel.isDownloading)
+	update(delayed)
+	require.Equal(t, UiStateDownloading, root.initState)
+	require.Equal(t, 2, root.downloadModel.sessionSavedCount)
 }
 
 func TestShutdownRequestedMsgQuitsImmediatelyWhenIdle(t *testing.T) {

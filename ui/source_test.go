@@ -39,7 +39,8 @@ func TestSourceResizeAndExamples(t *testing.T) {
 	root, _ = root.Update(tea.PasteMsg{Content: url})
 	root, _ = root.Update(keyCode(tea.KeyLeft))
 	for _, size := range []tea.WindowSizeMsg{
-		{Width: 120, Height: 34}, {Width: 36, Height: 12}, {Width: 45, Height: 16},
+		{Width: 120, Height: 34}, {Width: 29, Height: 12}, {Width: 32, Height: 12},
+		{Width: 36, Height: 12}, {Width: 45, Height: 16},
 		{Width: 64, Height: 20}, {Width: 80, Height: 24}, {Width: 120, Height: 34},
 	} {
 		root, _ = root.Update(size)
@@ -58,18 +59,30 @@ func TestSourceResizeAndExamples(t *testing.T) {
 		require.False(t, root.(Model).sourceModel.showExamples)
 		root, _ = root.Update(keyCode(tea.KeyTab))
 		examples := checkSize()
-		require.Contains(t, examples, "/playlists/4dc94b2f")
-		require.Contains(t, examples, "/users/user/playlists/")
+		require.Contains(t, examples, "https://music.yandex.ru")
+		joined := strings.Join(strings.Fields(examples), "")
+		for _, example := range sourceExamples {
+			_, rest, found := strings.Cut(joined, example.path)
+			require.True(t, found, "missing example %s", example.path)
+			joined = rest
+		}
 		require.Contains(t, examples, "Tab/Esc  Back to URL")
 		root, _ = root.Update(keyText("q"))
 		var cmd tea.Cmd
 		root, cmd = root.Update(keyCode(tea.KeyEnter))
 		require.Nil(t, cmd)
+		checkField := func() {
+			t.Helper()
+			field := root.(Model).sourceModel.urlInput
+			require.True(t, field.Focused())
+			require.Equal(t, url, field.Value())
+			require.Equal(t, len(url)-1, field.Position())
+		}
 		root, _ = root.Update(keyCode(tea.KeyEsc))
-		field := root.(Model).sourceModel.urlInput
-		require.True(t, field.Focused())
-		require.Equal(t, url, field.Value())
-		require.Equal(t, len(url)-1, field.Position())
+		checkField()
+		root, _ = root.Update(keyCode(tea.KeyTab))
+		root, _ = root.Update(keyCode(tea.KeyTab))
+		checkField()
 	}
 }
 

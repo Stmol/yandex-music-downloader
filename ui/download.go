@@ -217,6 +217,7 @@ type DownloadModel struct {
 	// Download progress channel and tracking.
 	filterGeneration  uint64
 	refreshGeneration uint64
+	sessionGeneration uint64
 	sessionEvents     <-chan DownloadSessionEvent
 	sourceTracks      []*TrackProgress // Original occurrences, sharing row state with tracksProgress.
 	tracksProgress    []*TrackProgress
@@ -327,6 +328,7 @@ func (m DownloadModel) Init() tea.Cmd {
 func (m *DownloadModel) Reset() {
 	m.clearCover()
 	m.refreshGeneration++
+	m.sessionGeneration++
 	m.sourceTracks = nil
 	m.bySource = false
 	m.tracksProgress = nil
@@ -660,7 +662,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		}
 
 	case downloadSessionStartedMsg:
-		if !m.isDownloading || m.sessionEvents != nil || msg.generation != m.refreshGeneration {
+		if !m.isDownloading || m.sessionEvents != nil || msg.generation != m.sessionGeneration {
 			return *m, nil
 		}
 		m.sessionEvents = msg.events
@@ -1017,7 +1019,8 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 		}
 	}
 	m.refreshGeneration++
-	generation := m.refreshGeneration
+	m.sessionGeneration++
+	generation := m.sessionGeneration
 	m.sessionSelection = selection
 	m.isDownloading = true
 	if selection != nil {
@@ -1331,7 +1334,8 @@ func (m *DownloadModel) activateFocusedControl() (DownloadModel, tea.Cmd) {
 
 	case viewBackButton:
 		if !m.isDownloading {
-			return *m, func() tea.Msg { return BackToURLMsg{} }
+			back := BackToURLMsg{generation: m.sessionGeneration}
+			return *m, func() tea.Msg { return back }
 		}
 
 	case viewDownloadButton:

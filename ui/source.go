@@ -163,7 +163,11 @@ func (m SourceModel) renderExamples() string {
 	const host = "https://music.yandex.ru"
 	lines := []string{m.theme.active.Render("URL EXAMPLES")}
 	if m.width < 84 {
-		lines = append(lines, m.theme.primary.Render("Start with "+host))
+		intro := "Start with " + host
+		if ansi.StringWidth(intro) > m.width {
+			intro = host
+		}
+		lines = append(lines, m.theme.primary.Render(intro))
 		for _, example := range sourceExamples {
 			lines = append(lines, m.theme.primary.Render(ansi.Hardwrap(example.path, m.width, false)))
 		}

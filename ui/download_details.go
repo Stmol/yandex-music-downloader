@@ -135,10 +135,31 @@ func (m *DownloadModel) resizeDetails() {
 	bottom := !m.detailsPage.AtTop() && m.detailsPage.AtBottom()
 	m.detailsPage.SetWidth(width)
 	m.detailsPage.SetHeight(max(1, height))
-	m.detailsPage.SetContent(ansi.Hardwrap(m.detailContent(), width, true))
+	m.detailsPage.SetContentLines(wrapDetails(m.detailContent(), width))
+	m.detailsPage.SetXOffset(0)
 	if bottom {
 		m.detailsPage.GotoBottom()
 	}
+}
+
+// Details are plain text. ansi.Hardwrap counts ASCII digits separately
+// even when they start a two-cell keycap grapheme.
+func wrapDetails(text string, width int) []string {
+	var lines []string
+	for line := range strings.SplitSeq(text, "\n") {
+		start, cells := 0, 0
+		for i := 0; i < len(line); {
+			cluster, size := ansi.FirstGraphemeCluster(line[i:], ansi.GraphemeWidth)
+			if cells > 0 && cells+size > width {
+				lines = append(lines, line[start:i])
+				start, cells = i, 0
+			}
+			cells += size
+			i += len(cluster)
+		}
+		lines = append(lines, line[start:])
+	}
+	return lines
 }
 
 func (m DownloadModel) renderDetails() string {
