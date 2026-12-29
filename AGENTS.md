@@ -26,12 +26,19 @@ separate design decision.
 ## CLI contracts
 
 - `yamdl` starts the TUI after validating root flags.
-- `yamdl download` is non-interactive and writes progress and summaries to
-  stdout; argument errors and diagnostics go to stderr.
+- `yamdl download` is non-interactive. Pass `--token TOKEN` and either one or
+  more `--link URL` flags or one `--file PATH` (UTF-8, one URL per line).
+- Progress and summaries go to stdout. Keep diagnostics and warnings on stderr.
+  For automation, use [JSON Lines](README.md#json-lines) with `--json` and
+  match track events by batch-wide `index`.
+- Check the exit code and the final `done` event. Exit `0` can include failed
+  tracks or skipped albums. Inspect `failed`, `albums_not_loaded`, and
+  `interrupted`. Treat a missing summary as an incomplete run.
 - `yamdl --version` writes only the build version to stdout and does not start
   the TUI or contact Yandex Music.
-- Successful help/version commands return exit code `0`; invalid arguments
-  return `2`; a user interruption returns `130`.
+- Successful help/version commands return `0`. Invalid arguments return `2`.
+  Download preflight failures such as an unresolved source return `1`, and
+  an interrupted download command returns `130`.
 - Never print an OAuth token, authorization header, or full credential-bearing
   URL. Use placeholders such as `TOKEN` in documentation and fixtures.
 - A future or parallel `yamdl export` command must remain separate from
