@@ -406,8 +406,9 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			}
 			m.recountQueue()
 			m.resizeToWindow()
+			cmd = m.syncCover()
 		}
-		return *m, nil
+		return *m, cmd
 	}
 	keyMsg, isKey := msg.(tea.KeyPressMsg)
 	if isKey {
