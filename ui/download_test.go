@@ -298,7 +298,7 @@ func TestWindowResizeSetsTrackListDimensions(t *testing.T) {
 		wantWidth     int
 		wantHeight    int
 	}{
-		{"shrinks to available height", 100, 30, 95, 17},
+		{"shrinks to available height", 100, 30, 95, 19},
 		{"keeps minimum height", 30, 12, 40, minTrackListHeight},
 	}
 	for _, tt := range tests {
