@@ -152,3 +152,20 @@ func TestTrackListItemRenderHandlesWideTitleCharacters(t *testing.T) {
 
 	assert.LessOrEqual(t, ansi.StringWidth(row), 80)
 }
+
+func TestTrackStatusKeepsGapAfterLongText(t *testing.T) {
+	item := TrackListItem{
+		track: &model.Track{
+			Title:   strings.Repeat("Длинное", 15),
+			Artists: []model.Artist{{Name: strings.Repeat("Artist", 12)}},
+		},
+		status: TrackStatusQueued,
+	}
+	narrow := renderRow(item, 36)
+	assert.Contains(t, narrow, "… Queued")
+	assert.Equal(t, 36, ansi.StringWidth(narrow))
+	wide := renderRow(item, 116)
+	assert.Contains(t, wide, "… Artist")
+	assert.Contains(t, wide, "… Queued")
+	assert.Equal(t, 116, ansi.StringWidth(wide))
+}

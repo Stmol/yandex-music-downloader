@@ -217,6 +217,7 @@ type DownloadModel struct {
 	queuedCount           int
 	sessionTotal          int
 	sessionCompletedCount int
+	sessionSavedCount     int
 	errorCount            int
 
 	// UI state.
@@ -323,6 +324,7 @@ func (m *DownloadModel) Reset() {
 	m.downloadableCount = 0
 	m.queuedCount = 0
 	m.sessionCompletedCount = 0
+	m.sessionSavedCount = 0
 	m.errorCount = 0
 	m.isDownloading = false
 	m.shutdownRequested = false
@@ -539,6 +541,9 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		if m.applyProgress(msg.progress) {
 			if msg.completed {
 				m.sessionCompletedCount++
+				if msg.progress.status == TrackStatusDownloaded {
+					m.sessionSavedCount++
+				}
 			}
 			m.refreshQueueCounts()
 			m.updateTrackList()
@@ -610,7 +615,7 @@ func (m DownloadModel) render() string {
 }
 
 func (m DownloadModel) showProgress() bool {
-	return m.isDownloading || m.sessionCompletedCount > 0
+	return m.sessionTotal > 0 && (m.isDownloading || m.sessionCompletedCount > 0)
 }
 
 func (m *DownloadModel) resizeToWindow() {
@@ -852,8 +857,7 @@ func (m *DownloadModel) resetState() {
 		if tp.status == TrackStatusDuplicate || tp.status == TrackStatusNotAvailable {
 			continue
 		}
-		tp.status = TrackStatusReady
-		tp.format = ""
+		*tp = TrackProgress{uid: tp.uid, track: tp.track, status: TrackStatusReady}
 	}
 
 	m.recountQueue()
@@ -944,7 +948,22 @@ func (m *DownloadModel) getTrackInfo(uid string) string {
 }
 
 func (m DownloadModel) renderProgress() string {
-	return m.progress.ViewAs(m.sessionProgress())
+	width := m.trackList.Width()
+	done, total, saved := m.sessionCompletedCount, m.sessionTotal, m.sessionSavedCount
+	active := total - done - m.queuedCount
+	stats := fmt.Sprintf("%d/%d processed · %d saved · %d active · %d queued", done, total, saved, active, m.queuedCount)
+	if lipgloss.Width(stats) > width {
+		stats = fmt.Sprintf("%d/%d jobs %d saved %d active %d queued", done, total, saved, active, m.queuedCount)
+	}
+	if lipgloss.Width(stats) > width {
+		stats = fmt.Sprintf("%d/%d jobs %d saved %da %dq", done, total, saved, active, m.queuedCount)
+	}
+	remaining := width - lipgloss.Width(stats) - 2
+	if remaining < 6 {
+		return ansi.Truncate(stats, width, "…")
+	}
+	m.progress.SetWidth(remaining)
+	return stats + "  " + m.progress.ViewAs(m.sessionProgress())
 }
 
 func (m DownloadModel) sessionProgress() float64 {
@@ -979,27 +998,10 @@ func (m DownloadModel) renderQueueHeader() string {
 
 	format := strings.ToUpper(string(m.downloadOptions.FormatOrDefault()))
 	ready := m.downloadableCount - m.queuedCount
-	queued, compactQueued := "", ""
-	if m.queuedCount > 0 {
-		queued = fmt.Sprintf(" · %d queued", m.queuedCount)
-		compactQueued = fmt.Sprintf("/%dq", m.queuedCount)
-	}
-	verboseStats := fmt.Sprintf(
-		"%d total · %d ready%s · %d done · %d errors",
-		m.tracksTotalCount,
-		ready,
-		queued,
-		m.downloadedCount,
-		m.errorCount,
-	)
-	compactStats := fmt.Sprintf(
-		"%dt/%dr%s/%dd/%de",
-		m.tracksTotalCount,
-		ready,
-		compactQueued,
-		m.downloadedCount,
-		m.errorCount,
-	)
+	verboseStats := fmt.Sprintf("%d total · %d ready · %d files · %d errors",
+		m.tracksTotalCount, ready, m.downloadedCount, m.errorCount)
+	compactStats := fmt.Sprintf("%dt/%dr/%df/%de",
+		m.tracksTotalCount, ready, m.downloadedCount, m.errorCount)
 
 	if n := len(m.marked); n > 0 {
 		verboseStats = fmt.Sprintf("%d selected · %s", n, verboseStats)
@@ -1031,7 +1033,7 @@ func (m DownloadModel) renderQueueHeader() string {
 	}
 
 	header = render("Q", compactStats)
-	if (len(m.marked) > 0 || m.queuedCount > 0) && lipgloss.Width(header) > width {
+	if (len(m.marked) > 0 || m.isDownloading) && lipgloss.Width(header) > width {
 		stats := ansi.Truncate(compactStats, max(1, width-lipgloss.Width(formatLabel)-2), "…")
 		return headerValueStyle.Render(stats) + "  " + formatLabel
 	}
@@ -1056,6 +1058,7 @@ func (m *DownloadModel) refreshQueueCounts() {
 func (m *DownloadModel) recountQueue() {
 	m.refreshQueueCounts()
 	m.sessionCompletedCount = 0
+	m.sessionSavedCount = 0
 	m.sessionTotal = m.downloadableCount
 	m.updateTrackList()
 }

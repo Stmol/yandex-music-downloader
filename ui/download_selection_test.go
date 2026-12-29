@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"ya-music/ya"
 	"ya-music/ya/model"
@@ -241,7 +243,8 @@ func TestDownloadSelectedRunsOnlyMarkedRows(t *testing.T) {
 	require.NotNil(t, cmd)
 	assert.Empty(t, m.marked)
 	assert.Contains(t, ansi.Strip(m.renderTrackList()), "Queued")
-	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "5t/1r/2q/1d/1e")
+	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "5t/1r/1f/1e")
+	assert.Contains(t, ansi.Strip(m.renderProgress()), "0/2 processed · 0 saved · 0 active · 2 queued")
 	assert.Equal(t, 2, m.sessionTotal)
 	m, _ = m.Update(keyCode(tea.KeySpace))
 	assert.Empty(t, m.marked)
@@ -269,7 +272,8 @@ func TestDownloadSelectedRunsOnlyMarkedRows(t *testing.T) {
 	require.NotNil(t, cmd)
 	assert.Empty(t, m.marked)
 	assert.Equal(t, 5, m.sessionTotal)
-	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "5t/0r/5q")
+	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "5t/0r/0f/0e")
+	assert.Contains(t, ansi.Strip(m.renderProgress()), "0/5 processed · 0 saved · 0 active · 5 queued")
 	for cmd != nil {
 		m, cmd = m.Update(cmd())
 	}
@@ -302,4 +306,60 @@ func TestCancelSelectionLeavesEarlierErrorsIntact(t *testing.T) {
 	assert.Equal(t, "request canceled", old.errMsg)
 	assert.Equal(t, 1, m.errorCount)
 	assert.Zero(t, m.sessionProgress())
+}
+
+func TestSessionCountsAcrossFilterAndOrder(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.Resize(120, 34)
+	m.downloadDir = t.TempDir()
+	m.concurrency = 2
+	results := make(chan error)
+	m.client = retryClient{download: func(track model.Track, _ string, _ ya.DownloadOptions) (string, error) {
+		return track.Title + ".mp3", <-results
+	}}
+	tracks := make([]model.Track, 18)
+	for i := range tracks {
+		id := strconv.Itoa(18 - i)
+		tracks[i] = model.Track{ID: model.FlexibleID(id), Title: "Track " + id, Available: true}
+	}
+	m.AddTracks(append(tracks, tracks[0], model.Track{ID: "19", Title: "Unavailable"}))
+	for _, row := range m.tracksProgress[:10] {
+		m.marked[row.uid] = true
+	}
+	m, cmd := m.Update(keyText("s"))
+	// Receive the session and both starts before releasing any worker.
+	for range 3 {
+		m, cmd = m.Update(cmd())
+	}
+	view := ansi.Strip(m.renderTrackList())
+	assert.Equal(t, 8, strings.Count(view, "Queued"))
+	assert.Equal(t, 8, strings.Count(view, "Ready"))
+	assert.Equal(t, 2, strings.Count(view, "Downloading"))
+	for _, result := range []error{nil, ya.ErrTrackAlreadyExists, errors.New("failed"), nil} {
+		results <- result
+		m, cmd = m.Update(cmd()) // completion
+		m, cmd = m.Update(cmd()) // next start
+	}
+	assert.Equal(t, 4, strings.Count(ansi.Strip(m.renderTrackList()), "Queued"))
+	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "3 files")
+	m.trackList.SetFilterText("Unavailable")
+	m, _ = m.Update(keyText("o"))
+	assert.Len(t, m.trackList.VisibleItems(), 1)
+	assert.Equal(t, 0.4, m.sessionProgress())
+	assert.Contains(t, ansi.Strip(m.render()), "4/10 processed · 2 saved · 2 active · 4 queued")
+	m.Resize(36, 12)
+	assert.Contains(t, ansi.Strip(m.render()), "4/10 jobs 2 saved 2 active 4 queued")
+
+	close(results)
+	for cmd != nil {
+		m, cmd = m.Update(cmd())
+	}
+	m.Resize(64, 20)
+	assert.Contains(t, ansi.Strip(m.render()), "10/10 processed · 8 saved · 0 active · 0 queued")
+	m, cmd = m.Update(keyText("D"))
+	assert.Equal(t, 18, m.sessionTotal)
+	assert.Zero(t, m.sessionSavedCount)
+	for cmd != nil {
+		m, cmd = m.Update(cmd())
+	}
 }

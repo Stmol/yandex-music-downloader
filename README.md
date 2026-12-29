@@ -111,7 +111,9 @@ Filtering, hiding duplicates and sorting preserve marks. Downloads follow the di
 
 ### Read the queue
 
-`s` and `D` clear marks when downloads start. The progress bar counts only tracks in the current run. In the [opening screenshot](#yandex-music-downloader), four of ten tracks have finished, two are downloading, and four are queued.
+`s` and `D` clear marks when downloads start. The header counts the entire list, including files already on disk. The progress bar covers only the current run, even under a filter. In the [opening screenshot](#yandex-music-downloader), four of ten jobs have finished, two are active and four are queued.
+
+`processed` counts finished jobs, including errors and files that already existed. `saved` counts only newly saved files. Duplicates and unavailable tracks are excluded from the run.
 
 Status | Meaning
 --- | ---
@@ -138,9 +140,9 @@ Wait for the queue to stop.
 
 ![Eight finished tracks and errors on tracks 10 and 13 with retry failed (2)](assets/img_retry_failed.png)
 
-Press `r` once. When both retries succeed, the header shows `10 done` and `0 errors`.
+Press `r` once. When both retries succeed, the header shows `10 files` and `0 errors`.
 
-![After pressing r, the header shows 10 done and 0 errors](assets/img_download_complete.png)
+![After pressing r, the header shows 10 files and 0 errors](assets/img_download_complete.png)
 
 After moving one live recording, press `Shift+R`.
 

@@ -25,7 +25,7 @@ var (
 	selectedTrackNumberStyle      = lipgloss.NewStyle().Foreground(accentColor).Background(focusSurfaceColor).Bold(true)
 	selectedTrackDescriptionStyle = lipgloss.NewStyle().Foreground(secondaryTextColor).Background(focusSurfaceColor)
 
-	// Status styles for unselected items: green for finished or ready tracks,
+	// Status styles for unselected items: green for saved files,
 	// red for failures, gray for duplicates.
 	statusDoneStyle   = greenForeground
 	statusFailedStyle = redForeground
@@ -111,7 +111,7 @@ func (t TrackListItem) Render(w io.Writer, m list.Model, index int, listItem lis
 	switch item.status {
 	case TrackStatusDuplicate:
 		statusStr = grayForeground.Render(statusPlain)
-	case TrackStatusDownloaded, TrackStatusReady, TrackStatusAlreadyExists:
+	case TrackStatusDownloaded:
 		statusStr = statusDoneStyle.Render(statusPlain)
 	case TrackStatusError, TrackStatusNotAvailable:
 		statusStr = statusFailedStyle.Render(statusPlain)

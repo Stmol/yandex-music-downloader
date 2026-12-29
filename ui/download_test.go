@@ -684,9 +684,9 @@ func TestQueueHeaderAdaptsStatsToWidth(t *testing.T) {
 		contains []string
 	}{
 		{"verbose stats", ya.DownloadOptions{AudioFormat: ya.AudioFormatFLAC}, 100, 10, 8, 5, 2,
-			[]string{"yamdl", "DOWNLOAD QUEUE", "10 total", "8 ready", "5 done", "2 errors", "[ FLAC ]"}},
+			[]string{"yamdl", "DOWNLOAD QUEUE", "10 total", "8 ready", "5 files", "2 errors", "[ FLAC ]"}},
 		{"compact stats", ya.DownloadOptions{}, 40, 120, 80, 35, 5,
-			[]string{"Q", "120t/80r/35d/5e"}},
+			[]string{"Q", "120t/80r/35f/5e"}},
 		{"truncated stats", ya.DownloadOptions{}, 40, 1000, 1000, 1000, 1000,
 			[]string{"yamdl"}},
 	}
