@@ -47,6 +47,44 @@ func TestDetailsHintWithNoMatches(t *testing.T) {
 	require.Contains(t, ansi.Strip(m.render()), "Directory error")
 }
 
+func TestDetailsWrapKeycapAndNavigate(t *testing.T) {
+	const title = "1️⃣ Acoustic version / live in San Francisco feat. DJ"
+	for _, width := range []int{36, 45, 105, 120} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			m := NewDownloadModel(nil)
+			m.AddTracks([]model.Track{
+				{ID: "1", Title: title, Available: true},
+				{ID: "2", Title: "Bravo", Available: true,
+					Albums: []model.Album{{Title: strings.Repeat("1️⃣  ", 200) + "\nEnd"}}},
+			})
+			m.Resize(width, 12)
+			m, _ = m.Update(keyText("i"))
+			content := m.detailsPage.GetContent()
+			require.LessOrEqual(t, lipgloss.Width(content), m.detailsPage.Width())
+			require.Contains(t, strings.ReplaceAll(content, "\n", ""), "Title: "+title)
+			view := ansi.Strip(m.render())
+			require.Contains(t, view, "Title: 1️⃣ Acoustic")
+			if width >= 105 {
+				lines := strings.Split(view, "\n")
+				require.True(t, strings.HasSuffix(lines[2], "╮"), view)
+				require.True(t, strings.HasSuffix(lines[len(lines)-2], "╯"), view)
+			}
+
+			m, _ = m.Update(keyCode(tea.KeyRight))
+			m, _ = m.Update(keyCode(tea.KeyDown))
+			view = ansi.Strip(m.render())
+			require.Contains(t, view, "Title: Bravo")
+			require.Contains(t, view, "Status: Ready")
+			content = m.detailsPage.GetContent()
+			require.Equal(t, 200, strings.Count(content, "1️⃣"))
+			require.Equal(t, strings.ReplaceAll(m.detailContent(), "\n", ""), strings.ReplaceAll(content, "\n", ""))
+			require.True(t, strings.HasSuffix(content, "\nEnd"))
+			m, _ = m.Update(keyCode(tea.KeyPgDown))
+			require.False(t, m.detailsPage.AtTop())
+		})
+	}
+}
+
 func TestDetailsNavigateFilteredPages(t *testing.T) {
 	for _, size := range []tea.WindowSizeMsg{{Width: 120, Height: 24}, {Width: 36, Height: 12}} {
 		m := NewDownloadModel(nil)
