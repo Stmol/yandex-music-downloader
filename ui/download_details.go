@@ -7,7 +7,6 @@ import (
 	"strings"
 	"ya-music/utils"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -119,25 +118,18 @@ func (m DownloadModel) detailsBesideList() bool {
 	return m.windowWidth >= 105 && m.windowHeight >= 12
 }
 
+func (m DownloadModel) detailsPanelWidth() int {
+	return min(m.windowWidth-65, m.windowWidth*2/5)
+}
+
 func (m *DownloadModel) resizeDetails() {
 	if !m.showDetails {
 		return
 	}
-	width, height := m.windowWidth, m.windowHeight
-	if width <= 0 || height <= 0 {
-		width, height = m.trackList.Width(), m.trackList.Height()
-	}
-	height -= 2 // Title and navigation.
-	if m.showProgress() {
-		height--
-	}
+	width, height := m.trackList.Width(), m.detailsRows-1
 	if m.detailsBesideList() {
-		panelWidth := min(width-65, width*2/5)
-		frame := m.trackListStyle()
-		width = panelWidth - frame.GetHorizontalFrameSize()
-		height -= lipgloss.Height(m.headerBlock()) + frame.GetVerticalFrameSize()
-		m.trackList.SetWidth(m.windowWidth - panelWidth - 1 - frame.GetHorizontalFrameSize())
-		m.trackList.SetHeight(height + 1) // The panel has a pinned heading.
+		width = m.detailsPanelWidth() - m.trackListStyle().GetHorizontalFrameSize()
+		height = m.trackList.Height() - 1
 		if m.cover.image != nil {
 			height -= m.coverHeight()
 		}
@@ -181,24 +173,11 @@ func (m DownloadModel) renderDetails() string {
 	if m.cover.image != nil {
 		title += strings.Repeat("\n", m.coverHeight())
 	}
-	view := title + "\n" + m.detailsPage.View()
 	if m.detailsBesideList() {
-		panel := m.trackListStyle().BorderForeground(m.theme.accent.GetForeground()).Render(view)
-		view = m.headerBlock() + "\n" + lipgloss.JoinHorizontal(lipgloss.Top, m.renderTrackList(), " ", panel)
+		return m.trackListStyle().BorderForeground(m.theme.divider.GetForeground()).Render(title + "\n" + m.detailsPage.View())
 	}
-	if m.showProgress() {
-		view += "\n" + m.renderProgress()
+	if m.detailsRows == 1 {
+		return m.detailsPage.View()
 	}
-	quit := "q " + strings.ToLower(quitControlLabel(m))
-	footer := "↑↓ or k/j tracks  PgUp/PgDn scroll  i/esc close  " + quit
-	if lipgloss.Width(footer) > m.windowWidth {
-		footer = "↑↓ track PgUp/PgDn i/esc " + quit
-	}
-	if lipgloss.Width(footer) > m.windowWidth {
-		footer = "↑↓ PgUp/PgDn i/esc " + quit
-	}
-	if m.windowHeight > 0 && m.windowHeight <= lipgloss.Height(view) {
-		return ansi.Truncate(footer, m.detailsPage.Width(), "")
-	}
-	return capLinesToWidth(view+"\n"+m.theme.key.Render(footer), m.windowWidth)
+	return title + "\n" + m.detailsPage.View()
 }

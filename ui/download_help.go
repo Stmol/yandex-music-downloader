@@ -28,7 +28,7 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 		order.SetHelp("o", "By source")
 	}
 	hints := []key.Binding{more, order}
-	if m.hasDetails() {
+	if m.showDetails || m.hasDetails() {
 		hints = append(hints, downloadKeys.Details)
 	}
 	if !m.isDownloading && m.errorCount > 0 {
@@ -140,10 +140,8 @@ func (m DownloadModel) helpContent() string {
 	group("Tracks")
 	command("↑/↓ or k/j", "move between tracks")
 	command("←/→ or PgUp/PgDn", "change pages")
-	command("i", "open or close track details")
-	command("↑↓ or k/j", "change track in details")
-	command("PgUp/PgDn", "scroll details")
-	command("Esc", "close details")
+	command("i", "toggle track details")
+	command("K/J", "scroll details up/down")
 	nextError := downloadKeys.NextError.Help()
 	command(nextError.Key, nextError.Desc)
 	command("Home/End", "first/last track")

@@ -247,6 +247,7 @@ type DownloadModel struct {
 	errorsHiddenHint  bool
 	hideDuplicates    bool
 	bySource          bool
+	detailsRows       int
 	windowWidth       int
 	windowHeight      int
 }
@@ -351,6 +352,7 @@ func (m *DownloadModel) Reset() {
 	m.lastActionFocus = viewFormatMP3
 	m.help.ShowAll = false
 	m.showDetails = false
+	m.detailsRows = 0
 	m.selectedTrackInfo = ""
 	m.errorsHiddenHint = false
 	m.errorMsg = ""
@@ -435,6 +437,33 @@ func tagFilterMatches(cmd tea.Cmd, generation uint64) tea.Cmd {
 }
 
 func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
+	if !m.showDetails {
+		return m.updateQueue(msg)
+	}
+	// Queue keys and asynchronous filter results can change the selected
+	// occurrence without changing its index, or resize the space for artwork.
+	switch msg.(type) {
+	case tea.KeyPressMsg, queueFilterMsg, list.FilterMatchesMsg:
+	default:
+		return m.updateQueue(msg)
+	}
+	before, _ := m.trackList.SelectedItem().(TrackListItem)
+	height := m.coverHeight()
+	next, cmd := m.updateQueue(msg)
+	if next.showDetails {
+		after, _ := next.trackList.SelectedItem().(TrackListItem)
+		if before.uid != after.uid {
+			next.detailsPage.GotoTop()
+			next.resizeToWindow()
+		}
+		if before.uid != after.uid || height != next.coverHeight() {
+			cmd = tea.Batch(cmd, next.syncCover())
+		}
+	}
+	return next, cmd
+}
+
+func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
 
@@ -501,38 +530,24 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		}
 		return *m, cmd
 	}
-	if isKey && m.showDetails {
-		switch {
-		case key.Matches(keyMsg, downloadKeys.Up, downloadKeys.Down):
-			previous := m.trackList.Index()
-			m.trackList, cmd = m.trackList.Update(msg)
-			if m.trackList.Index() != previous {
-				m.syncSelectedTrackInfo()
-				m.detailsPage.GotoTop()
-				m.resizeDetails()
-				cmd = tea.Batch(cmd, m.syncCover())
-			}
-		case key.Matches(keyMsg, downloadKeys.Details, downloadKeys.FocusList):
-			m.showDetails = false
-			m.clearCover()
-			m.resizeToWindow()
-		case key.Matches(keyMsg, downloadKeys.Quit):
-			return m.quitOrCancel("quit_shortcut")
-		case key.Matches(keyMsg, downloadKeys.Refresh) && !m.isDownloading:
-			cmd = m.refreshFiles()
-		default:
-			m.detailsPage, cmd = m.detailsPage.Update(msg)
-		}
-		return *m, cmd
-	}
 	if isKey && key.Matches(keyMsg, downloadKeys.Details) {
-		if m.hasDetails() {
-			m.showDetails = true
-			m.resizeDetails()
+		if m.showDetails || m.hasDetails() {
+			m.showDetails = !m.showDetails
 			m.detailsPage.GotoTop()
+			m.resizeToWindow()
 			cmd = m.syncCover()
 		}
 		return *m, cmd
+	}
+	if isKey && m.showDetails {
+		switch keyMsg.String() {
+		case "K":
+			m.detailsPage.PageUp()
+			return *m, nil
+		case "J":
+			m.detailsPage.PageDown()
+			return *m, nil
+		}
 	}
 	if isKey && key.Matches(keyMsg, downloadKeys.Help) {
 		m.help.ShowAll = true
@@ -768,9 +783,6 @@ func (m DownloadModel) render() string {
 	if m.help.ShowAll {
 		return m.renderHelpPage()
 	}
-	if m.showDetails {
-		return m.renderDetails()
-	}
 	width := m.trackList.Width()
 	header, bar := m.headerBlock(), renderActionBar(m)
 	if m.windowHeight > 0 && (width < 30 || m.fixedDownloadHeight(header, bar) >= m.windowHeight) {
@@ -783,7 +795,13 @@ func (m DownloadModel) render() string {
 		}
 		return lipgloss.NewStyle().MaxWidth(width).MaxHeight(m.windowHeight).Render(hint)
 	}
-	view := header + "\n" + m.renderTrackList()
+	body := m.renderTrackList()
+	if m.showDetails && m.detailsBesideList() {
+		body = lipgloss.JoinHorizontal(lipgloss.Top, body, " ", m.renderDetails())
+	} else if m.detailsRows > 0 {
+		body += "\n" + m.renderDetails()
+	}
+	view := header + "\n" + body
 	if m.showProgress() {
 		view += "\n" + m.renderProgress()
 	}
@@ -800,11 +818,19 @@ func (m *DownloadModel) resizeToWindow() {
 	}
 	width := max(1, m.windowWidth-m.trackListStyle().GetHorizontalFrameSize())
 	m.progress.SetWidth(width)
+	if m.showDetails && m.detailsBesideList() {
+		width -= m.detailsPanelWidth() + 1
+	}
 	m.trackList.SetWidth(width)
 	if m.isFiltering() {
 		refreshInputViewport(&m.trackList.FilterInput)
 	}
-	m.trackList.SetHeight(m.availableTrackListHeight())
+	height := m.availableTrackListHeight()
+	m.detailsRows = 0
+	if m.showDetails && !m.detailsBesideList() {
+		m.detailsRows = min(height-1, (height+1)/2)
+	}
+	m.trackList.SetHeight(height - m.detailsRows)
 	m.resizeHelp()
 	m.resizeDetails()
 }
@@ -888,7 +914,7 @@ func (m DownloadModel) trackListStyle() lipgloss.Style {
 		return lipgloss.NewStyle()
 	}
 	borderColor := m.theme.divider.GetForeground()
-	if m.focusedView == viewList && !m.showDetails {
+	if m.focusedView == viewList {
 		borderColor = m.theme.accent.GetForeground()
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(borderColor).Padding(0, 1)
@@ -1476,7 +1502,10 @@ func (m DownloadModel) controlEnabled(control focusable) bool {
 }
 
 func renderActionBar(m DownloadModel) string {
-	width := m.trackList.Width() + m.trackListStyle().GetHorizontalFrameSize()
+	width := m.windowWidth
+	if width <= 0 {
+		width = m.trackList.Width() + m.trackListStyle().GetHorizontalFrameSize()
+	}
 	if m.isFiltering() {
 		return m.renderDownloadHelp(width)
 	}

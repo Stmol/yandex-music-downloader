@@ -139,7 +139,9 @@ Status | Meaning
 
 In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
 
-Press `i` to see the title, artist, status, saved or existing file path, and any download error. When available, the panel also shows the album, year, genre, disc and track number. The number in the heading matches the row in the filtered list. Details appear beside the list in wide windows and replace it in smaller ones. Use `↑` / `↓` or `k` / `j` to move between matching tracks across pages. Scroll long details with `Page Up` / `Page Down`. Press `i` again or `Esc` to close details. The current track stays selected and focus returns to the list or control you were using. Downloads continue while you read.
+Press `i` to see the title, artist, status, saved or existing file path, and any download error. When available, the panel also shows the album, year, genre, disc and track number. The number in the heading matches the row in the filtered list.
+
+Details follow the selected track beside the list in wide windows or below it in smaller ones. The queue keeps focus. You can still change pages with `Page Up` / `Page Down`, mark tracks with `Space` and start a download with `D`. Scroll the details with uppercase `K` / `J` and press `i` again to hide them.
 
 In a wide color terminal with enough space, opening details fetches a small track or album cover from the Yandex artwork CDN without sending your OAuth token. The preview stays in memory. If artwork is unavailable, the panel shows text only. `--skip-cover` also disables previews.
 
@@ -178,6 +180,8 @@ Key | Action
 --- | ---
 `↑` / `↓` or `k` / `j` | Move between tracks
 `←` / `→` or `Page Up` / `Page Down` | Change pages. `f` also advances
+`i` | Show or hide track details
+`K` / `J` | Scroll details up or down
 `/` → `Enter` → `Esc` | Type, apply and clear a title, version or artist filter
 `o` | Toggle title (default) and source order. The bottom hints show the current order
 `t` | Show or hide duplicates

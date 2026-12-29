@@ -33,7 +33,7 @@ func TestDetailsHintWithNoMatches(t *testing.T) {
 	require.Equal(t, 16, lipgloss.Height(m.render()))
 	m, _ = m.Update(keyText("i"))
 	require.Contains(t, ansi.Strip(m.render()), "Skipped albums")
-	m, _ = m.Update(keyCode(tea.KeyEsc))
+	m, _ = m.Update(keyText("i"))
 	m.SetSkippedAlbums(nil)
 	require.NotContains(t, ansi.Strip(m.render()), "i details")
 	require.Equal(t, 16, lipgloss.Height(m.render()))
@@ -67,7 +67,7 @@ func TestDetailsWrapKeycapAndNavigate(t *testing.T) {
 			if width >= 105 {
 				lines := strings.Split(view, "\n")
 				require.True(t, strings.HasSuffix(lines[2], "╮"), view)
-				require.True(t, strings.HasSuffix(lines[len(lines)-2], "╯"), view)
+				require.True(t, strings.HasSuffix(lines[len(lines)-3], "╯"), view)
 			}
 
 			m, _ = m.Update(keyCode(tea.KeyRight))
@@ -80,7 +80,7 @@ func TestDetailsWrapKeycapAndNavigate(t *testing.T) {
 			want := "Title: BravoStatus: ReadyAlbum: " + strings.Repeat("1️⃣  ", 200) + "End"
 			require.Equal(t, want, strings.ReplaceAll(ansi.Strip(content), "\n", ""))
 			require.True(t, strings.HasSuffix(content, "\nEnd"))
-			m, _ = m.Update(keyCode(tea.KeyPgDown))
+			m, _ = m.Update(keyText("J"))
 			require.False(t, m.detailsPage.AtTop())
 		})
 	}
@@ -105,40 +105,34 @@ func TestDetailsNavigateFilteredPages(t *testing.T) {
 		m, _ = m.Update(keyCode(tea.KeyEnter))
 		m, _ = m.Update(keyCode(tea.KeySpace))
 		marked := m.trackList.SelectedItem().(TrackListItem).uid
-		for _, focus := range []focusable{viewList, viewFormatMP3} {
-			require.Contains(t, ansi.Strip(m.render()), "i details")
-			m, _ = m.Update(keyText("i"))
-			pageSize := m.trackList.Paginator.PerPage
-			require.Less(t, pageSize, len(m.trackList.VisibleItems()))
-			for range pageSize - 1 {
-				m, _ = m.Update(keyText("j"))
-			}
-			m, _ = m.Update(keyCode(tea.KeyPgDown))
-			require.False(t, m.detailsPage.AtTop())
-			m, _ = m.Update(keyCode(tea.KeyPgUp))
+		m, _ = m.Update(keyText("i"))
+		pageSize := m.trackList.Paginator.PerPage
+		require.Less(t, pageSize, len(m.trackList.VisibleItems()))
+		m, _ = m.Update(keyText("J"))
+		require.False(t, m.detailsPage.AtTop())
+		m, _ = m.Update(keyText("K"))
+		require.True(t, m.detailsPage.AtTop())
+		for _, step := range []struct {
+			key   tea.KeyPressMsg
+			index int
+		}{{keyCode(tea.KeyPgDown), pageSize}, {keyCode(tea.KeyPgUp), 0}, {keyText("j"), 1}, {keyText("k"), 0}} {
+			m, _ = m.Update(keyText("J"))
+			m, _ = m.Update(step.key)
+			require.Equal(t, step.index, m.trackList.Index())
 			require.True(t, m.detailsPage.AtTop())
-			m, _ = m.Update(keyCode(tea.KeyPgDown))
-			for _, step := range []struct {
-				key  tea.KeyPressMsg
-				page int
-			}{{keyCode(tea.KeyDown), 1}, {keyText("k"), 0}, {keyText("j"), 1}, {keyCode(tea.KeyUp), 0}} {
-				m, _ = m.Update(step.key)
-				require.Equal(t, step.page, m.trackList.Paginator.Page)
-				require.True(t, m.detailsPage.AtTop())
-				title := fmt.Sprintf("Song %02d live", 2*(pageSize-1+step.page))
-				require.Contains(t, ansi.Strip(m.render()), "Title: "+title)
-				require.Contains(t, m.selectedTrackInfo, title)
-			}
-			uid := m.trackList.SelectedItem().(TrackListItem).uid
-			m, _ = m.Update(keyText("i"))
-			require.False(t, m.showDetails)
-			require.Equal(t, focus, m.focusedView)
-			require.Equal(t, uid, m.trackList.SelectedItem().(TrackListItem).uid)
-			require.True(t, m.marked[marked])
-			require.Equal(t, "live", m.trackList.FilterValue())
-			m.trackList.Select(0)
-			m, _ = m.Update(keyCode(tea.KeyTab))
+			title := fmt.Sprintf("Song %02d live", 2*step.index)
+			require.Contains(t, ansi.Strip(m.render()), "Title: "+title)
+			require.Contains(t, m.selectedTrackInfo, title)
 		}
+		m, _ = m.Update(keyCode(tea.KeyTab))
+		m, _ = m.Update(keyCode(tea.KeyRight))
+		require.Equal(t, viewFormatFLAC, m.focusedView)
+		m, _ = m.Update(keyText("i"))
+		require.False(t, m.showDetails)
+		require.Equal(t, viewFormatFLAC, m.focusedView)
+		require.Equal(t, marked, m.trackList.SelectedItem().(TrackListItem).uid)
+		require.True(t, m.marked[marked])
+		require.Equal(t, "live", m.trackList.FilterValue())
 	}
 }
 
@@ -176,30 +170,32 @@ func TestDetailsScrollAndReturnToFilteredControl(t *testing.T) {
 		require.True(t, utf8.ValidString(view))
 		require.LessOrEqual(t, lipgloss.Height(view), sz.Height)
 		require.LessOrEqual(t, lipgloss.Width(view), sz.Width)
-		require.Contains(t, view, "PgUp/PgDn")
-		require.Contains(t, view, "i/esc")
 		plain := ansi.Strip(view)
+		require.Contains(t, plain, "i details")
+		require.Contains(t, plain, "Download selected")
 		require.Contains(t, plain, "Title: Имя 22")
-		require.Contains(t, plain, "Artist: Артист")
-		require.Contains(t, view, "Ошибка")
-		require.Equal(t, sz.Width == 120, strings.Contains(plain, ">   23."))
+		require.Contains(t, plain, ">   23.")
+		if sz.Height >= 20 {
+			require.Contains(t, plain, "Artist: Артист")
+			require.Contains(t, view, "Ошибка")
+		}
 	}
 	var seen strings.Builder
-	for range 10 {
+	for range m.detailsPage.TotalLineCount() {
 		view := m.render()
 		require.NotContains(t, view, "SECRET")
 		require.NotContains(t, view, "\x1b]")
 		require.NotContains(t, view, "incomplete.mp3")
-		seen.WriteString(ansi.Strip(view))
+		seen.WriteString(ansi.Strip(m.detailsPage.View()))
 		if m.detailsPage.AtBottom() {
 			break
 		}
-		m, _ = m.Update(keyCode(tea.KeyPgDown))
+		m, _ = m.Update(keyText("J"))
 	}
 	require.Equal(t, 240, strings.Count(seen.String(), "е́👩‍💻"))
 	require.Contains(t, seen.String(), "Конец")
 	require.Contains(t, seen.String(), "Последний")
-	m, _ = m.Update(keyCode(tea.KeyEsc))
+	m, _ = m.Update(keyText("i"))
 	require.Equal(t, viewFormatMP3, m.focusedView)
 	require.Equal(t, "Имя", m.trackList.FilterValue())
 	require.True(t, m.bySource)
@@ -293,7 +289,7 @@ func TestDetailsStyleOnlyFieldLabels(t *testing.T) {
 	row := m.tracksProgress[0]
 	row.status, row.filename = TrackStatusDownloaded, "song.mp3"
 	m.errorMsg = "Error\nArtist: diagnostic"
-	m.Resize(80, 24)
+	m.Resize(80, 36)
 	m, _ = m.Update(keyText("i"))
 	for _, palette := range []*theme{darkTheme, lightTheme} {
 		m.setTheme(palette)
@@ -312,12 +308,12 @@ func TestDetailsStyleOnlyFieldLabels(t *testing.T) {
 func TestDetailsPanelLayoutAndMetadata(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.AddTracks([]model.Track{
-		{ID: "1", Title: "First", MetaData: model.MetaData{Year: 2001}},
 		{ID: "2", Title: "Second", Artists: []model.Artist{{Name: "Artist"}},
 			Albums: []model.Album{{
 				Title: "Album name", Genre: "Rock\nAuthorization: SECRET", Year: 2024,
 				TrackPosition: model.TrackPosition{Volume: 2, Index: 7},
 			}}},
+		{ID: "1", Title: "First", MetaData: model.MetaData{Year: 2001}},
 	})
 	m.Resize(105, 12)
 	m, _ = m.Update(keyText("i"))
@@ -343,8 +339,8 @@ func TestDetailsPanelLayoutAndMetadata(t *testing.T) {
 		require.Contains(t, lines[2], "╮ ╭")
 		require.Contains(t, lines[3], "│ Track details")
 		require.Contains(t, lines[4], ">   02. Second")
-		require.Contains(t, lines[sz.Height-2], "╯ ╰")
-		for _, line := range lines[2 : sz.Height-1] {
+		require.Contains(t, lines[sz.Height-3], "╯ ╰")
+		for _, line := range lines[2 : sz.Height-2] {
 			require.Equal(t, sz.Width, lipgloss.Width(line), line)
 		}
 	}
@@ -352,4 +348,31 @@ func TestDetailsPanelLayoutAndMetadata(t *testing.T) {
 	for _, field := range []string{"Album: Album name", "Year: 2024", "Genre: Rock", "Position: Disc 2 · Track 7"} {
 		require.Contains(t, view, field)
 	}
+	m, _ = m.Update(keyText("o"))
+	view = ansi.Strip(m.render())
+	require.Contains(t, view, "Track details · 01 / 2")
+	require.Contains(t, view, "Title: Second")
+	_, back := m.Update(keyText("b"))
+	require.NotNil(t, back)
+	require.IsType(t, BackToURLMsg{}, back())
+}
+
+func TestDetailsKeepQueueActions(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	addReadyTracks(&m, 4)
+	m.Resize(80, 24)
+	m, _ = m.Update(keyText("i"))
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	require.Len(t, m.marked, 1)
+	require.Contains(t, ansi.Strip(m.render()), "Download selected")
+	m, _ = m.Update(keyText("2"))
+	require.Equal(t, "flac", strings.ToLower(string(m.downloadOptions.AudioFormat)))
+	m, _ = m.Update(keyText("D"))
+	require.True(t, m.isDownloading)
+	defer m.cancelSession()
+	require.Len(t, m.sessionSelection, 1)
+	require.Contains(t, ansi.Strip(m.render()), "Status: Queued")
+	m, _ = m.Update(keyText("q"))
+	require.True(t, m.shutdownRequested)
 }

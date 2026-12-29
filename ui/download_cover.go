@@ -127,7 +127,7 @@ func (m *DownloadModel) syncCover() tea.Cmd {
 
 func (m DownloadModel) coverImages() []tea.Image {
 	h := m.coverHeight()
-	if m.cover.image == nil || h == 0 {
+	if m.help.ShowAll || m.cover.image == nil || h == 0 {
 		return nil
 	}
 	return []tea.Image{{
