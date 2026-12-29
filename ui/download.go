@@ -615,7 +615,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 				}
 			}
 			m.refreshQueueCounts()
-			m.updateTrackList()
+			m.updateTrackStatus(msg.progress)
 			m.resizeDetails()
 		}
 		cmd = nextDownloadSessionEvent(m.sessionEvents)
@@ -731,6 +731,9 @@ func (m *DownloadModel) resizeToWindow() {
 	width := max(1, m.windowWidth-m.trackListStyle().GetHorizontalFrameSize())
 	m.progress.SetWidth(width)
 	m.trackList.SetWidth(width)
+	if m.isFiltering() {
+		refreshInputViewport(&m.trackList.FilterInput)
+	}
 	m.trackList.SetHeight(m.availableTrackListHeight())
 	m.resizeHelp()
 	m.resizeDetails()
@@ -761,25 +764,26 @@ func (m DownloadModel) headerBlock() string {
 	if m.isFiltering() {
 		return header + "\n" + capLinesToWidth(m.trackList.FilterInput.View(), width)
 	}
-	info := m.selectedTrackInfo
+	info, style := m.selectedTrackInfo, lipgloss.NewStyle()
 	if m.trackList.IsFiltered() && m.trackList.SelectedItem() == nil {
-		info = m.theme.muted.Render("Filter applied")
+		info, style = "Filter applied", m.theme.muted
 	}
 	if m.errorMsg != "" {
-		info = m.theme.failure.Render(strings.Join(strings.Fields(queueDiagnostic(m.errorMsg)), " "))
+		info, style = strings.Join(strings.Fields(queueDiagnostic(m.errorMsg)), " "), m.theme.failure
 	}
 	if m.errorsHiddenHint {
-		info = m.theme.muted.Render("Errors hidden · Esc to clear")
+		info, style = "Errors hidden · Esc to clear", m.theme.muted
 	}
 	if info == "" {
-		info = m.theme.muted.Render("Select a track to inspect its details")
+		info, style = "Select a track to inspect its details", m.theme.muted
 	}
 	page := ""
 	if p := m.trackList.Paginator; p.TotalPages > 1 {
 		page = m.theme.muted.Render(fmt.Sprintf("  %d/%d", p.Page+1, p.TotalPages))
 	}
 	space := max(1, width-lipgloss.Width(page))
-	return header + "\n" + lipgloss.NewStyle().Width(space).Render(ansi.Truncate(info, space, "…")) + page
+	info = style.Render(truncatePlainText(info, space, "…"))
+	return header + "\n" + lipgloss.NewStyle().Width(space).Render(info) + page
 }
 
 // SetSkippedAlbums shows a warning for albums that could not be loaded,
@@ -970,7 +974,9 @@ func (m *DownloadModel) applyProgress(progress TrackProgress) bool {
 	}
 	for _, current := range m.tracksProgress {
 		if current.uid == progress.uid {
-			*current = progress
+			// A progress event never changes the metadata used by the filter.
+			current.status, current.format = progress.status, progress.format
+			current.filename, current.errMsg = progress.filename, progress.errMsg
 			return true
 		}
 	}
@@ -1029,8 +1035,7 @@ func (m *DownloadModel) updateTrackList() {
 			uid:               tp.uid,
 			marked:            m.marked[tp.uid],
 			track:             tp.track,
-			status:            status,
-			format:            tp.format,
+			trackListStatus:   &trackListStatus{status: status, format: tp.format},
 			trackNumberDigits: trackNumberDigits,
 		})
 	}
@@ -1042,11 +1047,6 @@ func (m *DownloadModel) updateTrackList() {
 		m.trackList.SetHeight(m.trackList.Height())
 	}
 	visible := m.trackList.VisibleItems()
-	if m.errorsHiddenHint {
-		m.errorsHiddenHint = m.errorCount > 0 && !slices.ContainsFunc(visible, func(row list.Item) bool {
-			return row.(TrackListItem).status == TrackStatusError
-		})
-	}
 	if hadSelection {
 		for i, row := range visible {
 			if row.(TrackListItem).uid == selected.uid {
@@ -1056,6 +1056,30 @@ func (m *DownloadModel) updateTrackList() {
 		}
 	}
 	m.trackList.Select(max(0, min(index, len(visible)-1)))
+	m.syncQueueHeader()
+}
+
+func (m *DownloadModel) updateTrackStatus(progress TrackProgress) {
+	for _, row := range m.trackList.Items() {
+		item := row.(TrackListItem)
+		if item.uid != progress.uid {
+			continue
+		}
+		if item.status == TrackStatusQueued {
+			m.queuedCount--
+		}
+		item.status, item.format = progress.status, progress.format
+		break
+	}
+	m.syncQueueHeader()
+}
+
+func (m *DownloadModel) syncQueueHeader() {
+	if m.errorsHiddenHint {
+		m.errorsHiddenHint = m.errorCount > 0 && !slices.ContainsFunc(m.trackList.VisibleItems(), func(row list.Item) bool {
+			return row.(TrackListItem).status == TrackStatusError
+		})
+	}
 	m.syncSelectedTrackInfo()
 }
 

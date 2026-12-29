@@ -54,9 +54,15 @@ type TrackListItem struct {
 	uid               string
 	marked            bool
 	track             *model.Track
-	status            TrackStatus
-	format            string
 	trackNumberDigits int
+	*trackListStatus
+}
+
+// Filter commands copy items and read only immutable track metadata.
+// The UI owns the status shared by the full and filtered views of a row.
+type trackListStatus struct {
+	status TrackStatus
+	format string
 }
 
 func (t TrackListItem) FilterValue() string {
@@ -210,16 +216,40 @@ func trackColumn(text string, width int, matches []int, style lipgloss.Style) st
 	if width <= 1 {
 		return strings.Repeat(" ", width)
 	}
-	if len(matches) == 0 {
-		text = ansi.Truncate(text, width-1, "…")
-		return style.Render(text + strings.Repeat(" ", width-lipgloss.Width(text)))
+	limit := width - 1
+	tail := "…"
+	var indices []int
+	if len(matches) > 0 {
+		text, indices, tail = trackMatchWindow(text, limit, matches)
 	}
-	text = highlightTrackMatch(text, width-1, matches, style)
-	text = ansi.Truncate(text, width-1, "…")
-	return text + style.Render(strings.Repeat(" ", width-lipgloss.Width(text)))
+	text = truncatePlainText(text, limit, tail)
+	padding := strings.Repeat(" ", max(0, width-lipgloss.Width(text)))
+	if len(indices) == 0 {
+		return style.Render(text + padding)
+	}
+	return lipgloss.StyleRunes(text, indices, style.Bold(true).Underline(true), style) + style.Render(padding)
 }
 
-func highlightTrackMatch(text string, width int, matches []int, style lipgloss.Style) string {
+// Truncate before styling. ansi.Truncate counts ASCII bases separately
+// from their combining marks in keycap emoji.
+func truncatePlainText(text string, limit int, tail string) string {
+	if lipgloss.Width(text) <= limit {
+		return text
+	}
+	remaining := limit - lipgloss.Width(tail)
+	end := 0
+	for end < len(text) {
+		cluster, size := ansi.FirstGraphemeCluster(text[end:], ansi.GraphemeWidth)
+		if size > remaining {
+			break
+		}
+		remaining -= size
+		end += len(cluster)
+	}
+	return text[:end] + tail
+}
+
+func trackMatchWindow(text string, width int, matches []int) (string, []int, string) {
 	// Keep graphemes intact when a match hits part of a joined emoji.
 	var indices []int
 	pos, cells, first, last := 0, 0, 0, 0
@@ -240,23 +270,26 @@ func highlightTrackMatch(text string, width int, matches []int, style lipgloss.S
 		}
 		rest, pos, cells = rest[len(cluster):], end, cells+size
 	}
-	styled := lipgloss.StyleRunes(text, indices, style.Bold(true).Underline(true), style)
 	if last < width || lipgloss.Width(text) <= width {
-		return styled
+		return text, indices, "…"
 	}
+	start, prefix, tail := last-width+2, "…", "…"
 	// In a narrow column the match takes priority over ellipses.
 	if last-first > width-2 {
-		return ansi.Truncate(ansi.TruncateLeft(styled, first, ""), width, "")
+		start, prefix, tail = first, "", ""
 	}
-	// Round the left cut up to a grapheme boundary. TruncateLeft rounds
-	// down inside a wide glyph, pushing the last match past the right edge.
-	cut := 0
-	for cut < last-width+2 {
+	// Round up to a grapheme boundary and rebase the matched rune indices.
+	offset := -utf8.RuneCountInString(prefix)
+	for cut := 0; cut < start; {
 		cluster, size := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
 		text = text[len(cluster):]
 		cut += size
+		offset += utf8.RuneCountInString(cluster)
 	}
-	return style.Render("…") + ansi.TruncateLeft(styled, cut, "")
+	for i := range indices {
+		indices[i] -= offset
+	}
+	return prefix + text, indices, tail
 }
 
 func (t TrackListItem) statusLabel() string {

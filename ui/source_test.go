@@ -132,15 +132,37 @@ func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
 	require.Equal(t, 1, root.(Model).downloadModel.tracksTotalCount)
 }
 
-func TestSourceFailureAllowsRetryWithoutEchoingURL(t *testing.T) {
-	m := NewSourceModel(nil)
-	m.urlInput.SetValue("music.yandex.ru/album/1")
-	m, _ = m.Update(keyCode(tea.KeyEnter))
-	m, _ = m.Update(URLHandleErrorMsg("GET https://example.org/?from=test"))
-	require.True(t, m.urlInput.Focused())
-	require.Contains(t, m.render(), "Failed to get info")
-	require.NotContains(t, m.render(), "from=test")
-	m, retry := m.Update(keyCode(tea.KeyEnter))
-	require.NotNil(t, retry)
-	require.Empty(t, m.errorMsg)
+func TestSourceFailureAllowsRetryWithSafeDiagnostic(t *testing.T) {
+	m := StartUi(nil)
+	m.tokenModel.currentToken = "CURRENT_TOKEN "
+	m.sourceModel.urlInput.SetValue("music.yandex.ru/album/1")
+	root, _ := m.Update(TokenOkMsg{})
+	root, _ = root.Update(keyCode(tea.KeyEnter))
+	for _, tt := range []struct{ input, want string }{
+		{"rejected CURRENT_TOKEN", "rejected [redacted]"},
+		{"Authorization: Basic HEADER_VALUE", "[redacted]"},
+		{"OAuth OTHER_VALUE", "[redacted]"},
+		{"Bearer OTHER_VALUE", "[redacted]"},
+		{"GET https://example.org/?sign=SIGNED", "Check the link and try again."},
+		{"HTTP 404: album missing", "HTTP 404: album missing"},
+		{"bad\nresponse\x1b[2J", `bad response\x1b[2J`},
+	} {
+		failed, _ := root.Update(URLHandleErrorMsg(tt.input))
+		field := failed.(Model).sourceModel
+		require.True(t, field.urlInput.Focused())
+		require.Equal(t, "Failed to get info: "+tt.want, field.errorMsg)
+		require.Contains(t, ansi.Strip(failed.View().Content), field.errorMsg)
+		next, retry := failed.Update(keyCode(tea.KeyEnter))
+		require.NotNil(t, retry)
+		require.Empty(t, next.(Model).sourceModel.errorMsg)
+		require.Contains(t, next.View().Content, "Loading...")
+	}
+}
+
+func TestSourceFailureWithWhitespaceOnlyToken(t *testing.T) {
+	m := StartUi(nil)
+	m.tokenModel.currentToken = "  "
+	root, _ := m.Update(TokenOkMsg{})
+	failed, _ := root.Update(URLHandleErrorMsg("album missing"))
+	require.Equal(t, "Failed to get info: album missing", failed.(Model).sourceModel.errorMsg)
 }
