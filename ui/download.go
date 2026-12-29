@@ -164,6 +164,12 @@ type downloadKeyMap struct {
 type DownloadEndMsg struct {
 	events <-chan DownloadSessionEvent
 }
+
+type queueFilterMsg struct {
+	generation uint64
+	matches    list.FilterMatchesMsg
+}
+
 type downloadSessionStartedMsg struct {
 	generation uint64
 	events     <-chan DownloadSessionEvent
@@ -209,6 +215,7 @@ type DownloadModel struct {
 	coverTransport http.RoundTripper
 
 	// Download progress channel and tracking.
+	filterGeneration  uint64
 	refreshGeneration uint64
 	sessionEvents     <-chan DownloadSessionEvent
 	sourceTracks      []*TrackProgress // Original occurrences, sharing row state with tracksProgress.
@@ -381,6 +388,50 @@ func (m *DownloadModel) applyTrackOrder() {
 	m.updateTrackList()
 }
 
+func (m *DownloadModel) updateList(msg tea.Msg) tea.Cmd {
+	editing := m.isFiltering()
+	var before string
+	if editing {
+		before = m.trackList.FilterValue()
+	}
+	next, cmd := m.trackList.Update(msg)
+	m.trackList = next
+	if !m.isFiltering() {
+		return cmd
+	}
+	if !editing {
+		m.filterGeneration++ // Ignore searches from a previous editing session.
+		return cmd
+	}
+	if cmd == nil || m.trackList.FilterValue() == before {
+		return cmd
+	}
+	// Bubbles' async search retains the input's rune slice. Give subsequent
+	// edits a separate buffer while preserving the cursor position.
+	input := &m.trackList.FilterInput
+	input.SetValue(input.Value())
+	m.filterGeneration++
+	return tagFilterMatches(cmd, m.filterGeneration)
+}
+
+// The list can batch its search with cursor commands.
+func tagFilterMatches(cmd tea.Cmd, generation uint64) tea.Cmd {
+	return func() tea.Msg {
+		msg := cmd()
+		switch result := msg.(type) {
+		case list.FilterMatchesMsg:
+			return queueFilterMsg{generation, result}
+		case tea.BatchMsg:
+			batch := make(tea.BatchMsg, len(result))
+			for i, child := range result {
+				batch[i] = tagFilterMatches(child, generation)
+			}
+			return batch
+		}
+		return msg
+	}
+}
+
 func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
@@ -392,6 +443,12 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			m.resizeDetails()
 		}
 		return *m, nil
+	}
+	if result, ok := msg.(queueFilterMsg); ok {
+		if result.generation != m.filterGeneration {
+			return *m, nil
+		}
+		msg = result.matches
 	}
 	// Filter commands capture old list items. Once applied, only use current rows.
 	if _, ok := msg.(list.FilterMatchesMsg); ok && !m.isFiltering() {
@@ -420,7 +477,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			m.trackList.FilterInput.Blur()
 			m.trackList.SetFilterText(query)
 		} else {
-			m.trackList, cmd = m.trackList.Update(msg)
+			cmd = m.updateList(msg)
 		}
 		m.syncSelectedTrackInfo()
 		if !m.isFiltering() {
@@ -526,11 +583,10 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	_, wasReady := m.selectedReadyTrack()
 	if m.focusedView == viewList {
 		previousIndex := m.trackList.Index()
-		m.trackList, cmd = m.trackList.Update(msg)
+		cmds = append(cmds, m.updateList(msg))
 		if previousIndex != m.trackList.Index() {
 			m.syncSelectedTrackInfo()
 		}
-		cmds = append(cmds, cmd)
 	}
 
 	switch msg := msg.(type) {
@@ -1040,6 +1096,7 @@ func (m *DownloadModel) toggleVisibleMarks() {
 }
 
 func (m *DownloadModel) updateTrackList() {
+	m.filterGeneration++
 	items := make([]list.Item, 0, len(m.tracksProgress))
 	m.queuedCount = 0
 	trackNumberDigits := trackNumberColumnDigits(len(m.tracksProgress))

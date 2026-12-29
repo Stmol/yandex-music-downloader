@@ -551,3 +551,53 @@ func TestDownloadControlsRespectHiddenSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestQueueFilterConcurrentEdit(t *testing.T) {
+	for name, edit := range map[string]tea.Msg{"type": keyText("x"), "paste": tea.PasteMsg{Content: "x"}} {
+		t.Run(name, func(t *testing.T) {
+			m := NewDownloadModel(nil)
+			m.Resize(80, 24)
+			m.AddTracks([]model.Track{
+				{ID: "1", Title: "abc", Available: true},
+				{ID: "2", Title: "abxc", Available: true},
+			})
+			var queries []string
+			m.trackList.Filter = func(query string, targets []string) []list.Rank {
+				queries = append(queries, query)
+				return filterTracks(query, targets)
+			}
+			// Bubbles batches a cursor command followed by the search.
+			search := func(cmd tea.Cmd) tea.Cmd {
+				t.Helper()
+				batch := cmd().(tea.BatchMsg)
+				require.Len(t, batch, 2)
+				return batch[1]
+			}
+			m, _ = m.Update(keyText("/"))
+			m, cmd := m.Update(keyText("abc"))
+			first := search(cmd)
+			m, _ = m.Update(keyCode(tea.KeyLeft))
+			require.Empty(t, queries)
+
+			done := make(chan tea.Msg, 1)
+			go func() { done <- first() }()
+			m, cmd = m.Update(edit)
+			late := <-done
+			require.Equal(t, []string{"abc"}, queries)
+			require.Equal(t, "abxc", m.trackList.FilterValue())
+			require.Equal(t, 3, m.trackList.FilterInput.Position())
+
+			current := search(cmd)()
+			m, _ = m.Update(current)
+			require.Equal(t, []string{"abc", "abxc"}, queries)
+			m, _ = m.Update(late)
+			require.Len(t, m.trackList.VisibleItems(), 1)
+			require.Equal(t, "abxc", m.trackList.SelectedItem().FilterValue())
+
+			m, _ = m.Update(keyCode(tea.KeyEsc))
+			m, _ = m.Update(keyText("/"))
+			m, _ = m.Update(current)
+			require.Len(t, m.trackList.VisibleItems(), 2)
+		})
+	}
+}
