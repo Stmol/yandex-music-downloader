@@ -2,39 +2,78 @@
 
 ## Runtime flow
 
-`cmd/yamdl` delegates process arguments and standard streams to
-`internal/cli`. The CLI selects the terminal UI or a non-interactive command.
-The UI and batch command share source resolution and download infrastructure,
-while `ya` owns Yandex Music API access, audio publication, metadata, and
-models.
+`cmd/yamdl` passes arguments and standard streams to `internal/cli.Run` and
+exits with its return code. The CLI handles `--version` directly. For
+`config`, `download`, and the default terminal UI, `internal/config` validates
+settings and resolves each value from flags, environment, config file, or
+defaults, in that order. `yamdl config` prints the values and their origins.
+
+The CLI builds a `ya.Client` for both download paths. They share source
+resolution, the track concurrency limit, and the same audio download method.
+Each path schedules its own work.
 
 ```text
-cmd/yamdl
-    -> internal/cli
-       -> internal/config    settings from defaults, config file, env, flags
-       -> ui                 terminal interaction
-       -> internal/batch     concurrent download sessions
-          -> source          URL and source resolution
-          -> ya              API, audio, metadata, models
-          -> utils            HTTP, filesystem, token, logging helpers
+runDownload
+    -> source.Resolve per URL
+    -> batch.Run -> ya.Client.DownloadTrackWithOptions
+    <- batch.Event -> CLI text or JSON Lines
+
+runTUI
+    -> ui.SourceModel -> source.Parse -> source.ResolveRef
+    -> ui.DownloadModel -> ui.DownloadSession -> ya.Client.DownloadTrackWithOptions
+    <- ui.DownloadSessionEvent -> ui.DownloadModel.Update
 ```
+
+## Batch downloads
+
+`internal/cli` collects repeated `--link` values or reads one `--file`. It
+validates file entries locally and keeps their original line numbers for
+diagnostics. Preflight checks the account once, then resolves URLs in input
+order. A failed or empty source stops the command before any track starts.
+An artist source can still return tracks alongside warnings for skipped albums.
+
+The CLI concatenates the tracks and checks the output directory before
+starting one batch. `internal/batch` detects duplicate IDs and filename
+collisions across sources, limits concurrent workers, and sends events with
+a one-based position in the combined list. The CLI handles signals. During a
+batch, the first interruption stops scheduling and the second cancels active
+requests. During preflight, the first interruption cancels the request.
+
+### JSON Lines
+
+`internal/cli` owns the [JSON Lines contract](../README.md#json-lines).
+With `--json`, it writes a `source` event per input URL before starting workers
+and records the last track index of each source. It uses those boundaries to
+map each `batch.Event.Index` to a `source_index`, even when URLs repeat or
+workers finish out of order.
+
+The CLI emits only selected fields from each track event. It clears unsafe
+IDs, maps skip reasons to public values, and keeps diagnostics on stderr.
+After the event channel closes, it combines final track counts with skipped
+album counts from preflight and the interruption flag in one `done` event.
+
+## Terminal UI
+
+`ui.DownloadModel` owns the queue. Each row has a stable ID so marks and
+progress stay attached to the same track across filters, pages, and changes
+between title and source order. Starting a run copies all rows, marked rows,
+or failed rows in the chosen order. Retries preserve existing marks.
+
+`ui.DownloadSession` announces starts in queue order and sends worker results
+back to the model. Changing the display order leaves the active run intact.
+While idle, the model can check saved paths locally. It ignores stale results
+and returns rows with missing files to `Ready`.
 
 ## Boundaries
 
-- `internal/cli` owns user-facing flags, streams, and exit codes.
-- `internal/config` owns the settings shared by the TUI and `download`: their
-  names in each source, precedence (flag over environment over config file over
-  default), validation, and the effective values shown by `yamdl config`.
-- `source` converts supported URLs into source requests; it does not download
-  bytes or write files.
-- `internal/batch` owns scheduling, interruption stages, and session events.
-- `ya` owns provider payload compatibility and format-specific artifact rules.
-- `utils` contains reusable low-level helpers and must not become a second CLI
-  layer.
-
-Playlist export, when present, is a separate CLI command and must not be folded
-into the download pipeline. Provider-neutral refactoring is outside the scope
-of routine maintenance.
+- `internal/cli` owns flags, streams, and exit codes. Keep any future playlist
+  export command separate from the download pipeline.
+- `source` parses URLs and resolves tracks, albums, artists, playlists, and
+  charts through its client interface. It leaves audio files to `ya`.
+- `ya` owns provider payloads, audio downloads, metadata, and file publication.
+  Provider-neutral refactoring requires a separate design decision.
+- `utils` supplies HTTP, filesystem, token, and logging helpers. Keep command
+  behavior in `internal/cli`.
 
 ## Artifact safety
 
