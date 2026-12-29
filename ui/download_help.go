@@ -14,6 +14,10 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 	if m.isFiltering() {
 		return m.help.ShortHelpView([]key.Binding{keys.AcceptWhileFiltering, keys.CancelWhileFiltering})
 	}
+	if width < 55 {
+		// Keep both control hints together even at 36 columns.
+		m.help.ShortSeparator = " "
+	}
 	// The action row already shows q, format, download and back.
 	more, tab, order := downloadKeys.Help, downloadKeys.Next, downloadKeys.Order
 	more.SetHelp("?", "help")
@@ -24,6 +28,9 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 		order.SetHelp("o", "By source")
 	}
 	hints := []key.Binding{more, order}
+	if m.hasDetails() {
+		hints = append(hints, downloadKeys.Details)
+	}
 	if !m.isDownloading && m.errorCount > 0 {
 		retry := downloadKeys.RetryFailed
 		retry.SetHelp("r", fmt.Sprintf("retry failed (%d)", m.errorCount))
@@ -133,7 +140,10 @@ func (m DownloadModel) helpContent() string {
 	group("Tracks")
 	command("↑/↓ or k/j", "move between tracks")
 	command("←/→ or PgUp/PgDn", "change pages")
-	command("i", "track details (↑↓ scroll, Esc close)")
+	command("i", "open or close track details")
+	command("↑↓ or k/j", "change track in details")
+	command("PgUp/PgDn", "scroll details")
+	command("Esc", "close details")
 	nextError := downloadKeys.NextError.Help()
 	command(nextError.Key, nextError.Desc)
 	command("Home/End", "first/last track")

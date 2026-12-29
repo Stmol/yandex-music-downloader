@@ -39,6 +39,10 @@ func (row TrackProgress) hasResultFile() bool {
 	return row.filename != "" && (row.status == TrackStatusDownloaded || row.status == TrackStatusAlreadyExists)
 }
 
+func (m DownloadModel) hasDetails() bool {
+	return m.trackList.SelectedItem() != nil || m.skippedAlbumsMsg != "" || m.errorMsg != ""
+}
+
 func (m DownloadModel) detailContent() string {
 	var lines []string
 	if item, ok := m.trackList.SelectedItem().(TrackListItem); ok && item.track != nil {
@@ -111,7 +115,14 @@ func (m DownloadModel) renderDetails() string {
 	if m.showProgress() {
 		view += "\n" + m.renderProgress()
 	}
-	footer := "↑↓ scroll  esc close  q " + strings.ToLower(quitControlLabel(m))
+	quit := "q " + strings.ToLower(quitControlLabel(m))
+	footer := "↑↓ or k/j tracks  PgUp/PgDn scroll  i/esc close  " + quit
+	if lipgloss.Width(footer) > m.windowWidth {
+		footer = "↑↓ track PgUp/PgDn i/esc " + quit
+	}
+	if lipgloss.Width(footer) > m.windowWidth {
+		footer = "↑↓ PgUp/PgDn i/esc " + quit
+	}
 	if m.windowHeight > 0 && m.windowHeight <= lipgloss.Height(view) {
 		return ansi.Truncate(footer, m.detailsPage.Width(), "")
 	}

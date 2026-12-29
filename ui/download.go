@@ -429,7 +429,15 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	}
 	if isKey && m.showDetails {
 		switch {
-		case key.Matches(keyMsg, downloadKeys.FocusList):
+		case key.Matches(keyMsg, downloadKeys.Up, downloadKeys.Down):
+			previous := m.trackList.Index()
+			m.trackList, cmd = m.trackList.Update(msg)
+			if m.trackList.Index() != previous {
+				m.syncSelectedTrackInfo()
+				m.detailsPage.GotoTop()
+				m.resizeDetails()
+			}
+		case key.Matches(keyMsg, downloadKeys.Details, downloadKeys.FocusList):
 			m.showDetails = false
 			m.resizeToWindow()
 		case key.Matches(keyMsg, downloadKeys.Quit):
@@ -442,7 +450,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		return *m, cmd
 	}
 	if isKey && key.Matches(keyMsg, downloadKeys.Details) {
-		if m.trackList.SelectedItem() != nil || m.skippedAlbumsMsg != "" || m.errorMsg != "" {
+		if m.hasDetails() {
 			m.showDetails = true
 			m.resizeDetails()
 			m.detailsPage.GotoTop()
@@ -916,6 +924,7 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 	if err := utils.EnsureOutputDir(targetDir); err != nil {
 		downloadLogger(m.client).Error("failed to prepare output directory", "error", err, "path", targetDir)
 		m.errorMsg = fmt.Sprintf("Directory error: %v", err)
+		m.resizeToWindow()
 		return nil
 	}
 
