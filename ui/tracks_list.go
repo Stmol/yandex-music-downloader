@@ -191,10 +191,11 @@ func (t trackDelegate) Render(w io.Writer, m list.Model, index int, listItem lis
 	trackNumberRendered := trackNumberStyleToUse.Render(cursor + mark + trackNumber)
 	textWidth := max(0, m.Width()-lipgloss.Width(trackNumberRendered)-trackStatusColumnWidth)
 
-	// Leave room for both columns and a gap before the status.
+	// Keep the artist next to the title. On wide rows cap long titles
+	// so the artist still has room before the status.
 	titleWidth := min(textWidth, lipgloss.Width(title)+1)
 	if textWidth >= 64 {
-		titleWidth = textWidth * 3 / 5
+		titleWidth = min(titleWidth, textWidth*3/5)
 	}
 	titleMatches := m.MatchesForItem(index)
 	artist, artistMatches := item.matchedArtist(titleMatches)
