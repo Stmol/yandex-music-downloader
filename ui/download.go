@@ -731,6 +731,9 @@ func (m *DownloadModel) resizeToWindow() {
 	width := max(1, m.windowWidth-m.trackListStyle().GetHorizontalFrameSize())
 	m.progress.SetWidth(width)
 	m.trackList.SetWidth(width)
+	if m.isFiltering() {
+		refreshInputViewport(&m.trackList.FilterInput)
+	}
 	m.trackList.SetHeight(m.availableTrackListHeight())
 	m.resizeHelp()
 	m.resizeDetails()

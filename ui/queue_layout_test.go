@@ -101,3 +101,31 @@ func TestTinyQueueKeepsExitAndHelp(t *testing.T) {
 	require.LessOrEqual(t, lipgloss.Width(view), 20)
 	require.LessOrEqual(t, lipgloss.Height(view), 4)
 }
+
+func TestQueueFilterCursorSurvivesResize(t *testing.T) {
+	const query = "0123456789abcdefghijklmnopqrstuvwxyzZZZZZZZ"
+	for _, pos := range []int{len(query), strings.Index(query, "v")} {
+		m := NewDownloadModel(nil)
+		addReadyTracks(&m, 1)
+		m.Resize(120, 12)
+		m, _ = m.Update(keyText("/"))
+		m, _ = m.Update(keyText(query))
+		m.trackList.FilterInput.SetCursor(pos)
+		cell := string((query + " ")[pos])
+		cursor := lipgloss.NewStyle().Foreground(m.theme.input.Cursor.Color).Reverse(true).Render(cell)
+		for _, width := range []int{36, 120} {
+			m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
+			input := m.trackList.FilterInput
+			require.True(t, input.Focused())
+			require.Equal(t, query, input.Value())
+			require.Equal(t, pos, input.Position())
+			header := m.headerBlock()
+			require.Contains(t, header, cursor)
+			if width == 120 {
+				require.Contains(t, ansi.Strip(header), query)
+			} else if pos == len(query) {
+				require.Contains(t, ansi.Strip(header), "ZZZZZZZ")
+			}
+		}
+	}
+}

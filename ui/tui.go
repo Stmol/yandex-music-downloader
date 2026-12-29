@@ -196,9 +196,13 @@ func (m *Model) resizeToWindow() {
 }
 
 func resizeInput(field *textinput.Model, width int) {
-	// Bubbles appends a cursor cell and only recomputes the viewport on cursor movement.
-	pos := field.Position()
 	field.SetWidth(max(minInputWidth, width-ansi.StringWidth(field.Prompt)-1))
+	refreshInputViewport(field)
+}
+
+func refreshInputViewport(field *textinput.Model) {
+	// Bubbles only recomputes the viewport when the cursor crosses an edge.
+	pos := field.Position()
 	field.CursorEnd()
 	field.SetCursor(pos)
 }
