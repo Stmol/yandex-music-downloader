@@ -203,6 +203,7 @@ For alternative ways to get a token, see the [yandex-music API documentation](ht
 -   Upon valid URL input, the next screen displays a track listing with status indicators
 -   In the track list, press `<Space>` to mark or unmark a `Ready` track. The header counts all marked tracks, including those on other pages or hidden by a filter.
 -   Press `</>` to type a filter, `<Enter>` to apply it, and `<Esc>` to clear it. Press `<t>` to hide or show duplicates. Filtering and hiding duplicates keep your marks.
+-   Press `<a>` in the list to mark every matching `Ready` track across all pages. If all matching `Ready` tracks are already marked, it unmarks them. Marks outside the filter stay intact. With no filter, this applies to all `Ready` tracks.
 -   Use the action bar to choose a format for all tracks and run actions from one place
 -   Press `<Tab>` to move between the track list and controls; use arrow keys or `<H>`/`<J>`/`<K>`/`<L>` to move inside controls, `<Esc>` or `<Tab>` to return to the track list, and `<Enter>`/`<Space>` to select the focused control; press uppercase `<D>` to start `Download all` directly
 -   Press `<1>` or `<2>` to select MP3 or FLAC, `<b>` to go back, `<q>` to quit or cancel an active download, and `<?>` to toggle expanded command help

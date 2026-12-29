@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"strconv"
 	"testing"
 	"ya-music/ya"
 	"ya-music/ya/model"
 
+	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
@@ -22,6 +24,7 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	})
 	help := ansi.Strip(renderActionBar(m))
 	assert.Contains(t, help, "space mark")
+	assert.Contains(t, help, "a matches")
 	assert.Contains(t, help, "s download selected")
 	for _, i := range []int{1, 3} {
 		m.trackList.Select(i)
@@ -33,6 +36,7 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 
 	m.trackList.Select(2)
 	m, _ = m.Update(keyCode(tea.KeyTab))
+	m, _ = m.Update(keyText("a"))
 	m, _ = m.Update(keyCode(tea.KeyRight))
 	m, _ = m.Update(keyCode(tea.KeySpace))
 	assert.Equal(t, ya.AudioFormatFLAC, m.downloadOptions.AudioFormat)
@@ -62,16 +66,90 @@ func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	m, _ = m.Update(keyText("/"))
 	help = ansi.Strip(renderActionBar(m))
 	assert.NotContains(t, help, "space mark")
+	assert.NotContains(t, help, "a matches")
 	assert.NotContains(t, help, "s download selected")
-	for _, char := range "s tD" {
+	for _, char := range "as tD" {
 		m, _ = m.Update(tea.KeyPressMsg{Code: char, Text: string(char)})
 	}
-	assert.Equal(t, "s tD", m.trackList.FilterValue())
+	assert.Equal(t, "as tD", m.trackList.FilterValue())
 	assert.False(t, m.hideDuplicates)
 	assert.False(t, m.isDownloading)
 	assert.Len(t, m.marked, 1)
 	m.Reset()
 	assert.Empty(t, m.marked)
+}
+
+func TestSelectionFitsNarrowWindow(t *testing.T) {
+	m := NewDownloadModel(nil, ya.DownloadOptions{AudioFormat: ya.AudioFormatFLAC})
+	tracks := make([]model.Track, 15)
+	for i := range tracks {
+		id := strconv.Itoa(i + 1)
+		tracks[i] = model.Track{ID: model.FlexibleID(id), Title: "Track " + id, Available: true}
+	}
+	m.AddTracks(tracks)
+	m, _ = m.Update(keyText("a"))
+	for _, width := range []int{45, 50} {
+		m.Resize(width, 25)
+		header := ansi.Strip(m.renderQueueHeader())
+		assert.LessOrEqual(t, ansi.StringWidth(header), m.trackList.Width())
+		assert.Contains(t, header, "15 selected")
+		assert.Contains(t, header, "[ FLAC ]")
+		assert.Contains(t, ansi.Strip(renderActionBar(m)), "s download selected")
+	}
+}
+
+func TestMarkVisibleAcrossPagesAndOverlappingFilters(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.client = selectionClient{}
+	m.Resize(100, 30)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "A Blue", Available: true},
+		{ID: "2", Title: "B Blue Red", Available: true},
+		{ID: "3", Title: "C Red", Available: true},
+		{ID: "3", Title: "D Red", Available: true},
+		{ID: "4", Title: "E Red"},
+		{ID: "5", Title: "F Green", Available: true},
+	})
+	assert.Contains(t, ansi.Strip(renderActionBar(m)), "a toggle matches")
+	a, b, c := m.tracksProgress[0].uid, m.tracksProgress[1].uid, m.tracksProgress[2].uid
+	m.trackList.SetHeight(2)
+	m.trackList.SetFilterText("Blue")
+	require.Greater(t, m.trackList.Paginator.TotalPages, 1)
+	m, _ = m.Update(keyText("a"))
+	assert.Equal(t, map[string]bool{a: true, b: true}, m.marked)
+
+	m.trackList.SetFilterText("Red")
+	m, _ = m.Update(keyText("a"))
+	assert.Equal(t, map[string]bool{a: true, b: true, c: true}, m.marked)
+	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "3 selected")
+	m, _ = m.Update(keyText("a"))
+	assert.Equal(t, map[string]bool{a: true}, m.marked)
+	m, _ = m.Update(keyText("a"))
+
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(keyText("zzz"))
+	m, _ = m.Update(list.FilterMatchesMsg{})
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	require.Empty(t, m.trackList.VisibleItems())
+	m, _ = m.Update(keyText("a"))
+	assert.Equal(t, map[string]bool{a: true, b: true, c: true}, m.marked)
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	require.False(t, m.trackList.IsFiltered())
+	m, cmd := m.Update(keyText("s"))
+	require.NotNil(t, cmd)
+	m, _ = m.Update(keyText("a"))
+	assert.Empty(t, m.marked)
+	var completed []string
+	for cmd != nil {
+		msg := cmd()
+		m, cmd = m.Update(msg)
+		if event, ok := msg.(DownloadProgressUpdateMsg); ok && event.completed {
+			completed = append(completed, event.progress.uid)
+		}
+	}
+	assert.ElementsMatch(t, []string{a, b, c}, completed)
 }
 
 type selectionClient struct {

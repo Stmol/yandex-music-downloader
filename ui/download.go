@@ -113,6 +113,10 @@ var downloadKeys = downloadKeyMap{
 		key.WithKeys("space"),
 		key.WithHelp("space", "mark"),
 	),
+	MarkVisible: key.NewBinding(
+		key.WithKeys("a"),
+		key.WithHelp("a", "toggle matches"),
+	),
 	DownloadSelected: key.NewBinding(
 		key.WithKeys("s"),
 		key.WithHelp("s", "download selected"),
@@ -148,6 +152,7 @@ type downloadKeyMap struct {
 	FormatMP3        key.Binding
 	FormatFLAC       key.Binding
 	Mark             key.Binding
+	MarkVisible      key.Binding
 	DownloadSelected key.Binding
 	Download         key.Binding
 	Back             key.Binding
@@ -347,9 +352,12 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	}
 	keyMsg, isKey := msg.(tea.KeyPressMsg)
 	if isKey && m.isFiltering() {
-		m.trackList, cmd = m.trackList.Update(msg)
-		if m.trackList.IsFiltered() {
-			m.trackList.SetFilterText(m.trackList.FilterValue())
+		if query := m.trackList.FilterValue(); query != "" && key.Matches(keyMsg, m.trackList.KeyMap.AcceptWhileFiltering) {
+			// Bubbles clears an empty result on accept, which would let 'a' mark the entire queue.
+			m.trackList.FilterInput.Blur()
+			m.trackList.SetFilterText(query)
+		} else {
+			m.trackList, cmd = m.trackList.Update(msg)
 		}
 		m.syncSelectedTrackInfo()
 		return *m, cmd
@@ -370,6 +378,9 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 				}
 				m.updateTrackList()
 			}
+			return *m, nil
+		case key.Matches(keyMsg, downloadKeys.MarkVisible):
+			m.toggleVisibleMarks()
 			return *m, nil
 		case key.Matches(keyMsg, downloadKeys.DownloadSelected):
 			cmd = m.startDownloadSession(true)
@@ -704,6 +715,30 @@ func (m *DownloadModel) resetState() {
 	m.recountQueue()
 }
 
+func (m *DownloadModel) toggleVisibleMarks() {
+	var ready []string
+	allMarked := true
+	for _, row := range m.trackList.VisibleItems() {
+		item, ok := row.(TrackListItem)
+		if !ok || item.status != TrackStatusReady {
+			continue
+		}
+		ready = append(ready, item.uid)
+		allMarked = allMarked && m.marked[item.uid]
+	}
+	if len(ready) == 0 {
+		return
+	}
+	for _, uid := range ready {
+		if allMarked {
+			delete(m.marked, uid)
+		} else {
+			m.marked[uid] = true
+		}
+	}
+	m.updateTrackList()
+}
+
 func (m *DownloadModel) updateTrackList() {
 	items := make([]list.Item, 0, len(m.tracksProgress))
 	trackNumberDigits := trackNumberColumnDigits(len(m.tracksProgress))
@@ -809,6 +844,7 @@ func (m DownloadModel) renderQueueHeader() string {
 		compactStats = fmt.Sprintf("%d selected · %s", n, compactStats)
 	}
 
+	formatLabel := headerFormatStyle.Render("[ " + format + " ]")
 	render := func(section, stats string) string {
 		return lipgloss.JoinHorizontal(
 			lipgloss.Center,
@@ -818,7 +854,7 @@ func (m DownloadModel) renderQueueHeader() string {
 			headerDividerStyle.Render("  "),
 			headerValueStyle.Render(stats),
 			headerDividerStyle.Render("  "),
-			headerFormatStyle.Render("[ "+format+" ]"),
+			formatLabel,
 		)
 	}
 
@@ -832,7 +868,12 @@ func (m DownloadModel) renderQueueHeader() string {
 		return header
 	}
 
-	return ansi.Truncate(render("Q", compactStats), width, "…")
+	header = render("Q", compactStats)
+	if len(m.marked) > 0 && lipgloss.Width(header) > width {
+		stats := ansi.Truncate(compactStats, width-lipgloss.Width(formatLabel)-2, "…")
+		return headerValueStyle.Render(stats) + "  " + formatLabel
+	}
+	return ansi.Truncate(header, width, "…")
 }
 
 // setAudioFormat switches the download format while no session is running.
@@ -1126,11 +1167,18 @@ func (m downloadHelpKeyMap) FullHelp() [][]key.Binding {
 func (m DownloadModel) renderDownloadHelp(width int) string {
 	h := m.help
 	if width <= 0 {
-		return h.View(m.downloadHelpKeyMap())
+		return h.View(m.downloadHelpKeyMap(false))
 	}
 
 	h.SetWidth(width)
-	view := h.View(m.downloadHelpKeyMap())
+	compact := width < 55 && !h.ShowAll
+	if compact {
+		h.ShortSeparator = "  "
+		if width < 42 {
+			h.ShortSeparator = " "
+		}
+	}
+	view := h.View(m.downloadHelpKeyMap(compact))
 	lines := strings.Split(view, "\n")
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, width, "…")
@@ -1138,7 +1186,7 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m DownloadModel) downloadHelpKeyMap() downloadHelpKeyMap {
+func (m DownloadModel) downloadHelpKeyMap(compact bool) downloadHelpKeyMap {
 	formatMP3 := downloadKeys.FormatMP3
 	formatMP3.SetEnabled(!m.isDownloading)
 	formatFLAC := downloadKeys.FormatFLAC
@@ -1146,6 +1194,11 @@ func (m DownloadModel) downloadHelpKeyMap() downloadHelpKeyMap {
 	canSelect := !m.isDownloading && m.focusedView == viewList && !m.isFiltering()
 	mark := downloadKeys.Mark
 	mark.SetEnabled(canSelect)
+	visible := downloadKeys.MarkVisible
+	visible.SetEnabled(canSelect)
+	if compact {
+		visible.SetHelp("a", "matches")
+	}
 	selected := downloadKeys.DownloadSelected
 	selected.SetEnabled(canSelect)
 	download := downloadKeys.Download
@@ -1160,7 +1213,7 @@ func (m DownloadModel) downloadHelpKeyMap() downloadHelpKeyMap {
 	}
 
 	short := [][]key.Binding{{
-		mark, selected,
+		mark, visible, selected,
 		m.trackList.KeyMap.CursorUp,
 		m.trackList.KeyMap.CursorDown,
 		m.trackList.KeyMap.Filter,
@@ -1185,7 +1238,7 @@ func (m DownloadModel) downloadHelpKeyMap() downloadHelpKeyMap {
 		short: short,
 		full: [][]key.Binding{
 			{
-				mark, selected,
+				mark, visible, selected,
 				m.trackList.KeyMap.CursorUp,
 				m.trackList.KeyMap.CursorDown,
 				next,
