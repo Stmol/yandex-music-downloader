@@ -61,7 +61,7 @@ func TestRefreshFilesAcrossPagesAndFilter(t *testing.T) {
 	assert.Zero(t, m.sessionProgress())
 	m, _ = m.Update(keyCode(tea.KeySpace))
 	m.client = selectionClient{}
-	m, cmd = m.Update(keyText("s"))
+	m, cmd = m.Update(keyText("D"))
 	require.True(t, m.isDownloading)
 	require.NotNil(t, cmd)
 	assert.Equal(t, map[string]bool{rows[2].uid: true, rows[4].uid: true}, m.sessionSelection)

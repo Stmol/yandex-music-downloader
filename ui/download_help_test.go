@@ -60,7 +60,7 @@ func TestHelpScrollPreservesFilteredQueue(t *testing.T) {
 			}
 			m, _ = m.Update(keyCode(tea.KeyPgDown))
 		}
-		for _, label := range []string{"change pages", "]  next visible error", "sort by title", "Ready matches", "MP3 / FLAC", "retry failed", "refresh files", "previous control", "cancel download"} {
+		for _, label := range []string{"change pages", "]  next visible error", "sort by title", "Ready matches", "MP3 / FLAC", "D  download marked tracks", "all if none marked", "retry failed", "refresh files", "previous control", "cancel download"} {
 			require.Contains(t, seen.String(), label)
 		}
 		for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 64, Height: 20}} {
@@ -100,7 +100,7 @@ func TestHelpTracksReadyMatches(t *testing.T) {
 	require.LessOrEqual(t, lipgloss.Height(view), 12, view)
 	require.NotContains(t, view, "space mark")
 	require.NotContains(t, view, "a matches")
-	require.Contains(t, view, "s download selected (1)")
+	require.Contains(t, view, "D Download selected")
 
 	m, _ = m.Update(keyCode(tea.KeyEsc))
 	m.Resize(45, 16)

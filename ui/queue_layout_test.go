@@ -56,7 +56,7 @@ func TestQueueLayout(t *testing.T) {
 	require.Equal(t, 1, d.trackList.Paginator.Page)
 	selected := d.trackList.SelectedItem().(TrackListItem)
 	d.downloadDir = t.TempDir()
-	d, _ = d.Update(keyText("s"))
+	d, _ = d.Update(keyText("D"))
 	require.True(t, d.isDownloading)
 	defer d.cancelSession()
 	d.SetSkippedAlbums([]source.SkippedAlbum{{Title: strings.Repeat("Album ", 20)}})

@@ -105,10 +105,6 @@ var downloadKeys = downloadKeyMap{
 		key.WithKeys("a"),
 		key.WithHelp("a", "toggle matches"),
 	),
-	DownloadSelected: key.NewBinding(
-		key.WithKeys("s"),
-		key.WithHelp("s", "download selected"),
-	),
 	Refresh: key.NewBinding(
 		key.WithKeys("R"),
 		key.WithHelp("R", "refresh files"),
@@ -119,7 +115,7 @@ var downloadKeys = downloadKeyMap{
 	),
 	Download: key.NewBinding(
 		key.WithKeys("D"),
-		key.WithHelp("D", "download all"),
+		key.WithHelp("D", "download marked tracks (including hidden) or all if none marked"),
 	),
 	Back: key.NewBinding(
 		key.WithKeys("b"),
@@ -139,30 +135,29 @@ var downloadKeys = downloadKeyMap{
 }
 
 type downloadKeyMap struct {
-	Next             key.Binding
-	Prev             key.Binding
-	Left             key.Binding
-	Right            key.Binding
-	Up               key.Binding
-	Down             key.Binding
-	Activate         key.Binding
-	FocusList        key.Binding
-	Duplicates       key.Binding
-	Order            key.Binding
-	FormatMP3        key.Binding
-	FormatFLAC       key.Binding
-	Mark             key.Binding
-	MarkVisible      key.Binding
-	DownloadSelected key.Binding
-	Refresh          key.Binding
-	RetryFailed      key.Binding
-	Download         key.Binding
-	Back             key.Binding
-	Quit             key.Binding
-	Details          key.Binding
-	NextError        key.Binding
-	Notifications    key.Binding
-	Help             key.Binding
+	Next          key.Binding
+	Prev          key.Binding
+	Left          key.Binding
+	Right         key.Binding
+	Up            key.Binding
+	Down          key.Binding
+	Activate      key.Binding
+	FocusList     key.Binding
+	Duplicates    key.Binding
+	Order         key.Binding
+	FormatMP3     key.Binding
+	FormatFLAC    key.Binding
+	Mark          key.Binding
+	MarkVisible   key.Binding
+	Refresh       key.Binding
+	RetryFailed   key.Binding
+	Download      key.Binding
+	Back          key.Binding
+	Quit          key.Binding
+	Details       key.Binding
+	NextError     key.Binding
+	Notifications key.Binding
+	Help          key.Binding
 }
 
 type DownloadEndMsg struct {
@@ -470,6 +465,11 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		m.resizeToWindow()
 		return *m, nil
 	}
+	if isKey && !m.isDownloading && key.Matches(keyMsg, downloadKeys.Download) {
+		m.focusedView = viewDownloadButton
+		m.resizeToWindow()
+		return m.activateFocusedControl()
+	}
 	if isKey && key.Matches(keyMsg, downloadKeys.RetryFailed) {
 		cmd = m.startDownloadSession(retryFailed)
 		return *m, cmd
@@ -495,13 +495,6 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			m.toggleVisibleMarks()
 			m.resizeToWindow()
 			return *m, nil
-		case key.Matches(keyMsg, downloadKeys.DownloadSelected):
-			cmd = m.startDownloadSession(downloadSelected)
-			return *m, cmd
-		case key.Matches(keyMsg, downloadKeys.Download):
-			m.focusedView = viewDownloadButton
-			m.resizeToWindow()
-			return m.activateFocusedControl()
 		case key.Matches(keyMsg, downloadKeys.Back):
 			m.focusedView = viewBackButton
 			m.resizeToWindow()
@@ -534,10 +527,6 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 
 		case key.Matches(msg, downloadKeys.Quit):
 			*m, cmd = m.quitOrCancel("quit_shortcut")
-
-		case key.Matches(msg, downloadKeys.Download) && m.focusedView != viewList && !m.isDownloading:
-			m.focusedView = viewDownloadButton
-			*m, cmd = m.activateFocusedControl()
 
 		case key.Matches(msg, downloadKeys.Back) && m.focusedView != viewList && !m.isDownloading:
 			m.focusedView = viewBackButton
@@ -897,8 +886,7 @@ func (m *DownloadModel) refreshFiles() tea.Cmd {
 type downloadScope int
 
 const (
-	downloadAll downloadScope = iota
-	downloadSelected
+	downloadQueue downloadScope = iota
 	retryFailed
 )
 
@@ -908,8 +896,10 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 	}
 	var selection map[string]bool
 	switch scope {
-	case downloadSelected:
-		selection = m.marked
+	case downloadQueue:
+		if len(m.marked) > 0 {
+			selection = m.marked
+		}
 	case retryFailed:
 		selection = make(map[string]bool, m.errorCount)
 		for _, row := range m.tracksProgress {
@@ -917,9 +907,9 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 				selection[row.uid] = true
 			}
 		}
-	}
-	if scope != downloadAll && len(selection) == 0 {
-		return nil
+		if len(selection) == 0 {
+			return nil
+		}
 	}
 	m.errorMsg = ""
 	targetDir := m.targetDir()
@@ -1258,7 +1248,7 @@ func (m *DownloadModel) activateFocusedControl() (DownloadModel, tea.Cmd) {
 		}
 
 	case viewDownloadButton:
-		cmd := m.startDownloadSession(downloadAll)
+		cmd := m.startDownloadSession(downloadQueue)
 		return *m, cmd
 
 	case viewQuitButton:
@@ -1396,11 +1386,23 @@ func renderActionBar(m DownloadModel) string {
 		renderFormatSegment(m, viewFormatMP3, ya.AudioFormatMP3, "MP3", "1"),
 		renderFormatSegment(m, viewFormatFLAC, ya.AudioFormatFLAC, "FLAC", "2"),
 	)
-	actionRow := lipgloss.JoinHorizontal(lipgloss.Center,
-		renderActionControl(m, viewDownloadButton, "Download all", "D"),
+	downloadLabel := "Download all"
+	if len(m.marked) > 0 {
+		downloadLabel = "Download selected"
+	}
+	actions := []string{
+		renderActionControl(m, viewDownloadButton, downloadLabel, "D"),
 		renderActionControl(m, viewBackButton, "Back", "b"),
 		renderActionControl(m, viewQuitButton, quitControlLabel(m), "q"),
-	)
+	}
+	actionRow := strings.Join(actions, "")
+	if len(m.marked) > 0 && lipgloss.Width(actionRow) > width {
+		// Keep the shortcuts and labels together by dropping right padding.
+		for i, action := range actions {
+			actions[i] = ansi.Truncate(action, lipgloss.Width(action)-1, "")
+		}
+		actionRow = strings.Join(actions, "")
+	}
 
 	formatRow = m.theme.withCommandLabel("FORMAT", formatRow, width)
 	actionRow = m.theme.withCommandLabel("ACTIONS", actionRow, width)

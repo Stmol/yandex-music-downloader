@@ -32,13 +32,9 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 	var extra []key.Binding
 	if m.focusedView == viewList {
 		if !m.isDownloading {
-			selected, matches := downloadKeys.DownloadSelected, downloadKeys.MarkVisible
+			matches := downloadKeys.MarkVisible
 			if width < 55 {
 				matches.SetHelp("a", "matches")
-			}
-			if n := len(m.marked); n > 0 {
-				selected.SetHelp("s", fmt.Sprintf("download selected (%d)", n))
-				hints = append(hints, selected)
 			}
 			if _, ready := m.selectedReadyTrack(); ready {
 				hints = append(hints, downloadKeys.Mark)
@@ -148,10 +144,10 @@ func (m DownloadModel) helpContent() string {
 	group("Selection · idle list")
 	command("space", "mark a Ready track")
 	command("a", "toggle all Ready matches")
-	command("s", "download marks, including hidden")
 	group("Downloads · idle queue")
 	command("1/2", "MP3 / FLAC")
-	command("D", "download all")
+	download := downloadKeys.Download.Help()
+	command(download.Key, download.Desc)
 	command("r", "retry failed tracks, including hidden")
 	command("R", "refresh files locally")
 	command("b", "back to link input")

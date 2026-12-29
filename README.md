@@ -39,7 +39,7 @@ Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmo
 
 1. YAMDL checks `token.txt` in the working directory. If prompted, paste the token into the masked field and press `Enter`. Choose `Y` to save it in plain text or `N` for this session. You can leave the field blank, but downloads may fail or contain only previews.
 2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL. It detects the source type locally. Press `Tab` for examples. Press `Tab` again or `Esc` to return to the same cursor position. Press `Enter` to load the tracks.
-3. Move with `↑` and `↓`, mark tracks with `Space`, then press `s`. For the entire list, press uppercase `D`.
+3. Move with `↑` and `↓`, mark tracks with `Space`, then press uppercase `D`. With no marks, `D` downloads the whole queue.
 4. Find your files in `./downloads` where you started YAMDL.
 
 <details>
@@ -109,17 +109,17 @@ The local filter looks for fuzzy matches in the title, track version or any arti
 
 ![Two matching Live tracks marked with check marks before their numbers](assets/img_filtered_tracks.png)
 
-Press `Esc` to clear the filter. Both marks remain. Here we added eight more with `Space`. Check the header count and press `s`.
+Press `Esc` to clear the filter. Both marks remain. Here we added eight more with `Space`. Check the header count and press `D`.
 
 ![Ten tracks selected in source order with FLAC enabled](assets/img_ready_to_download.png)
 
 Filtering, hiding duplicates and sorting preserve marks. Downloads follow the displayed order when started. Sorting during a run leaves its queue unchanged.
 
-`7 selected · 3 hidden` means four marked tracks match the filter across all pages. Press `s` to download all seven or `D` for the whole queue. Even if nothing matches, press `Enter` to apply the filter, then `s` to download your selection or `Esc` to clear the filter.
+`7 selected · 3 hidden` means four marked tracks match the filter across all pages. Press `D` to download all seven. Even if nothing matches, press `Enter` to apply the filter, then `D` to download your selection or `Esc` to clear the filter.
 
 ### Read the queue
 
-`s` and `D` clear marks when downloads start. The header counts the entire list, including files already on disk. The progress bar covers only the current run, even under a filter. In the [opening screenshot](#yandex-music-downloader), four of ten jobs have finished, two are active and four are queued.
+Starting a download with `D` or the `Download selected` button clears marks. The header counts the entire list, including files already on disk. The progress bar covers only the current run, even under a filter. In the [opening screenshot](#yandex-music-downloader), four of ten jobs have finished, two are active and four are queued.
 
 `processed` counts finished jobs, including errors and files that already existed. `saved` counts only newly saved files. Duplicates and unavailable tracks are excluded from the run.
 
@@ -148,7 +148,7 @@ For artists, a red warning above the list identifies albums that failed to load.
 Wait for the queue to stop.
 
 - **Failed tracks** — press `r` when you see `retry failed (N)` to retry all failed tracks, including those hidden by the filter. Retries use the current format and directory, preserving other marks and results.
-- **Moved or deleted files** — `Shift+R` checks completed and `Already Exists` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `s` to download again.
+- **Moved or deleted files** — `Shift+R` checks completed and `Already Exists` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `D` to download again.
 - **Cancelled downloads** — select unfinished tracks again once they return to `Ready`.
 
 <details>
@@ -182,7 +182,7 @@ Key | Action
 
 #### Selection
 
-To mark tracks (`Space`, `a`) or download your selection (`s`), wait until the queue is idle and focus the track list. Press `Esc` to return from the controls.
+To mark tracks (`Space`, `a`), wait until the queue is idle and focus the track list. Press `Esc` to return from the controls.
 
 Key | Action
 --- | ---
@@ -194,8 +194,7 @@ Key | Action
 Key | Action
 --- | ---
 `1` / `2` | Choose MP3 / lossless for the next run
-`s` | Download marked tracks, including hidden ones. Requires marks
-`D` | Download everything regardless of marks or filters
+`D` | Activate the download button from the list or controls. `Download selected` downloads marked tracks, including hidden ones. With no marks, `Download all` downloads the whole queue regardless of filters
 `r` | Retry all failures, including hidden ones
 `Shift+R` | Refresh saved files without downloading
 
@@ -399,8 +398,8 @@ Symptom | What to check
 --- | ---
 UI rejects `TERM=xterm` | Run `export TERM=xterm-256color` in a compatible terminal and restart YAMDL.
 `--token is required` | Only the UI reads `token.txt`. Pass `--token "$TOKEN"` to `download`.
-`s` does nothing | Apply filters with `Enter`, focus the list and mark a `Ready` track.
-Deleted file shows `Already Exists` | Once idle, press `Shift+R`, mark the track and press `s`.
+The button says `Download all` | Filtering alone does not limit downloads. Apply the filter with `Enter` and press `a` to mark all matching `Ready` tracks.
+Deleted file shows `Already Exists` | Once idle, press `Shift+R`, mark the track and press `D`.
 Exit 0 with missing files | Check `failed`, `albums_not_loaded` and `skipped` reasons in [JSON Lines](#json-lines).
 
 ## Development

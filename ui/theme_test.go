@@ -63,7 +63,7 @@ func TestBackgroundReplyPreservesFilteredQueueAndSession(t *testing.T) {
 	require.Contains(t, root.View().Content, lightTheme.selectedNumber.Render("> ✓ 02. "))
 	require.Equal(t, ansi.Strip(before), ansi.Strip(root.View().Content))
 
-	root, _ = root.Update(keyText("s"))
+	root, _ = root.Update(keyText("D"))
 	d = root.(Model).downloadModel
 	require.True(t, d.isDownloading)
 	defer d.cancelSession()
