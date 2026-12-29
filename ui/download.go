@@ -126,6 +126,10 @@ var downloadKeys = downloadKeyMap{
 		key.WithKeys("s"),
 		key.WithHelp("s", "download selected"),
 	),
+	RetryFailed: key.NewBinding(
+		key.WithKeys("r"),
+		key.WithHelp("r", "retry failed"),
+	),
 	Download: key.NewBinding(
 		key.WithKeys("D"),
 		key.WithHelp("D", "download all"),
@@ -160,6 +164,7 @@ type downloadKeyMap struct {
 	Mark             key.Binding
 	MarkVisible      key.Binding
 	DownloadSelected key.Binding
+	RetryFailed      key.Binding
 	Download         key.Binding
 	Back             key.Binding
 	Quit             key.Binding
@@ -392,6 +397,10 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		m.resizeToWindow()
 		return *m, nil
 	}
+	if isKey && key.Matches(keyMsg, downloadKeys.RetryFailed) {
+		cmd = m.startDownloadSession(retryFailed)
+		return *m, cmd
+	}
 	if isKey && !m.isDownloading && m.focusedView == viewList {
 		switch {
 		case key.Matches(keyMsg, downloadKeys.Mark):
@@ -408,7 +417,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			m.toggleVisibleMarks()
 			return *m, nil
 		case key.Matches(keyMsg, downloadKeys.DownloadSelected):
-			cmd = m.startDownloadSession(true)
+			cmd = m.startDownloadSession(downloadSelected)
 			return *m, cmd
 		case key.Matches(keyMsg, downloadKeys.Download):
 			m.focusedView = viewDownloadButton
@@ -422,7 +431,11 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	}
 
 	if m.focusedView == viewList {
+		previousIndex := m.trackList.Index()
 		m.trackList, cmd = m.trackList.Update(msg)
+		if previousIndex != m.trackList.Index() {
+			m.syncSelectedTrackInfo()
+		}
 		cmds = append(cmds, cmd)
 	}
 
@@ -533,7 +546,7 @@ func (m *DownloadModel) Update(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			return *m, tea.Quit
 		}
 
-	case ListSelectedItemMsg, list.FilterMatchesMsg:
+	case list.FilterMatchesMsg:
 		m.syncSelectedTrackInfo()
 	}
 
@@ -677,8 +690,31 @@ func capLinesToWidth(content string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m *DownloadModel) startDownloadSession(selectedOnly bool) tea.Cmd {
-	if m.isDownloading || (selectedOnly && len(m.marked) == 0) {
+type downloadScope int
+
+const (
+	downloadAll downloadScope = iota
+	downloadSelected
+	retryFailed
+)
+
+func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
+	if m.isDownloading {
+		return nil
+	}
+	var selection map[string]bool
+	switch scope {
+	case downloadSelected:
+		selection = m.marked
+	case retryFailed:
+		selection = make(map[string]bool, m.errorCount)
+		for _, row := range m.tracksProgress {
+			if row.status == TrackStatusError {
+				selection[row.uid] = true
+			}
+		}
+	}
+	if scope != downloadAll && len(selection) == 0 {
 		return nil
 	}
 	m.errorMsg = ""
@@ -689,14 +725,20 @@ func (m *DownloadModel) startDownloadSession(selectedOnly bool) tea.Cmd {
 		return nil
 	}
 
-	selection := m.marked
-	m.marked = make(map[string]bool)
-	if selectedOnly {
-		m.sessionSelection = selection
-		m.recountQueue()
-		m.sessionTotal = len(m.sessionSelection)
+	if scope != retryFailed {
+		m.marked = make(map[string]bool)
 	} else {
-		m.sessionSelection = nil
+		for _, row := range m.tracksProgress {
+			if selection[row.uid] {
+				*row = TrackProgress{uid: row.uid, track: row.track, status: TrackStatusReady}
+			}
+		}
+	}
+	m.sessionSelection = selection
+	if selection != nil {
+		m.recountQueue()
+		m.sessionTotal = len(selection)
+	} else {
 		m.resetState()
 	}
 	m.isDownloading = true
@@ -705,7 +747,7 @@ func (m *DownloadModel) startDownloadSession(selectedOnly bool) tea.Cmd {
 
 	progress := make([]TrackProgress, 0, m.sessionTotal)
 	for _, item := range m.tracksProgress {
-		if !selectedOnly || m.sessionSelection[item.uid] {
+		if selection == nil || selection[item.uid] {
 			progress = append(progress, *item)
 		}
 	}
@@ -960,7 +1002,7 @@ func (m *DownloadModel) activateFocusedControl() (DownloadModel, tea.Cmd) {
 		}
 
 	case viewDownloadButton:
-		cmd := m.startDownloadSession(false)
+		cmd := m.startDownloadSession(downloadAll)
 		return *m, cmd
 
 	case viewQuitButton:
@@ -1246,6 +1288,9 @@ func (m DownloadModel) downloadHelpKeyMap(compact bool) downloadHelpKeyMap {
 	}
 	selected := downloadKeys.DownloadSelected
 	selected.SetEnabled(canSelect)
+	retry := downloadKeys.RetryFailed
+	retry.SetEnabled(!m.isDownloading && !m.isFiltering() && m.errorCount > 0)
+	retry.SetHelp(retry.Help().Key, fmt.Sprintf("%s (%d)", retry.Help().Desc, m.errorCount))
 	download := downloadKeys.Download
 	download.SetEnabled(!m.isDownloading)
 	back := downloadKeys.Back
@@ -1258,7 +1303,7 @@ func (m DownloadModel) downloadHelpKeyMap(compact bool) downloadHelpKeyMap {
 	}
 
 	short := [][]key.Binding{{
-		mark, visible, selected,
+		retry, mark, visible, selected,
 		m.trackList.KeyMap.CursorUp,
 		m.trackList.KeyMap.CursorDown,
 		m.trackList.KeyMap.Filter,
@@ -1269,6 +1314,7 @@ func (m DownloadModel) downloadHelpKeyMap(compact bool) downloadHelpKeyMap {
 	}}
 	if m.focusedView != viewList {
 		short = [][]key.Binding{{
+			retry,
 			downloadKeys.Left,
 			downloadKeys.Right,
 			activate,
@@ -1283,7 +1329,7 @@ func (m DownloadModel) downloadHelpKeyMap(compact bool) downloadHelpKeyMap {
 		short: short,
 		full: [][]key.Binding{
 			{
-				mark, visible, selected,
+				retry, mark, visible, selected,
 				m.trackList.KeyMap.CursorUp,
 				m.trackList.KeyMap.CursorDown,
 				next,
