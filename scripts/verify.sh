@@ -15,14 +15,15 @@ step() {
 check_format() {
   local root=$1
   local files
-  local unformatted
+  local unformatted goroot
 
   files=$(git -C "$root" ls-files '*.go')
   if [[ -z "$files" ]]; then
     return 0
   fi
 
-  unformatted=$(cd "$root" && printf '%s\n' "$files" | xargs gofmt -l)
+  goroot=$(go env GOROOT) || return 1
+  unformatted=$(cd "$root" && printf '%s\n' "$files" | xargs "$goroot/bin/gofmt" -l) || return 1
   if [[ -n "$unformatted" ]]; then
     printf 'Go files need formatting:\n%s\n' "$unformatted" >&2
     return 1

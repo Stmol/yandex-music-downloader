@@ -2,23 +2,24 @@
 
 ## Local gate
 
-Run the single repository entrypoint:
+Run the repository verifier from the project root.
 
 ```bash
 bash scripts/verify.sh
 ```
 
-The repository currently declares Go `1.25.0` in `go.mod`. Run the verifier
-with that toolchain so the pinned Staticcheck version can read the compiler's
-export data, even when the system Go is newer:
+`go.mod` requires Go `1.26.0` or later and selects `go1.27.5` as the
+preferred toolchain. With the default `GOTOOLCHAIN=auto`, Go can use a
+newer local installation. To run the checks with the exact project version,
+use the following command.
 
 ```bash
-GOTOOLCHAIN=go1.25.0 bash scripts/verify.sh
+GOTOOLCHAIN=go1.27.5 bash scripts/verify.sh
 ```
 
 Go downloads the requested toolchain automatically when it is not installed.
 
-It checks formatting, static analysis, tests, race behavior, module integrity,
+The verifier checks formatting, static analysis, tests, race behavior, module integrity,
 the CLI build, shell syntax, project assets, and whitespace errors. The gate is
 deterministic and must not call Yandex Music or require a token.
 

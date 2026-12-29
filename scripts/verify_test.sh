@@ -14,9 +14,7 @@ git -C "$temp_root" add main.go
 
 cat > "$temp_root/bin/gofmt" <<'EOF'
 #!/usr/bin/env bash
-if [[ "${FAKE_GOFMT_MODE:-pass}" == fail ]]; then
-  printf 'main.go\n'
-fi
+exit 0
 EOF
 chmod +x "$temp_root/bin/gofmt"
 
@@ -26,7 +24,8 @@ if ! PATH="$temp_root/bin:$PATH" YAMDL_VERIFY_ROOT="$temp_root" YAMDL_VERIFY_LIB
   exit 1
 fi
 
-if PATH="$temp_root/bin:$PATH" FAKE_GOFMT_MODE=fail YAMDL_VERIFY_ROOT="$temp_root" YAMDL_VERIFY_LIB_ONLY=1 bash -c \
+printf 'package sample\nfunc main(){}\n' > "$temp_root/main.go"
+if PATH="$temp_root/bin:$PATH" YAMDL_VERIFY_ROOT="$temp_root" YAMDL_VERIFY_LIB_ONLY=1 bash -c \
   'source "$1"; check_format "$YAMDL_VERIFY_ROOT"' _ "$verify_script"; then
   printf 'formatting check accepted a controlled failure\n' >&2
   exit 1
