@@ -641,6 +641,7 @@ func TestGetTrackInfo(t *testing.T) {
 					uid:      uid,
 					track:    &model.Track{Title: "Test Track"},
 					filename: tt.filename,
+					status:   TrackStatusDownloaded,
 					errMsg:   tt.errMsg,
 				},
 			}

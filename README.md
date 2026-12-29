@@ -129,9 +129,11 @@ Status | Meaning
 `✓ MP3`, `✓ FLAC`, `✓ M4A` | Saved in this format
 `Already Exists` | Target file present
 `Duplicate`, `Not Available` | Repeated or unavailable track skipped
-`Error` | Select the row for details
+`Error` | Select the row and press `i` to read the error
 
-For artists, a red warning above the list identifies albums that failed to load. These never enter the queue, so `r` cannot retry them.
+Press `i` to see the title, artist, status, saved or existing file path, and any download error. Details appear beside the list in wide windows and replace it in smaller ones. Scroll with `↑` / `↓` or `Page Up` / `Page Down`. Press `Esc` to return to the same track or control. Downloads continue while you read.
+
+For artists, a red warning above the list identifies albums that failed to load. Press `i` for the full list. These albums never enter the queue, so `r` cannot retry them.
 
 ### Retry or refresh
 

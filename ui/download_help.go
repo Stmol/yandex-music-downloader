@@ -126,6 +126,7 @@ func (m DownloadModel) helpContent() string {
 	group("Tracks")
 	command("↑/↓ or k/j", "move between tracks")
 	command("←/→ or PgUp/PgDn", "change pages")
+	command("i", "track details (↑↓ scroll, Esc close)")
 	command("Home/End", "first/last track")
 	command("o", "sort by title or source order")
 	command("t", "show or hide duplicates")
