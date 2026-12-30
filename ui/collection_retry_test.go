@@ -51,7 +51,7 @@ func TestPlaylistListFailures(t *testing.T) {
 			}))
 			m := NewSourceModel(ya.NewClient(client))
 			m.collection.uid = 42
-			m.collection.likes = []model.LikedTrack{}
+			m.collection.likes = []model.CollectionTrack{}
 			m.Resize(29, 10)
 			send := func(msg tea.Msg) tea.Cmd {
 				var cmd tea.Cmd
@@ -115,7 +115,7 @@ func TestURLUnauthorizedExpiresCollection(t *testing.T) {
 		return cmd
 	}
 	send(TokenOkMsg{})
-	root.sourceModel.collection.likes = []model.LikedTrack{}
+	root.sourceModel.collection.likes = []model.CollectionTrack{}
 	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	send(send(toggle)())
 	require.Contains(t, root.View().Content, "Private mix")
@@ -161,7 +161,7 @@ func TestPlaylistRetrySelection(t *testing.T) {
 		return cmd
 	}
 	send(TokenOkMsg{})
-	root.sourceModel.collection.likes = []model.LikedTrack{}
+	root.sourceModel.collection.likes = []model.CollectionTrack{}
 	send(tea.WindowSizeMsg{Width: 29, Height: 12})
 	send(send(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})())
 	send(keyText("/"))

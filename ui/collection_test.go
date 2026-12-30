@@ -64,7 +64,7 @@ func TestOpenOwnPlaylists(t *testing.T) {
 		return cmd
 	}
 	update(TokenOkMsg{})
-	root.sourceModel.collection.likes = []model.LikedTrack{}
+	root.sourceModel.collection.likes = []model.CollectionTrack{}
 	update(tea.WindowSizeMsg{Width: 40, Height: 20})
 	update(tea.PasteMsg{Content: "draft"})
 	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
@@ -133,7 +133,7 @@ func TestCollectionFilterAndPaging(t *testing.T) {
 	root.sourceModel.collectionOpen = true
 	c := &root.sourceModel.collection
 	c.uid = 42
-	c.likes = []model.LikedTrack{}
+	c.likes = []model.CollectionTrack{}
 	c.playlists = []collectionPlaylist{{title: "Other"}}
 	for i := 1; i <= 16; i++ {
 		c.playlists = append(c.playlists, collectionPlaylist{
@@ -290,4 +290,56 @@ func TestCollectionAndURLInOneSession(t *testing.T) {
 		"/users/42/playlists/list", "/users/42/likes/tracks", "/users/42/playlists/9",
 		"/users/42/likes/tracks", "/tracks", "/tracks/3",
 	}, paths)
+}
+
+func TestCollectionPlaylistMetadata(t *testing.T) {
+	const path = "/users/42/playlists/9"
+	var paths []string
+	root, send := cachedLikesModel(t, func(req *http.Request) (*http.Response, error) {
+		paths = append(paths, req.URL.Path)
+		if len(paths) == 1 {
+			return sourceResponse(`{"result":{"trackCount":3,"tracks":[{"track":{"id":1,"title":"A","available":true}}]}}`), nil
+		}
+		if len(paths) == 2 {
+			return sourceResponse(`{"result":{"trackCount":2,"tracks":[{"id":2},{"id":3}]}}`), nil
+		}
+		if len(paths) == 3 {
+			return sourceResponse(`{"result":[]}`), nil
+		}
+		if req.URL.Path == path {
+			return sourceResponse(`{"result":{"trackCount":5,"tracks":[
+				{"track":{"id":1,"title":"A","available":true}},
+				{"id":"2","albumId":9},{"id":3},{"id":2,"albumId":"9"},{"id":4}
+			]}}`), nil
+		}
+		require.Equal(t, http.MethodPost, req.Method)
+		require.NoError(t, req.ParseForm())
+		require.Equal(t, []string{"2:9", "3", "4"}, req.PostForm["track-ids"])
+		require.Equal(t, "true", req.PostForm.Get("with-positions"))
+		return sourceResponse(`{"result":[
+			{"id":3,"title":"Unknown"},{"id":4,"title":"Missing","available":null},
+			{"id":2,"title":"B","available":true,"albums":[{"id":9,"trackPosition":{"volume":2,"index":4}}]}
+		]}`), nil
+	}, "7")
+	root.sourceModel.collection.playlists = []collectionPlaylist{{
+		ref: &source.Ref{Kind: source.KindLegacyPlaylist, Username: "42", PlaylistID: "9"}, title: "Mix", count: new(3),
+	}}
+	send(keyCode(tea.KeyDown))
+	send(send(keyCode(tea.KeyEnter))().(tea.BatchMsg)[0]())
+	require.Equal(t, UiStateSelectSource, root.initState)
+	require.Contains(t, ansi.Strip(root.View().Content), "Incomplete playlist")
+	send(send(keyText("r"))().(tea.BatchMsg)[0]())
+	require.Equal(t, UiStateSelectSource, root.initState)
+	require.Contains(t, ansi.Strip(root.View().Content), "2 skipped")
+	send(send(keyText("r"))().(tea.BatchMsg)[0]())
+	require.Equal(t, []string{path, path, "/tracks", path, "/tracks"}, paths)
+	require.Equal(t, UiStateDownloading, root.initState)
+	require.Contains(t, root.View().Content, "2 skipped")
+	send(keyText("o"))
+	rows := root.downloadModel.trackList.VisibleItems()
+	require.Len(t, rows, 3)
+	for i, title := range []string{"A", "B", "B"} {
+		require.Equal(t, title, rows[i].(TrackListItem).track.Title)
+	}
+	require.Equal(t, model.TrackPosition{Volume: 2, Index: 4}, rows[1].(TrackListItem).track.Albums[0].TrackPosition)
 }

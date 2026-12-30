@@ -10,6 +10,7 @@ import (
 
 	"ya-music/source"
 	"ya-music/utils"
+	"ya-music/ya"
 	"ya-music/ya/model"
 
 	"charm.land/bubbles/v2/list"
@@ -27,7 +28,7 @@ type collectionModel struct {
 	matches      []collectionPlaylist // Nil when unfiltered. Keep the original refs even for identical titles.
 	beforeFilter int
 	help         bool
-	likes        []model.LikedTrack
+	likes        []model.CollectionTrack
 	likesRead    *collectionRead
 	likesFailure collectionFailure
 	pendingLikes bool
@@ -94,16 +95,17 @@ func collectionOpenFailure(msg sourceOpenMsg) collectionFailure {
 		}
 		return collectionFailure{}
 	}
+	if errors.Is(msg.err, ya.ErrIncompletePlaylist) {
+		return collectionFailure{label: "Incomplete playlist", retry: true}
+	}
 	if msg.err != nil || msg.result.Tracks == nil {
 		return collectionError(msg.err, "Playlist unavailable")
 	}
 	if len(msg.result.Tracks) == 0 {
-		return collectionFailure{label: "Empty playlist"}
-	}
-	for i := range msg.result.Tracks {
-		if strings.TrimSpace(msg.result.Tracks[i].ID.String()) == "" {
-			return collectionFailure{label: "Invalid response", retry: true}
+		if msg.skipped > 0 {
+			return collectionFailure{label: fmt.Sprintf("%d skipped: missing metadata", msg.skipped), retry: true}
 		}
+		return collectionFailure{label: "Empty playlist"}
 	}
 	return collectionFailure{}
 }
@@ -132,7 +134,7 @@ type collectionRead struct {
 type likesMsg struct {
 	unauthorized bool
 	read         *collectionRead
-	tracks       []model.LikedTrack
+	tracks       []model.CollectionTrack
 	err          error
 }
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ya-music/source"
 	"ya-music/utils"
 	"ya-music/ya"
 	"ya-music/ya/model"
@@ -218,7 +219,7 @@ func TestQueueRestartsOnlyCanceledLikes(t *testing.T) {
 		case "/users/42/playlists/list":
 			return sourceResponse(`{"result":[{"title":"Mix","uid":42,"kind":9}]}`), nil
 		case "/users/42/playlists/9":
-			return sourceResponse(`{"result":{"tracks":[{"track":{"id":1,"title":"Song"}}]}}`), nil
+			return sourceResponse(`{"result":{"tracks":[{"track":{"id":1,"title":"Song","available":true}}]}}`), nil
 		default:
 			require.Equal(t, likesURL, req.URL.RequestURI())
 			calls++
@@ -348,7 +349,7 @@ func cachedLikesModel(t *testing.T, transport previewTransport, ids ...string) (
 	send(TokenOkMsg{})
 	root.sourceModel.collection.playlists = []collectionPlaylist{}
 	for _, id := range ids {
-		root.sourceModel.collection.likes = append(root.sourceModel.collection.likes, model.LikedTrack{TrackShort: model.TrackShort{ID: model.FlexibleID(id)}})
+		root.sourceModel.collection.likes = append(root.sourceModel.collection.likes, model.CollectionTrack{ID: model.FlexibleID(id)})
 	}
 	require.Nil(t, send(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}))
 	return &root, send
@@ -387,9 +388,9 @@ func TestLikesSecondBatchRecovery(t *testing.T) {
 	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	for _, key := range []tea.KeyPressMsg{keyText("r"), keyCode(tea.KeyEsc), toggle} {
 		t.Run(key.String(), func(t *testing.T) {
-			ids := make([]string, 2*likesBatchSize+1)
+			ids := make([]string, 2*source.CollectionBatchSize+1)
 			for i := range ids {
-				ids[i] = fmt.Sprint(i/likesBatchSize + 1)
+				ids[i] = fmt.Sprint(i/source.CollectionBatchSize + 1)
 			}
 			started := make(chan struct{})
 			var requests []string
@@ -415,7 +416,7 @@ func TestLikesSecondBatchRecovery(t *testing.T) {
 			enter := keyCode(tea.KeyEnter)
 			first := open(enter)()
 			second := send(first)
-			progress := fmt.Sprintf("%d/%d", likesBatchSize, len(ids))
+			progress := fmt.Sprintf("%d/%d", source.CollectionBatchSize, len(ids))
 			require.Contains(t, root.View().Content, progress)
 			require.Nil(t, send(first))
 			var next tea.Cmd

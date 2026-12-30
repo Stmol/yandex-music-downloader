@@ -28,6 +28,7 @@ type sourceOpenMsg struct {
 	result       source.Result
 	err          error
 	likesEnd     int
+	skipped      int
 }
 
 type SourceModel struct {
@@ -208,8 +209,20 @@ func (m *SourceModel) openRef(ref *source.Ref) tea.Cmd {
 	return tea.Batch(func() tea.Msg {
 		defer cancel()
 		scoped := client.WithContext(ctx)
-		result, err := source.ResolveRefContext(ctx, scoped, ref)
-		return sourceOpenMsg{read: read, result: result, err: err, unauthorized: scoped.APIUnauthorized()}
+		msg := sourceOpenMsg{read: read}
+		if read.collection {
+			entries, err := scoped.CollectionPlaylist(ref.PlaylistUUID, ref.Username, ref.PlaylistID)
+			if err != nil {
+				msg.err = err
+			} else {
+				msg.result.Tracks, msg.err = source.ResolveCollectionPlaylist(ctx, entries, scoped.Tracks)
+				msg.skipped = len(entries) - len(msg.result.Tracks)
+			}
+		} else {
+			msg.result, msg.err = source.ResolveRefContext(ctx, scoped, ref)
+		}
+		msg.unauthorized = scoped.APIUnauthorized()
+		return msg
 	}, m.spinner.Tick)
 }
 
