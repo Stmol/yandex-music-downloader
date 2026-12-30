@@ -9,6 +9,14 @@ import (
 	"unicode/utf8"
 )
 
+// TransportError distinguishes failed API requests from invalid response payloads.
+type TransportError struct {
+	err error
+}
+
+func (e *TransportError) Error() string { return e.err.Error() }
+func (e *TransportError) Unwrap() error { return e.err }
+
 // HTTPStatusError is a response with status >= 400. APIError holds the JSON API
 // error from the response body when there is one, so the status code stays
 // available for retry decisions either way.
@@ -16,6 +24,7 @@ type HTTPStatusError struct {
 	StatusCode int
 	Body       string
 	APIError   error
+	readErr    error
 }
 
 func newHTTPStatusError(statusCode int, body []byte) *HTTPStatusError {
@@ -34,6 +43,9 @@ func (e *HTTPStatusError) Error() string {
 	if e == nil {
 		return "HTTP error"
 	}
+	if e.readErr != nil {
+		return e.readErr.Error()
+	}
 	if e.APIError != nil {
 		return SanitizeTerminalText(e.APIError.Error())
 	}
@@ -44,10 +56,13 @@ func (e *HTTPStatusError) Error() string {
 	return fmt.Sprintf("HTTP %d: %s", e.StatusCode, body)
 }
 
-// Unwrap exposes the JSON API error, if any.
+// Unwrap preserves the body read failure or the decoded API error.
 func (e *HTTPStatusError) Unwrap() error {
 	if e == nil {
 		return nil
+	}
+	if e.readErr != nil {
+		return e.readErr
 	}
 	return e.APIError
 }

@@ -1,65 +1,445 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
 
+	"ya-music/source"
+	"ya-music/utils"
+	"ya-music/ya/model"
+
+	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 type collectionModel struct {
-	uid       int
-	cursor    int // Zero is Liked Tracks. Section headings are never selectable.
-	playlists []collectionPlaylist
+	uid          int
+	cursor       int                  // Zero is Liked Tracks. Section headings are never selectable.
+	playlists    []collectionPlaylist // Immutable for the session. Nil until the first successful read.
+	filter       textinput.Model
+	matches      []collectionPlaylist // Nil when unfiltered. Keep the original refs even for identical titles.
+	beforeFilter int
+	help         bool
+	listRead     *playlistListRead
+	listFailure  collectionFailure
+	expired      bool
+	notice       collectionFailure
+}
+
+type collectionFailure struct {
+	label string
+	retry bool
+}
+
+func (m *SourceModel) expireCollectionIfUnauthorized(err error) bool {
+	if status, ok := errors.AsType[*utils.HTTPStatusError](err); ok && status.StatusCode == http.StatusUnauthorized {
+		m.cancelOpen()
+		m.collection.cancelList()
+		m.collection = collectionModel{expired: true}
+		return true
+	}
+	return false
+}
+
+// Use fixed labels only. Both response bodies and transport errors can contain credentials.
+func collectionError(err error) collectionFailure {
+	if status, ok := errors.AsType[*utils.HTTPStatusError](err); ok {
+		switch status.StatusCode {
+		case http.StatusForbidden:
+			return collectionFailure{label: "Access denied"}
+		case http.StatusNotFound, http.StatusGone:
+			return collectionFailure{label: "Playlist unavailable"}
+		case http.StatusTooManyRequests:
+			return collectionFailure{"Rate limited", true}
+		}
+		if status.StatusCode >= 500 {
+			return collectionFailure{"Server error", true}
+		}
+	}
+	if _, ok := errors.AsType[*utils.TransportError](err); ok {
+		return collectionFailure{"Network error", true}
+	}
+	return collectionFailure{"Invalid response", true}
+}
+
+func collectionOpenFailure(msg sourceOpenMsg) collectionFailure {
+	if msg.err != nil || msg.result.Tracks == nil {
+		return collectionError(msg.err)
+	}
+	if len(msg.result.Tracks) == 0 {
+		return collectionFailure{label: "Empty playlist"}
+	}
+	for i := range msg.result.Tracks {
+		if strings.TrimSpace(msg.result.Tracks[i].ID.String()) == "" {
+			return collectionFailure{"Invalid response", true}
+		}
+	}
+	return collectionFailure{}
+}
+
+func (m SourceModel) renderCollectionFailure(f collectionFailure, closeHint bool) string {
+	suffix := ""
+	if f.retry {
+		suffix = "  " + m.theme.key.Render("r") + " Retry"
+	} else if closeHint {
+		suffix = "  " + m.theme.key.Render("Esc")
+	}
+	return m.theme.failure.Render(ansi.Truncate(f.label, m.width-lipgloss.Width(suffix), "…")) + suffix
 }
 
 type collectionPlaylist struct {
+	ref   *source.Ref
 	title string
 	count *int
 }
 
-func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
-	key, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return m, nil
-	}
+type playlistListRead struct {
+	uid    int
+	cancel context.CancelFunc
+}
+
+type playlistListMsg struct {
+	read *playlistListRead
+	rows []collectionPlaylist
+	err  error
+}
+
+func (m *SourceModel) loadPlaylists() tea.Cmd {
 	c := &m.collection
-	if c.uid == 0 {
-		if key.String() == "enter" {
+	if c.uid <= 0 || c.playlists != nil || c.listRead != nil {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	read := &playlistListRead{uid: c.uid, cancel: cancel}
+	c.listRead, c.listFailure = read, collectionFailure{}
+	client := m.client
+	return func() tea.Msg {
+		defer cancel()
+		list, err := client.WithContext(ctx).UserPlaylists(read.uid)
+		if err != nil {
+			return playlistListMsg{read: read, err: err}
+		}
+		return playlistListMsg{read: read, rows: playlistRows(read.uid, list)}
+	}
+}
+
+func (c *collectionModel) cancelList() {
+	if c.listRead != nil {
+		c.listRead.cancel()
+		c.listRead = nil
+	}
+}
+
+func playlistRows(uid int, list []model.PlaylistSummary) []collectionPlaylist {
+	account := strconv.Itoa(uid)
+	rows := make([]collectionPlaylist, 0, len(list))
+	for _, p := range list {
+		if p.IsSystem || p.IsFavorites || p.GeneratedPlaylistType != "" ||
+			p.Type == "missedLikes" || p.Type == "recentTracks" ||
+			(p.UID != "" && p.UID.String() != account) || (p.Owner.UID != "" && p.Owner.UID.String() != account) {
+			continue
+		}
+		title := strings.Join(strings.Fields(utils.SanitizeTerminalText(ansi.Strip(p.Title))), " ")
+		if title == "" {
+			title = "Untitled"
+		}
+		row := collectionPlaylist{title: title, count: p.TrackCount}
+		// Never infer a missing owner from the signed-in user or a title.
+		if p.UUID != "" {
+			row.ref, _ = source.PlaylistUUIDRef(p.UUID.String())
+		} else if p.Owner.UID != "" || p.UID != "" {
+			kind := p.Kind.String()
+			if id, err := strconv.ParseUint(kind, 10, 64); err == nil && id > 0 && strconv.FormatUint(id, 10) == kind {
+				row.ref = &source.Ref{Kind: source.KindLegacyPlaylist, Username: account, PlaylistID: kind}
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func (c collectionModel) rows() []collectionPlaylist {
+	if c.matches != nil {
+		return c.matches
+	}
+	return c.playlists
+}
+
+func (c *collectionModel) clearFilter() {
+	c.filter.Blur()
+	c.filter.Reset()
+	c.matches = nil
+	c.cursor = c.beforeFilter
+}
+
+func (c *collectionModel) updateFilter(msg tea.Msg, key string) tea.Cmd {
+	switch key {
+	case "esc":
+		c.clearFilter()
+		return nil
+	case "enter":
+		if c.matches == nil {
+			c.clearFilter()
+		} else if len(c.matches) > 0 {
+			c.filter.Blur()
+		}
+		return nil
+	}
+	before := c.filter.Value()
+	var cmd tea.Cmd
+	c.filter, cmd = c.filter.Update(msg)
+	if c.filter.Value() != before {
+		c.matches = nil
+		if query := strings.TrimSpace(c.filter.Value()); query != "" {
+			titles := make([]string, len(c.playlists))
+			for i, p := range c.playlists {
+				titles[i] = p.title
+			}
+			ranks := list.UnsortedFilter(query, titles)
+			c.matches = make([]collectionPlaylist, len(ranks))
+			for i, r := range ranks {
+				c.matches[i] = c.playlists[r.Index]
+			}
+		}
+		c.cursor = 1 // No row is selected if there are no matches.
+	}
+	return cmd
+}
+
+// Reserve three masthead rows, two headings, Liked Tracks and a two-line footer.
+func (m SourceModel) collectionPage() (start, size int) {
+	size = max(1, m.height-8)
+	return max(0, m.collection.cursor-1) / size * size, size
+}
+
+func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
+	press, _ := msg.(tea.KeyPressMsg)
+	key := press.String()
+	c := &m.collection
+	if c.uid <= 0 {
+		if key == "enter" {
 			return m.switchTab()
 		}
 		return m, nil
 	}
-	switch key.String() {
+	if c.help {
+		if key == "?" || key == "esc" {
+			c.help = false
+		}
+		return m, nil
+	}
+	if c.filter.Focused() {
+		cmd := c.updateFilter(msg, key)
+		return m, cmd
+	}
+	rows := c.rows()
+	switch key {
+	case "?":
+		c.help = true
+	case "/":
+		if len(rows) > 0 {
+			c.notice = collectionFailure{}
+			if c.matches == nil {
+				c.beforeFilter = c.cursor
+			}
+			c.cursor = 1
+			c.filter.CursorEnd()
+			cmd := c.filter.Focus()
+			return m, cmd
+		}
+	case "esc":
+		switch {
+		case c.notice.label != "":
+			c.notice = collectionFailure{}
+		case c.listRead != nil:
+			c.cancelList()
+		case c.matches != nil:
+			c.clearFilter()
+		}
+	case "r":
+		if c.notice.retry && c.cursor > 0 {
+			c.notice = collectionFailure{}
+			cmd := m.openRef(rows[c.cursor-1].ref)
+			return m, cmd
+		}
+		if c.listFailure.label != "" && !c.listFailure.retry {
+			return m, nil
+		}
+		cmd := m.loadPlaylists()
+		return m, cmd
 	case "down", "j":
-		c.cursor = min(len(c.playlists), c.cursor+1)
+		c.cursor = min(len(rows), c.cursor+1)
 	case "up", "k":
 		c.cursor = max(0, c.cursor-1)
+	case "home":
+		c.cursor = 0
+	case "end":
+		c.cursor = len(rows)
+	case "left", "h", "pgup", "right", "l", "f", "pgdown":
+		start, size := m.collectionPage()
+		if key == "left" || key == "h" || key == "pgup" {
+			size = -size
+		}
+		if next := start + size; next >= 0 && next < len(rows) {
+			c.cursor = next + 1
+		}
+	case "enter":
+		if c.cursor > 0 {
+			ref := rows[c.cursor-1].ref
+			if ref == nil {
+				c.notice = collectionFailure{label: "Playlist unavailable"}
+				return m, nil
+			}
+			c.notice = collectionFailure{}
+			cmd := m.openRef(ref)
+			return m, cmd
+		}
+	default:
+		return m, nil
 	}
+	c.notice = collectionFailure{}
 	return m, nil
 }
 
 func (m SourceModel) renderCollection() string {
 	c := m.collection
-	if c.uid == 0 {
-		return m.theme.primary.Render(ansi.Wrap("Sign in to browse your collection.", m.width, "")) + "\n" +
+	if c.uid <= 0 {
+		prompt := "Sign in to browse your collection."
+		if c.expired {
+			prompt = "Session expired. Sign in again."
+		}
+		return m.theme.primary.Render(ansi.Wrap(prompt, m.width, "")) + "\n" +
 			m.theme.muted.Render(ansi.Wrap("You can still paste a link.", m.width, "")) + "\n\n" +
 			m.tabHints(m.theme.key.Render("Enter")+"  "+m.theme.active.Render("[ Paste URL ]"))
 	}
 	heading := func(title string) string {
-		return m.theme.divider.Render("── ") + m.theme.key.Render(title) + m.theme.divider.Render(" "+strings.Repeat("─", max(0, m.width-4-len(title))))
+		label := m.theme.divider.Render("── ") + m.theme.key.Render(title) + " "
+		width := m.width - lipgloss.Width(label)
+		return label + m.theme.divider.Render(strings.Repeat("─", width))
 	}
-	lines := []string{heading("FAVORITES"), m.collectionRow(0, "♥", "Liked Tracks", nil), "", heading("MY PLAYLISTS")}
-	for i, p := range c.playlists {
-		lines = append(lines, m.collectionRow(i+1, "♪", p.title, p.count))
+	if c.help {
+		lines := []string{heading("COLLECTION KEYS")}
+		for _, row := range [][2]string{
+			{"↑ ↓  k j", "Move"},
+			{"← h PgUp", "Prev page"},
+			{"→ l f PgDn", "Next page"},
+			{"Home / End", "Likes / last"},
+			{"/", "Filter names"},
+			{"Enter", "Apply / open"},
+			{"Esc", "Cancel / clear"},
+			{"r", "Retry"},
+			{"? / Esc", "Close help"},
+			{"Shift+Tab", "Switch tab"},
+		} {
+			lines = append(lines, m.theme.key.Render(row[0])+strings.Repeat(" ", 12-lipgloss.Width(row[0]))+m.theme.primary.Render(row[1]))
+		}
+		return strings.Join(lines, "\n")
 	}
-	if len(c.playlists) == 0 {
-		lines = append(lines, m.theme.muted.Render("    —"))
+	rows := c.rows()
+	start, size := m.collectionPage()
+	end := min(start+size, len(rows))
+	section := m.playlistHeading(heading("MY PLAYLISTS"), start, end, len(rows))
+	lines := []string{heading("FAVORITES"), m.collectionRow(0, "♥", "Liked Tracks", nil), section}
+	for i, p := range rows[start:end] {
+		lines = append(lines, m.collectionRow(start+i+1, "♪", p.title, p.count))
 	}
-	lines = append(lines, m.theme.divider.Render(strings.Repeat("─", m.width)), m.tabHints(m.theme.key.Render("↑ ↓")+"  Move"))
-	return strings.Join(lines, "\n")
+	switch {
+	case c.listRead != nil:
+		lines = append(lines, m.theme.muted.Render("    Loading..."))
+	case c.listFailure.label != "":
+		lines = append(lines, m.renderCollectionFailure(c.listFailure, false))
+	case c.playlists == nil:
+		lines = append(lines, m.theme.muted.Render("r  Load playlists"))
+	case len(c.playlists) == 0:
+		lines = append(lines, m.theme.muted.Render("    No playlists yet"))
+	case len(rows) == 0:
+		lines = append(lines, m.theme.muted.Render("    No matches"))
+	}
+	for len(lines) < size+3 {
+		lines = append(lines, "")
+	}
+	return strings.Join(append(lines, m.theme.divider.Render(strings.Repeat("─", m.width)), m.collectionHints()), "\n")
+}
+
+func (m SourceModel) playlistHeading(rule string, start, end, total int) string {
+	c := m.collection
+	filtered := c.filter.Focused() || c.matches != nil
+	pager := ""
+	if total > 0 {
+		pager = fmt.Sprintf(" %d–%d of %d", start+1, end, total)
+	}
+	if filtered {
+		pager = fmt.Sprintf(" %d / %d", total, len(c.playlists))
+	}
+	if !c.filter.Focused() {
+		if start > 0 {
+			pager = " ‹" + pager
+		}
+		if end < total {
+			pager += " ›"
+		}
+	}
+	width := m.width - lipgloss.Width(pager)
+	if !filtered {
+		if width < lipgloss.Width("── MY PLAYLISTS ") {
+			return rule
+		}
+		return ansi.Truncate(rule, width, "") + m.theme.muted.Render(pager)
+	}
+	label := m.theme.key.Render("── MY PLAYLISTS ")
+	if width-lipgloss.Width(label) < 10 {
+		label = ""
+	}
+	width -= lipgloss.Width(label)
+	var field string
+	if c.filter.Focused() {
+		c.filter.SetWidth(max(1, width-3))
+		refreshInputViewport(&c.filter)
+		field = c.filter.View()
+	} else {
+		field = m.theme.primary.Render(ansi.Truncate("/ "+c.filter.Value(), width, "…"))
+	}
+	return label + field + strings.Repeat(" ", max(0, width-lipgloss.Width(field))) + m.theme.muted.Render(pager)
+}
+
+func (m SourceModel) collectionHints() string {
+	c := m.collection
+	rows := c.rows()
+	key := m.theme.key.Render
+	keys := key("?") + " Help"
+	if len(rows) > 0 {
+		filter := key("/") + " Filter"
+		if c.matches != nil {
+			filter = key("Esc") + " Clear"
+		}
+		keys = key("Enter") + " Open  " + filter + "  " + keys
+		if lipgloss.Width(keys) > m.width {
+			keys = key("Enter") + " Open  " + filter + "  " + key("?")
+		} else if m.width >= 60 {
+			keys = key("↑↓←→") + "  " + keys
+		}
+	}
+	switch {
+	case m.opening != nil:
+		keys = m.spinner.View() + " Loading...  " + key("Esc") + " Cancel"
+	case c.listRead != nil:
+		keys = key("Esc") + " Cancel  " + keys
+	case c.notice.label != "":
+		keys = m.renderCollectionFailure(c.notice, true)
+	case c.filter.Focused():
+		keys = key("Esc") + " Clear"
+		if len(rows) > 0 {
+			keys = key("Enter") + " Apply  " + keys
+		}
+	}
+	return m.tabHints(keys)
 }
 
 func (m SourceModel) collectionRow(index int, icon, title string, count *int) string {

@@ -55,6 +55,9 @@ func NewSourceModel(client *ya.Client) SourceModel {
 		urlInput: urlInput,
 		spinner:  s,
 	}
+	m.collection.filter = textinput.New()
+	m.collection.filter.Prompt = "/ "
+	m.collection.filter.Placeholder = "Filter playlists"
 	m.Resize(80, 24)
 	m.setTheme(darkTheme)
 	return m
@@ -63,6 +66,7 @@ func NewSourceModel(client *ya.Client) SourceModel {
 func (m *SourceModel) setTheme(t *theme) {
 	m.theme = t
 	m.urlInput.SetStyles(t.input)
+	m.collection.filter.SetStyles(t.input)
 	m.spinner.Style = t.accent
 }
 
@@ -89,6 +93,18 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	if pressed && key.String() == "shift+tab" {
 		m.cancelOpen()
 		return m.switchTab()
+	}
+	if result, ok := msg.(playlistListMsg); ok {
+		c := &m.collection
+		if m.collectionOpen && result.read != nil && result.read == c.listRead && result.read.uid == c.uid {
+			c.cancelList()
+			if result.err == nil {
+				c.playlists = result.rows
+			} else if !m.expireCollectionIfUnauthorized(result.err) {
+				c.listFailure = collectionError(result.err)
+			}
+		}
+		return m, nil
 	}
 	if m.opening != nil {
 		if pressed && key.String() == "esc" {
@@ -277,8 +293,18 @@ func (m SourceModel) switchTab() (SourceModel, tea.Cmd) {
 	m.collectionOpen = !m.collectionOpen
 	if m.collectionOpen {
 		m.urlInput.Blur()
-		return m, nil
+		if m.collection.filter.Focused() {
+			cmd := m.collection.filter.Focus()
+			return m, cmd
+		}
+		if m.collection.listFailure.label != "" {
+			return m, nil
+		}
+		cmd := m.loadPlaylists()
+		return m, cmd
 	}
+	m.collection.help = false
+	m.collection.cancelList()
 	cmd := m.urlInput.Focus()
 	return m, cmd
 }

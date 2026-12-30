@@ -1,0 +1,198 @@
+package ui
+
+import (
+	"fmt"
+	"image/color"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+
+	"ya-music/source"
+	"ya-music/utils"
+	"ya-music/ya"
+	"ya-music/ya/model"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/require"
+)
+
+func TestOpenOwnPlaylists(t *testing.T) {
+	const uuid = "4dc94b2f-e96b-2daf-a53c-ce71846901b3"
+	const list = "/users/42/playlists/list"
+	client := utils.NewHttpClient()
+	defer client.Cancel()
+	var paths []string
+	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, "GET", req.Method)
+		paths = append(paths, req.URL.RequestURI())
+		switch req.URL.Path {
+		case list:
+			return sourceResponse(`{"result":[
+				{"playlistUuid":"` + uuid + `","title":"Mix","trackCount":2},
+				{"owner":{"uid":"42"},"kind":9,"title":"Mix"},
+				{"uid":42,"kind":"3","title":"Jazz\n\u001b[31m🎶🎶🎶🎶🎶🎶🎶🎶🎶🎶🎶🎶","trackCount":0},
+				{"uid":17,"kind":9,"title":"Foreign"},
+				{"uid":42,"owner":{"uid":17},"kind":9,"title":"Conflicting owner"},
+				{"uid":42,"isSystem":true,"title":"System","kind":7},
+				{"uid":42,"generatedPlaylistType":"daily","title":"Generated","kind":8},
+				{"uid":42,"type":"missedLikes","title":"System mix","kind":10},
+				{"uid":42,"type":"recentTracks","title":"System recent","kind":11},
+				{"kind":9,"title":"No owner"},
+				{"uid":42,"kind":"9?other","title":"Bad kind"},
+				{"playlistUuid":"` + uuid + `?other","uid":42,"kind":9,"title":"Bad UUID"},
+				{"uid":42,"type":"custom","title":"missedLikes","kind":12}
+			]}`), nil
+		case "/playlist/" + uuid:
+			return sourceResponse(`{"result":{"tracks":[{"track":{"id":8,"title":"Z","available":true}},{"track":{"id":"7","title":"A","available":true}}]}}`), nil
+		case "/users/42/playlists/9":
+			return sourceResponse(`{"result":{"tracks":[{"track":{"id":9,"title":"Second","available":true}}]}}`), nil
+		case "/users/42/playlists/3":
+			return sourceResponse(`{"result":{"tracks":[]}}`), nil
+		default:
+			t.Fatalf("unexpected request %s", req.URL.Path)
+			return nil, nil
+		}
+	}))
+	root := StartUiWithDownloadDir(ya.NewClient(client), ya.DownloadOptions{}, t.TempDir())
+	root.tokenModel.uid = 42
+	update := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	update(TokenOkMsg{})
+	update(tea.WindowSizeMsg{Width: 40, Height: 20})
+	update(tea.PasteMsg{Content: "draft"})
+	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	load := update(toggle)
+	require.NotNil(t, load)
+	late := load()
+	update(keyCode(tea.KeyEsc))
+	update(late)
+	require.NotContains(t, root.View().Content, "Mix")
+	update(toggle)
+	update(update(toggle)())
+	update(toggle)
+	require.Nil(t, update(toggle))
+	require.NotContains(t, root.View().Content, "\x1b[31m")
+	view := ansi.Strip(root.View().Content)
+	require.NotContains(t, view, "Foreign")
+	require.NotContains(t, view, "System")
+	var rows []string
+	for line := range strings.SplitSeq(view, "\n") {
+		if strings.Contains(line, "♪") {
+			require.LessOrEqual(t, ansi.StringWidth(line), 40)
+			rows = append(rows, strings.Join(strings.Fields(line), " "))
+		}
+	}
+	require.Len(t, rows, 7)
+	require.Equal(t, "♪ missedLikes —", rows[6])
+	require.Equal(t, "♪ Mix 2 tracks", rows[0])
+	require.Equal(t, "♪ Mix —", rows[1])
+	require.Contains(t, rows[2], "Jazz")
+	require.Contains(t, rows[2], "… 0 tracks")
+	open := func() {
+		t.Helper()
+		update(keyCode(tea.KeyDown))
+		cmd := update(keyCode(tea.KeyEnter))
+		require.NotNil(t, cmd)
+		update(cmd().(tea.BatchMsg)[0]())
+	}
+	open()
+	require.Equal(t, UiStateDownloading, root.initState)
+	update(keyText("o"))
+	require.Equal(t, "Z", root.downloadModel.trackList.VisibleItems()[0].FilterValue())
+	update(keyCode(tea.KeySpace))
+	require.True(t, root.downloadModel.trackList.SelectedItem().(TrackListItem).marked)
+	update(update(keyText("b"))())
+	require.Contains(t, ansi.Strip(root.View().Content), "> ♪  Mix")
+	require.Equal(t, "draft", root.sourceModel.urlInput.Value())
+	open()
+	require.Equal(t, UiStateDownloading, root.initState)
+	item := root.downloadModel.trackList.SelectedItem().(TrackListItem)
+	require.Equal(t, "Second", item.FilterValue())
+	require.False(t, item.marked)
+	update(update(keyText("b"))())
+	require.Equal(t, 2, root.sourceModel.collection.cursor)
+	open()
+	require.Equal(t, UiStateSelectSource, root.initState)
+	for range 3 {
+		update(keyCode(tea.KeyDown))
+		require.Nil(t, update(keyCode(tea.KeyEnter)))
+	}
+	require.Equal(t, []string{list, list, "/playlist/" + uuid, "/users/42/playlists/9", "/users/42/playlists/3"}, paths)
+}
+
+func TestCollectionFilterAndPaging(t *testing.T) {
+	root := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
+	root.initState = UiStateSelectSource
+	root.sourceModel.collectionOpen = true
+	c := &root.sourceModel.collection
+	c.uid = 42
+	c.playlists = []collectionPlaylist{{title: "Other"}}
+	for i := 1; i <= 16; i++ {
+		c.playlists = append(c.playlists, collectionPlaylist{
+			title: fmt.Sprintf("Музыка %02d %s", i, strings.Repeat("я", 80)),
+			ref:   &source.Ref{Kind: source.KindLegacyPlaylist, Username: "42", PlaylistID: strconv.Itoa(i)},
+		})
+	}
+	send := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	view := func() string {
+		t.Helper()
+		v := ansi.Strip(root.View().Content)
+		require.LessOrEqual(t, lipgloss.Width(v), root.windowWidth)
+		require.LessOrEqual(t, lipgloss.Height(v), root.windowHeight)
+		return v
+	}
+	send(tea.WindowSizeMsg{Width: 29, Height: 12})
+	send(keyText("j"))
+	send(keyText("/"))
+	send(tea.PasteMsg{Content: "jr /?"})
+	send(keyCode(tea.KeyLeft))
+	send(keyText("f"))
+	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	send(toggle)
+	send(toggle)
+	require.Equal(t, "jr /f?", c.filter.Value())
+	require.Nil(t, send(keyCode(tea.KeyEnter)))
+	require.True(t, c.filter.Focused())
+	require.Contains(t, view(), "No matches")
+	require.NotContains(t, view(), "> ♥")
+	send(keyCode(tea.KeyEsc))
+	require.Contains(t, view(), "> ♪  Other")
+	send(tea.WindowSizeMsg{Width: 64, Height: 20})
+	send(keyText("/"))
+	send(tea.PasteMsg{Content: "мзк"})
+	require.Nil(t, send(keyCode(tea.KeyEnter)))
+	require.Equal(t, 10, strings.Count(view(), "♪"))
+	send(keyText("f"))
+	send(keyCode(tea.KeyRight))
+	require.Contains(t, view(), "> ♪  Музыка 11")
+	send(keyText("?"))
+	require.Contains(t, view(), "COLLECTION KEYS")
+	send(keyCode(tea.KeyEsc))
+	require.Contains(t, view(), "/ мзк")
+	send(keyCode(tea.KeyEnd))
+	require.Equal(t, "16", c.rows()[c.cursor-1].ref.PlaylistID)
+	require.NotNil(t, send(keyCode(tea.KeyEnter)))
+	send(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{{ID: "1", Title: "Song"}}}})
+	require.Equal(t, UiStateDownloading, root.initState)
+	send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	send(tea.BackgroundColorMsg{Color: color.White})
+	send(send(keyText("b"))())
+	require.Contains(t, view(), "> ♪  Музыка 16")
+	require.Equal(t, 2, strings.Count(view(), "♪"))
+	send(keyCode(tea.KeyPgUp))
+	require.Contains(t, view(), "> ♪  Музыка 01")
+	send(keyCode(tea.KeyHome))
+	require.Contains(t, view(), "> ♥")
+	send(keyCode(tea.KeyEsc))
+	require.Contains(t, view(), "> ♪  Other")
+}

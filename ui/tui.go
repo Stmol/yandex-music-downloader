@@ -34,6 +34,11 @@ type ShutdownRequestedMsg struct {
 	Reason string
 }
 
+type fieldPasteMsg struct {
+	target string
+	result tea.Msg
+}
+
 type Model struct {
 	initState     UiState
 	tokenModel    TokenModel
@@ -47,11 +52,45 @@ func (m Model) Init() tea.Cmd {
 	return tea.Batch(m.tokenModel.Init(), tea.RequestBackgroundColor)
 }
 
+func (m *Model) pasteTarget() string {
+	switch m.initState {
+	case UiStateTokenInput:
+		if m.tokenModel.inputField.Focused() {
+			return "token"
+		}
+	case UiStateSelectSource:
+		if m.sourceModel.collectionOpen {
+			if m.sourceModel.collection.filter.Focused() {
+				return "playlists"
+			}
+		} else if m.sourceModel.urlInput.Focused() {
+			return "url"
+		}
+	case UiStateDownloading:
+		if m.downloadModel.isFiltering() {
+			return "tracks"
+		}
+	}
+	return ""
+}
+
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	return m.update(msg, textinput.Paste)
+}
+
+func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	// Message values can contain OAuth tokens, pasted text or keystrokes.
 	utils.Debug(fmt.Sprintf("Update: %T", msg))
+
+	// A delayed clipboard read must never move masked input into a visible field.
+	if paste, ok := msg.(fieldPasteMsg); ok {
+		if paste.target != m.pasteTarget() {
+			return m, nil
+		}
+		msg = paste.result
+	}
 
 	switch msg := msg.(type) {
 	case tea.BlurMsg:
@@ -87,6 +126,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+c" {
 			return m.handleShutdown("ctrl_c")
 		}
+		if msg.String() == "ctrl+v" {
+			target := m.pasteTarget()
+			if target == "" {
+				return m, nil
+			}
+			return m, func() tea.Msg { return fieldPasteMsg{target, readClipboard()} }
+		}
 
 	case BackToURLMsg:
 		if m.initState != UiStateDownloading || msg.generation != m.downloadModel.sessionGeneration {
@@ -115,6 +161,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.sourceModel.cancelOpen()
+		if m.sourceModel.expireCollectionIfUnauthorized(msg.err) && msg.read.collection {
+			return m, nil
+		}
+		if msg.read.collection {
+			if failure := collectionOpenFailure(msg); failure.label != "" {
+				m.sourceModel.collection.notice = failure
+				return m, nil
+			}
+		}
 		if msg.err != nil {
 			cmd := m.sourceModel.failOpen(msg.err, m.tokenModel.currentToken)
 			return m, cmd
@@ -247,6 +302,7 @@ func refreshInputViewport(field *textinput.Model) {
 
 func (m Model) handleShutdown(reason string) (tea.Model, tea.Cmd) {
 	m.sourceModel.cancelOpen()
+	m.sourceModel.collection.cancelList()
 	downloadModel, cmd := m.downloadModel.quitOrCancelAfter(reason, true)
 	m.downloadModel = downloadModel
 	return m, cmd

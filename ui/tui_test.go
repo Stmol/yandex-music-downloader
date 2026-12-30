@@ -33,6 +33,46 @@ func TestDebugLogOmitsTokenValues(t *testing.T) {
 	}
 }
 
+func TestDelayedPasteStaysInOriginalField(t *testing.T) {
+	m := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
+	send := func(msg tea.Msg) tea.Cmd {
+		next, cmd := m.Update(msg)
+		m = next.(Model)
+		return cmd
+	}
+	paste := func(text string) tea.Cmd {
+		next, cmd := m.update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl}, func() tea.Msg {
+			return tea.PasteMsg{Content: text}
+		})
+		m = next.(Model)
+		require.NotNil(t, cmd)
+		return cmd
+	}
+	send(TokenReadFromFileMsg{})
+	token := paste("TOKEN")
+	send(keyCode(tea.KeyEnter))
+	send(TokenOkMsg{})
+	send(token())
+	require.Empty(t, m.sourceModel.urlInput.Value())
+
+	c := &m.sourceModel.collection
+	c.uid = 42
+	c.playlists = []collectionPlaylist{{title: "Mix"}}
+	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	url := paste("draft")
+	send(toggle)
+	send(keyText("/"))
+	send(url())
+	require.Empty(t, c.filter.Value())
+	filter := paste("mix")
+	send(filter())
+	require.Equal(t, "mix", c.filter.Value())
+	late := paste("late")
+	send(toggle)
+	send(late())
+	require.Empty(t, m.sourceModel.urlInput.Value())
+}
+
 func TestTokenEntryAndSavePromptHideToken(t *testing.T) {
 	m := NewTokenModel(nil)
 	m, _ = m.Update(TokenReadFromFileMsg{Err: os.ErrNotExist})
