@@ -58,8 +58,6 @@ If you see `Network or service error`, check your connection and press `Enter` t
 
 ![Y saves the token in plain text to token.txt. N uses it for this session only.](assets/img_save_token.png)
 
-<img src="assets/img_copy_link.png" alt="Share and Copy link in Yandex Music" width="350" />
-
 ![Album URL pasted into the source screen](assets/img_paste_link.png)
 
 </details>
@@ -116,11 +114,11 @@ In wide windows, the artist’s name follows the title in each row. Long titles 
 
 The local filter looks for fuzzy matches in the title, track version or any artist’s name. Matching characters are underlined. When an artist matches, the details line above the list shows their name first.
 
-![Two matching Live tracks marked with check marks before their numbers](assets/img_filtered_tracks.png)
+![Light theme with both Live matches marked and the matching letters underlined](assets/img_filtered_tracks.png)
 
-Press `Esc` to clear the filter. Both marks remain. Here we added eight more with `Space`. Check the header count and press `D`.
+Press `Esc` to clear the filter. Both marks remain. Here we added eight more with `Space`. Press `i` to view track details. Check the header count and press `D`.
 
-![Ten tracks selected in source order with FLAC enabled](assets/img_ready_to_download.png)
+![Wide queue with ten tracks selected for FLAC download and the cover and details for track 7 on the right](assets/img_ready_to_download.png)
 
 Filtering, hiding duplicates and sorting preserve marks. Downloads follow the displayed order when started. Sorting during a run leaves its queue unchanged.
 
@@ -185,6 +183,13 @@ After moving one live recording, press `Shift+R`.
 ### Keyboard shortcuts
 
 Press `?` for all shortcuts. Scroll with `↑` / `↓` or `Page Up` / `Page Down`. Press `?` or `Esc` to return to the same track or control without clearing your filter or marks. Progress stays visible and `q` still cancels an active download or quits when idle. While typing a filter, `?` and `q` enter text. Apply it with `Enter` to use shortcuts.
+
+<details>
+<summary>Queue help during a download</summary>
+
+![Keyboard shortcuts with alerts off and four of ten tracks processed](assets/img_queue_help.png)
+
+</details>
 
 #### Navigation
 
