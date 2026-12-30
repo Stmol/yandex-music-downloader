@@ -114,7 +114,7 @@ YAMDL starts with a dark palette and switches to a light one if the terminal rep
 
 - Move with `↑` / `↓`, change pages with `←` / `→` and jump to **Liked Tracks** with `Home`. Press `?` for help.
 - Press `/` to filter playlist titles. If there are matches, press `Enter` to apply the filter, then `Enter` again to open the selected row. The queue has its own track filter.
-- Counts show the original number of tracks. Check the queue for `Ready` tracks. For likes, YAMDL reads metadata in batches and reports missing entries separately.
+- Counts show the original number of tracks. Check the queue for `Ready` tracks. YAMDL fetches missing metadata for likes and playlists in batches and reports how many entries it skipped. If the playlist is incomplete, press `r` to retry.
 - Press `Esc` to cancel a read or clear the filter. If one list fails to load and your session is still valid, you can still use the other one. Follow the retry hint (`r` or `Enter`).
 
 When the queue is idle, `b` clears marks and returns to the same collection row and filter or clears the URL you opened. After browsing your collection, press `Shift+Tab` to resume editing your draft.

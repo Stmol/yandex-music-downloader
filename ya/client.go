@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"ya-music/utils"
 	"ya-music/ya/lossless"
 	"ya-music/ya/model"
@@ -54,7 +55,7 @@ type Client struct {
 	mp3Downloader      trackDownloadFunc
 	mp3Tagger          artifactTagger
 	m4aTagger          m4aTagger
-	userUID            int
+	userUID            atomic.Int64
 }
 
 func NewClient(httpClient *utils.HttpClient) *Client {
@@ -72,11 +73,16 @@ func NewClient(httpClient *utils.HttpClient) *Client {
 // WithContext scopes requests to ctx without canceling other operations.
 func (c *Client) WithContext(ctx context.Context) *Client {
 	scoped := NewClient(c.httpClient.WithContext(ctx))
-	scoped.userUID = c.userUID
+	scoped.userUID.Store(c.userUID.Load())
 	return scoped
 }
 
+func (c *Client) APIUnauthorized() bool {
+	return c != nil && c.httpClient != nil && c.httpClient.APIUnauthorized()
+}
+
 func (c *Client) SetToken(token string) {
+	c.userUID.Store(0)
 	c.httpClient.SetToken(token)
 }
 
@@ -128,7 +134,7 @@ func (c *Client) AccountStatus() (*model.Account, error) {
 	}
 
 	if uid := data.Result.Account.Uid; uid != 0 {
-		c.userUID = uid
+		c.userUID.Store(int64(uid))
 	}
 
 	return &data.Result.Account, nil
@@ -194,48 +200,59 @@ func (c *Client) ArtistDirectAlbums(id string) ([]model.Album, error) {
 	return all, nil
 }
 
-func (c *Client) LikedTracks(uid int) ([]model.LikedTrack, error) {
+func (c *Client) LikedTracks(uid int) ([]model.CollectionTrack, string, error) {
 	var data struct {
 		Result struct {
 			Library struct {
-				UID        model.FlexibleID   `json:"uid"`
-				Tracks     []model.LikedTrack `json:"tracks"`
-				TrackCount *int               `json:"trackCount"`
-				Total      *int               `json:"total"`
-				HasMore    bool               `json:"hasMore"`
+				PlaylistUUID model.FlexibleID        `json:"playlistUuid"`
+				UID          model.FlexibleID        `json:"uid"`
+				Tracks       []model.CollectionTrack `json:"tracks"`
+				TrackCount   *int                    `json:"trackCount"`
+				Total        *int                    `json:"total"`
+				HasMore      bool                    `json:"hasMore"`
 			} `json:"library"`
 			Pager model.Pager `json:"pager"`
 		} `json:"result"`
 	}
 	endpoint := fmt.Sprintf("%s/users/%d/likes/tracks?if-modified-since-revision=0", baseURL, uid)
 	if err := c.fetchJSON(endpoint, &data, "liked tracks"); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	library := data.Result.Library
 	if library.UID != "" && library.UID.String() != strconv.Itoa(uid) {
-		return nil, errors.New("liked tracks account mismatch")
+		return nil, "", errors.New("liked tracks account mismatch")
 	}
 	n := len(library.Tracks)
 	if library.Tracks == nil || library.HasMore || data.Result.Pager.Total > n ||
 		(library.TrackCount != nil && *library.TrackCount != n) || (library.Total != nil && *library.Total != n) {
-		return nil, fmt.Errorf("missing or incomplete liked tracks")
+		return nil, "", fmt.Errorf("missing or incomplete liked tracks")
 	}
-	return library.Tracks, nil
+	return library.Tracks, library.PlaylistUUID.String(), nil
 }
 
 func (c *Client) Tracks(ids []string) ([]model.Track, error) {
-	body, err := c.httpClient.PostAPIForm(baseURL+"/tracks", url.Values{"track-ids": ids})
+	body, err := c.httpClient.PostAPIForm(baseURL+"/tracks", url.Values{
+		"track-ids":      ids,
+		"with-positions": {"true"},
+	})
 	if err != nil {
 		return nil, err
 	}
 	var data struct {
-		model.TracksResponse
-		Error *json.RawMessage `json:"error"`
+		Result []model.CollectionMetadata `json:"result"`
+		Error  *json.RawMessage           `json:"error"`
 	}
 	if json.Unmarshal(body, &data) != nil || data.Result == nil || data.Error != nil {
 		return nil, errors.New("invalid tracks response")
 	}
-	return data.Result, nil
+	tracks := make([]model.Track, 0, len(data.Result))
+	for _, item := range data.Result {
+		if item.Available != nil {
+			item.Track.Available = *item.Available
+			tracks = append(tracks, item.Track)
+		}
+	}
+	return tracks, nil
 }
 
 func (c *Client) UserPlaylists(uid int) ([]model.PlaylistSummary, error) {
@@ -251,12 +268,42 @@ func (c *Client) UserPlaylists(uid int) ([]model.PlaylistSummary, error) {
 	return data.Result, nil
 }
 
+func userPlaylistURL(username, id string) string {
+	return fmt.Sprintf("%s/users/%s/playlists/%s", baseURL, username, id)
+}
+
+func playlistUUIDURL(id string) string {
+	return fmt.Sprintf("%s/playlist/%s", baseURL, id)
+}
+
+var ErrIncompletePlaylist = errors.New("incomplete playlist")
+
+func (c *Client) CollectionPlaylist(uuid, username, kind string) ([]model.CollectionTrack, error) {
+	endpoint := userPlaylistURL(username, kind)
+	if uuid != "" {
+		endpoint = playlistUUIDURL(uuid)
+	}
+	var data struct {
+		Result struct {
+			Tracks     []model.CollectionTrack `json:"tracks"`
+			TrackCount *int                    `json:"trackCount"`
+		} `json:"result"`
+	}
+	if err := c.fetchJSON(endpoint, &data, "playlist"); err != nil {
+		return nil, err
+	}
+	if n := data.Result.TrackCount; n != nil && *n != len(data.Result.Tracks) {
+		return nil, ErrIncompletePlaylist
+	}
+	return data.Result.Tracks, nil
+}
+
 func (c *Client) UsersPlaylist(id string, username string) (*model.Playlist, error) {
-	return c.fetchPlaylist(fmt.Sprintf("%s/users/%s/playlists/%s", baseURL, username, id))
+	return c.fetchPlaylist(userPlaylistURL(username, id))
 }
 
 func (c *Client) PlaylistByUUID(id string) (*model.Playlist, error) {
-	return c.fetchPlaylist(fmt.Sprintf("%s/playlist/%s", baseURL, id))
+	return c.fetchPlaylist(playlistUUIDURL(id))
 }
 
 func (c *Client) Chart(region string) (*model.Playlist, error) {
@@ -441,14 +488,14 @@ func (c *Client) downloadTrackLossless(track model.Track, outputDir string, opti
 		"format", AudioFormatFLAC,
 	)
 
-	if c.userUID == 0 {
+	if c.userUID.Load() == 0 {
 		if _, err := c.AccountStatus(); err != nil {
 			c.logTrackFailure(trackCtx, "account_status", err)
 			return "", fmt.Errorf("failed to verify account status: %w", err)
 		}
 	}
 
-	info, err := c.losslessDownloader.GetDownloadInfo(c.requestContext(trackCtx, "lossless_info", "fetch_lossless_download_info"), track.ID.String(), c.userUID)
+	info, err := c.losslessDownloader.GetDownloadInfo(c.requestContext(trackCtx, "lossless_info", "fetch_lossless_download_info"), track.ID.String(), int(c.userUID.Load()))
 	if err != nil {
 		c.logTrackFailure(trackCtx, "lossless_info", err)
 		return "", fmt.Errorf("failed to get lossless download info: %w", err)

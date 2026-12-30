@@ -35,11 +35,13 @@ type ShutdownRequestedMsg struct {
 }
 
 type fieldPasteMsg struct {
-	target string
-	result tea.Msg
+	target  string
+	session uint64
+	result  tea.Msg
 }
 
 type Model struct {
+	pasteSession  uint64
 	initState     UiState
 	tokenModel    TokenModel
 	sourceModel   SourceModel
@@ -79,6 +81,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
+	next, cmd := m.dispatch(msg, readClipboard)
+	if next.pasteTarget() != m.pasteTarget() {
+		next.pasteSession++
+	}
+	return next, cmd
+}
+
+func (m Model) dispatch(msg tea.Msg, readClipboard tea.Cmd) (Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	// Message values can contain OAuth tokens, pasted text or keystrokes.
@@ -86,7 +96,7 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 
 	// A delayed clipboard read must never move masked input into a visible field.
 	if paste, ok := msg.(fieldPasteMsg); ok {
-		if paste.target != m.pasteTarget() {
+		if paste.session != m.pasteSession || paste.target != m.pasteTarget() {
 			return m, nil
 		}
 		msg = paste.result
@@ -131,7 +141,8 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 			if target == "" {
 				return m, nil
 			}
-			return m, func() tea.Msg { return fieldPasteMsg{target, readClipboard()} }
+			session := m.pasteSession
+			return m, func() tea.Msg { return fieldPasteMsg{target, session, readClipboard()} }
 		}
 
 	case BackToURLMsg:
@@ -175,9 +186,10 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 				return m, cmd
 			}
 			msg.result.Tracks = likes.tracks
+			msg.skipped = likes.done - len(likes.tracks)
 		}
 		m.sourceModel.cancelOpen()
-		if m.sourceModel.expireCollectionIfUnauthorized(msg.err) && msg.read.collection {
+		if m.sourceModel.expireCollectionIfUnauthorized(msg.unauthorized) && msg.read.collection {
 			return m, nil
 		}
 		if msg.read.collection {
@@ -194,11 +206,8 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 		m.sourceModel.collection.cancelReads()
 		m.initState = UiStateDownloading
 		m.downloadModel.AddTracks(msg.result.Tracks)
-		if likes := msg.read.likes; likes != nil {
-			m.downloadModel.skippedLikes = likes.done - len(likes.tracks)
-		} else {
-			m.downloadModel.SetSkippedAlbums(msg.result.SkippedAlbums)
-		}
+		m.downloadModel.skippedTracks = msg.skipped
+		m.downloadModel.SetSkippedAlbums(msg.result.SkippedAlbums)
 		m.resizeToWindow()
 
 		cmds = append(cmds, m.downloadModel.Init())
@@ -214,9 +223,14 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, newCmd)
 
 	case UiStateDownloading:
-		if event, ok := msg.(DownloadProgressUpdateMsg); ok && event.progress.errMsg != "" {
-			event.progress.errMsg = redactToken(event.progress.errMsg, m.tokenModel.currentToken)
-			msg = event
+		if event, ok := msg.(DownloadProgressUpdateMsg); ok {
+			if event.completed && event.events == m.downloadModel.sessionEvents {
+				m.sourceModel.expireCollectionIfUnauthorized(m.sourceModel.client.APIUnauthorized())
+			}
+			if event.progress.errMsg != "" {
+				event.progress.errMsg = redactToken(event.progress.errMsg, m.tokenModel.currentToken)
+				msg = event
+			}
 		}
 		newDownloadModel, newCmd := m.downloadModel.Update(msg)
 		m.downloadModel = newDownloadModel
@@ -321,7 +335,7 @@ func refreshInputViewport(field *textinput.Model) {
 	field.SetCursor(pos)
 }
 
-func (m Model) handleShutdown(reason string) (tea.Model, tea.Cmd) {
+func (m Model) handleShutdown(reason string) (Model, tea.Cmd) {
 	m.sourceModel.cancelOpen()
 	m.sourceModel.collection.cancelReads()
 	m.sourceModel.collection = collectionModel{}

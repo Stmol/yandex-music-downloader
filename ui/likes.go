@@ -10,9 +10,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// A local request budget, not a provider limit.
-const likesBatchSize = 50
-
 type likesOpen struct {
 	client *ya.Client
 	done   int
@@ -41,11 +38,11 @@ func (m *SourceModel) openLikes() tea.Cmd {
 func (m *SourceModel) nextLikesBatch() tea.Cmd {
 	read := m.opening
 	start := read.likes.done
-	end := min(start+likesBatchSize, len(m.collection.likes))
+	end := min(start+source.CollectionBatchSize, len(m.collection.likes))
 	batch := m.collection.likes[start:end]
 	load := read.likes.client.Tracks
 	return func() tea.Msg {
-		tracks, err := source.ResolveLikedBatch(batch, load)
-		return sourceOpenMsg{read: read, result: source.Result{Tracks: tracks}, err: err, likesEnd: end}
+		tracks, err := source.ResolveCollectionBatch(batch, load)
+		return sourceOpenMsg{read: read, result: source.Result{Tracks: tracks}, err: err, likesEnd: end, unauthorized: read.likes.client.APIUnauthorized()}
 	}
 }

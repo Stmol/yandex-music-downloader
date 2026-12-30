@@ -3,6 +3,8 @@ package ui
 import (
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/iotest"
 
@@ -32,6 +34,7 @@ func TestPlaylistListFailures(t *testing.T) {
 		t.Run(tc.want, func(t *testing.T) {
 			client := utils.NewHttpClient()
 			defer client.Cancel()
+			client.SetToken("TOKEN")
 			calls := 0
 			client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
 				require.Equal(t, "/users/42/playlists/list", req.URL.Path)
@@ -48,7 +51,7 @@ func TestPlaylistListFailures(t *testing.T) {
 			}))
 			m := NewSourceModel(ya.NewClient(client))
 			m.collection.uid = 42
-			m.collection.likes = []model.LikedTrack{}
+			m.collection.likes = []model.CollectionTrack{}
 			m.Resize(29, 10)
 			send := func(msg tea.Msg) tea.Cmd {
 				var cmd tea.Cmd
@@ -96,6 +99,7 @@ func TestPlaylistListFailures(t *testing.T) {
 func TestURLUnauthorizedExpiresCollection(t *testing.T) {
 	client := utils.NewHttpClient()
 	defer client.Cancel()
+	client.SetToken("TOKEN")
 	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path == "/users/42/playlists/list" {
 			return sourceResponse(`{"result":[{"uid":42,"kind":7,"title":"Private mix"}]}`), nil
@@ -111,7 +115,7 @@ func TestURLUnauthorizedExpiresCollection(t *testing.T) {
 		return cmd
 	}
 	send(TokenOkMsg{})
-	root.sourceModel.collection.likes = []model.LikedTrack{}
+	root.sourceModel.collection.likes = []model.CollectionTrack{}
 	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	send(send(toggle)())
 	require.Contains(t, root.View().Content, "Private mix")
@@ -130,6 +134,7 @@ func TestURLUnauthorizedExpiresCollection(t *testing.T) {
 func TestPlaylistRetrySelection(t *testing.T) {
 	client := utils.NewHttpClient()
 	defer client.Cancel()
+	client.SetToken("TOKEN")
 	var paths []string
 	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
 		paths = append(paths, req.URL.Path)
@@ -156,7 +161,7 @@ func TestPlaylistRetrySelection(t *testing.T) {
 		return cmd
 	}
 	send(TokenOkMsg{})
-	root.sourceModel.collection.likes = []model.LikedTrack{}
+	root.sourceModel.collection.likes = []model.CollectionTrack{}
 	send(tea.WindowSizeMsg{Width: 29, Height: 12})
 	send(send(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})())
 	send(keyText("/"))
@@ -191,4 +196,84 @@ func TestPlaylistRetrySelection(t *testing.T) {
 	require.NotContains(t, view, "SECRET")
 	const target = "/users/42/playlists/8"
 	require.Equal(t, []string{"/users/42/playlists/list", target, target, target, target, target}, paths)
+}
+
+func TestPartialArtistUnauthorizedExpiresCollection(t *testing.T) {
+	h := utils.NewHttpClient()
+	defer h.Cancel()
+	h.SetToken("TOKEN")
+	h.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Path {
+		case "/artists/7/direct-albums":
+			return sourceResponse(`{"result":{"albums":[{"id":1},{"id":2}]}}`), nil
+		case "/albums/1/with-tracks":
+			return sourceResponse(`{"result":{"id":1,"volumes":[[{"id":"4","available":true}]]}}`), nil
+		}
+		resp := sourceResponse("")
+		resp.StatusCode = 401
+		return resp, nil
+	}))
+	root := StartUiWithDownloadDir(ya.NewClient(h), ya.DownloadOptions{}, t.TempDir())
+	root.initState = UiStateSelectSource
+	root.sourceModel.collection = newCollection(42)
+	root.sourceModel.urlInput.SetValue("https://music.yandex.ru/artist/7")
+	next, cmd := root.Update(keyCode(tea.KeyEnter))
+	next, _ = next.Update(cmd().(tea.BatchMsg)[0]())
+	root = next.(Model)
+	require.Equal(t, UiStateDownloading, root.initState)
+	require.Len(t, root.downloadModel.tracksProgress, 1)
+	require.True(t, root.sourceModel.collection.expired)
+}
+
+func TestDownloadAuthorizationExpiresCollection(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		expired bool
+	}{
+		{"API", 401, true},
+		{"denied", 403, false},
+		{"CDN", 401, false},
+		{"redirect", 401, false},
+		{"fallback", 401, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := utils.NewHttpClient()
+			defer h.Cancel()
+			h.SetToken("TOKEN")
+			h.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/account/status" {
+					return sourceResponse(`{"result":{"account":{"uid":42}}}`), nil
+				}
+				if tc.name == "redirect" && req.URL.Path == "/tracks/4/download-info" {
+					return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"https://cdn.invalid/file"}}, Body: http.NoBody}, nil
+				}
+				if tc.name == "CDN" && req.URL.Path == "/tracks/4/download-info" {
+					return sourceResponse(`{"result":[{"bitrateInKbps":320,"downloadInfoUrl":"https://cdn.invalid/file"}]}`), nil
+				}
+				resp := sourceResponse("")
+				resp.StatusCode = tc.status
+				return resp, nil
+			}))
+			dir := t.TempDir()
+			options := ya.DownloadOptions{}
+			want := TrackStatusError
+			if tc.name == "fallback" {
+				options.AudioFormat = ya.AudioFormatFLAC
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "Song.mp3"), nil, 0600))
+				want = TrackStatusAlreadyExists
+			}
+			root := StartUiWithDownloadDir(ya.NewClient(h), options, dir)
+			root.initState = UiStateDownloading
+			root.sourceModel.collection = newCollection(42)
+			root.downloadModel.AddTracks([]model.Track{{ID: "4", Available: true, Title: "Song"}})
+			next, cmd := root.Update(keyText("D"))
+			for cmd != nil {
+				next, cmd = next.Update(cmd())
+			}
+			root = next.(Model)
+			require.Equal(t, want, root.downloadModel.tracksProgress[0].status)
+			require.Equal(t, tc.expired, root.sourceModel.collection.expired)
+		})
+	}
 }

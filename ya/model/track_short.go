@@ -5,7 +5,14 @@ type TrackShort struct {
 	Track Track      `json:"track"`
 }
 
-type LikedTrack struct {
-	TrackShort
-	AlbumID FlexibleID `json:"albumId"`
+// CollectionMetadata keeps missing availability distinct from an explicit false.
+type CollectionMetadata struct {
+	Track
+	Available *bool `json:"available"`
+}
+
+type CollectionTrack struct {
+	ID       FlexibleID         `json:"id"`
+	AlbumID  FlexibleID         `json:"albumId"`
+	Embedded CollectionMetadata `json:"track"`
 }

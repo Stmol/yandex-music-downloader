@@ -27,9 +27,14 @@ type HTTPStatusError struct {
 	readErr    error
 }
 
+func sensitiveDiagnostic(text string) bool {
+	text = strings.ToLower(text)
+	return strings.Contains(text, "://") || strings.Contains(text, "oauth") || strings.Contains(text, "authorization") || strings.Contains(text, "bearer")
+}
+
 func newHTTPStatusError(statusCode int, body []byte) *HTTPStatusError {
 	text := strings.TrimSpace(string(body))
-	if strings.Contains(text, "://") || !utf8.ValidString(text) || !isMostlyPrintable(body) {
+	if sensitiveDiagnostic(text) || !utf8.ValidString(text) || !isMostlyPrintable(body) {
 		text = ""
 	}
 	text = SanitizeTerminalText(text)

@@ -23,10 +23,12 @@ type sourceRead struct {
 }
 
 type sourceOpenMsg struct {
-	read     *sourceRead
-	result   source.Result
-	err      error
-	likesEnd int
+	unauthorized bool
+	read         *sourceRead
+	result       source.Result
+	err          error
+	likesEnd     int
+	skipped      int
 }
 
 type SourceModel struct {
@@ -100,12 +102,13 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 			pending := c.pendingLikes
 			c.cancelLikes()
 			if result.err == nil {
-				c.likes = result.tracks
+				c.likes, c.likesUUID = result.tracks, result.playlistUUID
+				m.excludeLikedPlaylist()
 				if pending {
 					cmd := m.openLikes()
 					return m, cmd
 				}
-			} else if !m.expireCollectionIfUnauthorized(result.err) {
+			} else if !m.expireCollectionIfUnauthorized(result.unauthorized) {
 				c.likesFailure = collectionError(result.err, "Liked tracks unavailable")
 			}
 		}
@@ -117,7 +120,8 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 			c.cancelList()
 			if result.err == nil {
 				c.playlists = result.rows
-			} else if !m.expireCollectionIfUnauthorized(result.err) {
+				m.excludeLikedPlaylist()
+			} else if !m.expireCollectionIfUnauthorized(result.unauthorized) {
 				c.listFailure = collectionError(result.err, "Playlist unavailable")
 			}
 		}
@@ -206,8 +210,21 @@ func (m *SourceModel) openRef(ref *source.Ref) tea.Cmd {
 	client := m.client
 	return tea.Batch(func() tea.Msg {
 		defer cancel()
-		result, err := source.ResolveRefContext(ctx, client.WithContext(ctx), ref)
-		return sourceOpenMsg{read: read, result: result, err: err}
+		scoped := client.WithContext(ctx)
+		msg := sourceOpenMsg{read: read}
+		if read.collection {
+			entries, err := scoped.CollectionPlaylist(ref.PlaylistUUID, ref.Username, ref.PlaylistID)
+			if err != nil {
+				msg.err = err
+			} else {
+				msg.result.Tracks, msg.err = source.ResolveCollectionPlaylist(ctx, entries, scoped.Tracks)
+				msg.skipped = len(entries) - len(msg.result.Tracks)
+			}
+		} else {
+			msg.result, msg.err = source.ResolveRefContext(ctx, scoped, ref)
+		}
+		msg.unauthorized = scoped.APIUnauthorized()
+		return msg
 	}, m.spinner.Tick)
 }
 
