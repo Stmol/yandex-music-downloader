@@ -83,7 +83,7 @@ func TestProgressMatchesQueueEdgesOnResize(t *testing.T) {
 		m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: 34})
 		for _, done := range []int{1, 2} {
 			m.sessionCompletedCount, m.sessionSavedCount = done, done
-			line := ansi.Strip(m.renderProgress())
+			line := m.renderProgress()
 			require.Equal(t, width, lipgloss.Width(line))
 			if width == 30 {
 				require.Contains(t, line, fmt.Sprintf("%d/2 jobs %d saved %da 0q", done, done, 2-done))
@@ -91,7 +91,14 @@ func TestProgressMatchesQueueEdgesOnResize(t *testing.T) {
 			require.Equal(t, lipgloss.Width(m.renderTrackList()), lipgloss.Width(line))
 			require.Equal(t, lipgloss.Width(renderActionBar(m)), lipgloss.Width(line))
 			if done == 2 {
-				require.True(t, strings.HasSuffix(line, string(m.progress.Full)))
+				canvas := lipgloss.NewCanvas(width, 1).Compose(lipgloss.NewLayer(line))
+				edge := canvas.CellAt(width-1, 0)
+				require.Equal(t, "▌", edge.Content)
+				require.Nil(t, edge.Style.Bg)
+				require.NotNil(t, edge.Style.Fg)
+				require.NotEqual(t, canvas.CellAt(width-5, 0).Style.Fg, edge.Style.Fg)
+			} else {
+				require.True(t, strings.HasSuffix(ansi.Strip(line), "░"))
 			}
 		}
 	}

@@ -264,6 +264,7 @@ type DownloadModel struct {
 func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) DownloadModel {
 	p := progress.New(
 		progress.WithDefaultBlend(),
+		progress.WithFillCharacters(progress.DefaultFullCharFullBlock, progress.DefaultEmptyCharBlock),
 		progress.WithWidth(75),
 		progress.WithoutPercentage(),
 	)
@@ -1258,7 +1259,16 @@ func (m DownloadModel) renderProgress() string {
 		return ansi.Truncate(stats, width, "…")
 	}
 	m.progress.SetWidth(remaining)
-	return stats + "  " + m.progress.ViewAs(m.sessionProgress())
+	bar := m.progress.ViewAs(m.sessionProgress())
+	// Stop at the center of the border cell, keeping the gradient's foreground
+	// without painting a background that can extend into the terminal margin.
+	if !strings.ContainsRune(bar, m.progress.Empty) {
+		full := string(m.progress.Full)
+		if i := strings.LastIndex(bar, full); i >= 0 {
+			bar = bar[:i] + string(progress.DefaultFullCharHalfBlock) + bar[i+len(full):]
+		}
+	}
+	return stats + "  " + bar
 }
 
 func (m DownloadModel) sessionProgress() float64 {
