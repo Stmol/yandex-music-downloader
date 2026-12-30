@@ -90,6 +90,27 @@ func TestShutdownRequestedMsgCancelsDownloadsBeforeQuit(t *testing.T) {
 	assert.Nil(t, cmd)
 }
 
+func TestShutdownDuringCancellationWaitsForSessionEnd(t *testing.T) {
+	for _, exit := range []tea.Msg{
+		tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl},
+		ShutdownRequestedMsg{Reason: "signal_sigterm"},
+	} {
+		m := StartUi(nil)
+		m.initState = UiStateDownloading
+		m.downloadModel.client = nil
+		m.downloadModel.isDownloading = true
+		root, cmd := m.Update(keyText("q"))
+		require.Nil(t, cmd)
+		root, cmd = root.Update(exit)
+		require.Nil(t, cmd)
+		root, cmd = root.Update(keyText("q"))
+		require.Nil(t, cmd)
+		_, cmd = root.Update(DownloadEndMsg{})
+		require.NotNil(t, cmd, "%T", exit)
+		require.IsType(t, tea.QuitMsg{}, cmd())
+	}
+}
+
 func TestTerminalProgressFollowsOnlyCurrentSession(t *testing.T) {
 	root := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
 	root.initState = UiStateDownloading
