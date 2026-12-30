@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"ya-music/utils"
 	"ya-music/ya"
 
@@ -11,13 +13,15 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
+const tokenCheckError = "Network or service error"
+
 type TokenModel struct {
 	theme           *theme
 	width           int
 	client          *ya.Client      // Yandex client for token validation
 	inputField      textinput.Model // Text input field for token entry
 	loadingSpinner  spinner.Model   // Spinner for loading indication
-	errorMessage    string          // Error message for invalid token
+	errorMessage    string          // Safe validation or save feedback
 	currentToken    string          // Currently entered or read token
 	isCheckingToken bool            // Flag indicating token validation in progress
 	confirmSave     bool            // Flag to confirm token saving
@@ -29,6 +33,7 @@ type TokenModel struct {
 type (
 	TokenCorrectMsg      string
 	TokenIncorrectMsg    string
+	tokenCheckFailedMsg  struct{}
 	TokenOkMsg           struct{}
 	TokenReadFromFileMsg struct {
 		Token string
@@ -85,12 +90,21 @@ func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 		m.inputField, fieldCmd = m.inputField.Update(msg)
 		if before != m.inputField.Value() {
 			m.errorMessage = ""
+			m.tokenFromFile = false
 		}
 	}
 
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		cmd = m.handleKey(msg)
+	case tokenCheckFailedMsg:
+		m.isCheckingToken = false
+		m.errorMessage = tokenCheckError
+		if m.tokenFromFile {
+			m.inputField.SetValue(m.currentToken)
+		}
+		m.displayInput = true
+		cmd = m.inputField.Focus()
 	case TokenIncorrectMsg:
 		m.isCheckingToken = false
 		if m.confirmSave {
@@ -101,6 +115,8 @@ func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 		m.errorMessage = "Invalid token"
 		if m.tokenFromFile {
 			m.errorMessage = "Token from file is invalid"
+			m.inputField.Reset()
+			m.tokenFromFile = false
 		}
 		m.displayInput = true
 		cmd = m.inputField.Focus()
@@ -146,7 +162,6 @@ func (m *TokenModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 
 	m.isCheckingToken = true
-	m.tokenFromFile = false
 	m.inputField.Blur()
 	token := m.inputField.Value()
 	if token == "" {
@@ -156,7 +171,7 @@ func (m *TokenModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *TokenModel) handleTokenFile(msg TokenReadFromFileMsg) tea.Cmd {
-	if msg.Err != nil {
+	if msg.Err != nil || msg.Token == "" {
 		m.isCheckingToken = false
 		m.displayInput = true
 		return m.inputField.Focus()
@@ -189,11 +204,15 @@ func (m TokenModel) checkToken(token string) tea.Cmd {
 	return func() tea.Msg {
 		m.client.SetToken(token)
 		acc, err := m.client.AccountStatus()
-		if err != nil || acc.Uid == 0 {
-			m.client.SetToken("")
+		if err == nil && acc.Uid != 0 {
+			return TokenCorrectMsg(token)
+		}
+		m.client.SetToken("")
+		status, ok := errors.AsType[*utils.HTTPStatusError](err)
+		if err == nil || (ok && (status.StatusCode == http.StatusUnauthorized || status.StatusCode == http.StatusForbidden)) {
 			return TokenIncorrectMsg("Invalid token")
 		}
-		return TokenCorrectMsg(token)
+		return tokenCheckFailedMsg{}
 	}
 }
 
@@ -244,5 +263,8 @@ func (m TokenModel) renderInputField() string {
 		hint = "Blank may limit downloads."
 	}
 	s += "\n" + m.theme.muted.Render(hint)
+	if m.errorMessage == tokenCheckError {
+		return s + "\n\n" + m.theme.key.Render("Enter  Retry")
+	}
 	return s + "\n\n" + m.theme.key.Render("Enter  Continue")
 }
