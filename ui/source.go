@@ -1,12 +1,13 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"strings"
 	"ya-music/source"
-	"ya-music/ya/model"
+	"ya-music/ya"
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
@@ -15,31 +16,32 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-type (
-	SourceSubmitMsg struct {
-		Tracks        []model.Track
-		SkippedAlbums []source.SkippedAlbum
-	}
+type sourceRead struct {
+	cancel     context.CancelFunc
+	collection bool
+}
 
-	URLHandleErrorMsg string
-	sourceDNSErrorMsg struct{}
-)
+type sourceOpenMsg struct {
+	read   *sourceRead
+	result source.Result
+	err    error
+}
 
 type SourceModel struct {
 	theme          *theme
-	client         source.Client
+	client         *ya.Client
 	collectionOpen bool
 	collection     collectionModel
 	urlInput       textinput.Model
 	errorMsg       string
 	spinner        spinner.Model
-	isProcessing   bool
+	opening        *sourceRead
 	showExamples   bool
 	width          int
 	height         int
 }
 
-func NewSourceModel(client source.Client) SourceModel {
+func NewSourceModel(client *ya.Client) SourceModel {
 	urlInput := textinput.New()
 	urlInput.Placeholder = "Enter URL"
 	urlInput.CharLimit = 256
@@ -79,19 +81,34 @@ func (m *SourceModel) Reset() tea.Cmd {
 	m.showExamples = false
 	m.urlInput.SetValue("")
 	m.errorMsg = ""
-	m.isProcessing = false
 	return m.urlInput.Focus()
 }
 
 func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	key, pressed := msg.(tea.KeyPressMsg)
-	if pressed && key.String() == "shift+tab" && !m.isProcessing {
+	if pressed && key.String() == "shift+tab" {
+		m.cancelOpen()
 		return m.switchTab()
+	}
+	if m.opening != nil {
+		if pressed && key.String() == "esc" {
+			m.cancelOpen()
+			if !m.collectionOpen {
+				cmd := m.urlInput.Focus()
+				return m, cmd
+			}
+		}
+		if tick, ok := msg.(spinner.TickMsg); ok {
+			var cmd tea.Cmd
+			m.spinner, cmd = m.spinner.Update(tick)
+			return m, cmd
+		}
+		return m, nil
 	}
 	if m.collectionOpen {
 		return m.updateCollection(msg)
 	}
-	if pressed && !m.isProcessing {
+	if pressed {
 		switch key.String() {
 		case "tab":
 			m.showExamples = !m.showExamples
@@ -104,37 +121,36 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 		}
 	}
 
+	before := m.urlInput.Value()
 	var cmd tea.Cmd
-	switch msg := msg.(type) {
-	case SourceSubmitMsg:
-		m.isProcessing = false
-		cmd = m.urlInput.Focus()
-	case sourceDNSErrorMsg:
-		m.isProcessing = false
+	m.urlInput, cmd = m.urlInput.Update(msg)
+	if before != m.urlInput.Value() {
+		m.errorMsg = ""
+	}
+	return m, cmd
+}
+
+func (m *SourceModel) cancelOpen() {
+	if m.opening != nil {
+		m.opening.cancel()
+		m.opening = nil
+	}
+}
+
+func (m *SourceModel) failOpen(err error, token string) tea.Cmd {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
 		m.errorMsg = "DNS lookup failed. Check your connection."
-		cmd = m.urlInput.Focus()
-	case URLHandleErrorMsg:
-		m.isProcessing = false
-		detail := string(msg)
+	} else {
+		detail := redactToken(err.Error(), token)
 		if strings.Contains(detail, "://") || strings.Contains(detail, "?") || strings.Contains(detail, "music.yandex.") {
 			detail = "Check the link and try again."
 		} else {
 			detail = strings.ReplaceAll(queueDiagnostic(detail), "\n", " ")
 		}
 		m.errorMsg = fmt.Sprintf("Failed to get info: %s", detail)
-		cmd = m.urlInput.Focus()
-	case spinner.TickMsg:
-		if m.isProcessing {
-			m.spinner, cmd = m.spinner.Update(msg)
-		}
-	default:
-		before := m.urlInput.Value()
-		m.urlInput, cmd = m.urlInput.Update(msg)
-		if before != m.urlInput.Value() {
-			m.errorMsg = ""
-		}
 	}
-	return m, cmd
+	return m.urlInput.Focus()
 }
 
 func (m SourceModel) handleEnterKey() (SourceModel, tea.Cmd) {
@@ -145,23 +161,21 @@ func (m SourceModel) handleEnterKey() (SourceModel, tea.Cmd) {
 		return m, nil
 	}
 	m.errorMsg = ""
-	m.isProcessing = true
 	m.urlInput.Blur()
-	return m, tea.Batch(m.handleURL(ref), m.spinner.Tick)
+	cmd := m.openRef(ref)
+	return m, cmd
 }
 
-func (m *SourceModel) handleURL(ref *source.Ref) tea.Cmd {
-	return func() tea.Msg {
-		result, err := source.ResolveRef(m.client, ref)
-		if err != nil {
-			var dnsErr *net.DNSError
-			if errors.As(err, &dnsErr) {
-				return sourceDNSErrorMsg{}
-			}
-			return URLHandleErrorMsg(err.Error())
-		}
-		return SourceSubmitMsg{Tracks: result.Tracks, SkippedAlbums: result.SkippedAlbums}
-	}
+func (m *SourceModel) openRef(ref *source.Ref) tea.Cmd {
+	ctx, cancel := context.WithCancel(context.Background())
+	read := &sourceRead{cancel: cancel, collection: m.collectionOpen}
+	m.opening = read
+	client := m.client
+	return tea.Batch(func() tea.Msg {
+		defer cancel()
+		result, err := source.ResolveRefContext(ctx, client.WithContext(ctx), ref)
+		return sourceOpenMsg{read: read, result: result, err: err}
+	}, m.spinner.Tick)
 }
 
 var sourceExamples = []struct {
@@ -202,8 +216,8 @@ func (m SourceModel) render() string {
 	}
 	title := m.theme.primary.Bold(true).Render("Paste a Yandex Music link")
 	input := m.urlInput.View()
-	if m.isProcessing {
-		return m.withTabs(title + "\n\n" + input + "\n\n" + m.spinner.View() + " Loading...")
+	if m.opening != nil {
+		return m.withTabs(title + "\n\n" + input + "\n\n" + m.spinner.View() + " Loading...\n" + m.tabHints(m.theme.key.Render("Esc")+"  Cancel"))
 	}
 
 	status := m.theme.muted.Render(ansi.Wrap("Track · Album · Artist · Playlist · Chart", m.width, ""))

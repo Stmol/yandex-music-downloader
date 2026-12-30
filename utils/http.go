@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -66,6 +67,18 @@ func NewHttpClientWithLogger(logger *DownloadLogger) *HttpClient {
 	client.headers["Content-Type"] = "application/json"
 
 	return client
+}
+
+// WithContext shares the configured transport but isolates cancellation for one operation.
+func (c *HttpClient) WithContext(ctx context.Context) *HttpClient {
+	return &HttpClient{
+		httpClient:      c.httpClient,
+		headers:         maps.Clone(c.headers),
+		logger:          c.logger,
+		ctx:             ctx,
+		requestTimeout:  c.requestTimeout,
+		downloadTimeout: c.downloadTimeout,
+	}
 }
 
 func (c *HttpClient) Logger() *DownloadLogger {
@@ -158,6 +171,9 @@ func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url stri
 	ctx, cancel := withOptionalTimeout(c.baseContext(), c.requestTimeout)
 	defer cancel()
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	req, err := c.newGetRequest(ctx, url, headers)
 	if err != nil {
 		c.logRequest(slog.LevelError, reqCtx, "http request create failed", url,
@@ -172,23 +188,24 @@ func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url stri
 		"request_bytes", req.ContentLength,
 	)
 
+	logFailure := func(msg string, err error, attrs ...any) {
+		attrs = append(attrs, "duration_ms", time.Since(startedAt).Milliseconds())
+		if errors.Is(err, context.Canceled) {
+			c.logRequest(slog.LevelInfo, reqCtx, "http request canceled", url, attrs...)
+			return
+		}
+		c.logRequest(slog.LevelError, reqCtx, msg, url, append(attrs, "error", err)...)
+	}
 	resp, err := c.do(req)
 	if err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "http request failed", url,
-			"duration_ms", time.Since(startedAt).Milliseconds(),
-			"error", err,
-		)
+		logFailure("http request failed", err)
 		return nil, fmt.Errorf("failed to send request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "http response read failed", url,
-			"status_code", resp.StatusCode,
-			"duration_ms", time.Since(startedAt).Milliseconds(),
-			"error", err,
-		)
+		logFailure("http response read failed", err, "status_code", resp.StatusCode)
 		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
 

@@ -22,7 +22,8 @@ func TestQueueLayout(t *testing.T) {
 	}
 	tracks[18] = tracks[0]
 	m := StartUi(nil)
-	root, _ := m.Update(SourceSubmitMsg{Tracks: tracks})
+	m.prepareSourceRead()
+	root, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, result: source.Result{Tracks: tracks}})
 	root, _ = root.Update(keyText("o"))
 	root, _ = root.Update(keyText("/"))
 	root, _ = root.Update(keyText("Song"))

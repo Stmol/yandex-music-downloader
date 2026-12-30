@@ -179,9 +179,11 @@ func TestTerminalProgressFollowsOnlyCurrentSession(t *testing.T) {
 }
 
 func TestDelayedBackSurvivesFileRefresh(t *testing.T) {
-	model, _ := StartUi(nil).Update(SourceSubmitMsg{Tracks: []model.Track{
+	m := StartUi(nil)
+	m.prepareSourceRead()
+	model, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, result: source.Result{Tracks: []model.Track{
 		{ID: "1", Title: "One", Available: true},
-	}})
+	}}})
 	model, back := model.Update(keyText("b"))
 	require.NotNil(t, back)
 	model, _ = model.Update(keyText("R"))
@@ -197,10 +199,11 @@ func TestDelayedBackCannotResetNewDownloadSession(t *testing.T) {
 		root = next.(Model)
 		return cmd
 	}
-	update(SourceSubmitMsg{Tracks: []model.Track{
+	root.prepareSourceRead()
+	update(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{
 		{ID: "1", Title: "One", Available: true},
 		{ID: "2", Title: "Two", Available: true},
-	}})
+	}}})
 	back := update(keyText("b"))
 	require.NotNil(t, back)
 	start := update(keyText("D"))
@@ -283,13 +286,14 @@ func TestSourceSubmitAppliesStoredWindowSizeToDownloadModel(t *testing.T) {
 	m.windowWidth = 100
 	m.windowHeight = 30
 
-	updatedModel, _ := m.Update(SourceSubmitMsg{
+	m.prepareSourceRead()
+	updatedModel, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, result: source.Result{
 		Tracks: []model.Track{{
 			ID:        model.FlexibleID("1"),
 			Title:     "Track",
 			Available: true,
 		}},
-	})
+	}})
 	updated := updatedModel.(Model)
 
 	assert.Equal(t, UiStateDownloading, updated.initState)
@@ -305,9 +309,10 @@ func TestDownloadViewFitsInsideStoredWindowHeight(t *testing.T) {
 	updated := updatedModel.(Model)
 	updated.initState = UiStateSelectSource
 
-	updatedModel, _ = updated.Update(SourceSubmitMsg{
+	updated.prepareSourceRead()
+	updatedModel, _ = updated.Update(sourceOpenMsg{read: updated.sourceModel.opening, result: source.Result{
 		Tracks: nTracks(40),
-	})
+	}})
 	updated = updatedModel.(Model)
 
 	assert.LessOrEqual(t, lipgloss.Height(updated.View().Content), 30)
@@ -368,13 +373,14 @@ func TestSourceSubmitAddsTracks(t *testing.T) {
 	client := ya.NewClient(utils.NewHttpClient())
 	m := StartUi(client)
 
-	updatedModel, _ := m.Update(SourceSubmitMsg{
+	m.prepareSourceRead()
+	updatedModel, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, result: source.Result{
 		Tracks: []model.Track{
 			{ID: model.FlexibleID("2"), Title: "B", Available: true},
 			{ID: model.FlexibleID("1"), Title: "A", Available: true},
 			{ID: model.FlexibleID("3"), Title: "C", Available: true},
 		},
-	})
+	}})
 	updated := updatedModel.(Model)
 
 	assert.Equal(t, UiStateDownloading, updated.initState)
@@ -386,13 +392,14 @@ func TestSourceSubmitShowsSkippedAlbumsUntilBackToURL(t *testing.T) {
 	m := StartUi(nil)
 	m.initState = UiStateSelectSource
 
-	updatedModel, _ := m.Update(SourceSubmitMsg{
+	m.prepareSourceRead()
+	updatedModel, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, result: source.Result{
 		Tracks: []model.Track{{ID: model.FlexibleID("1"), Title: "Track", Available: true}},
 		SkippedAlbums: []source.SkippedAlbum{
 			{ID: "2", Title: "SOS", Err: errors.New("HTTP 503")},
 			{ID: "3", Title: "Arrival", Err: errors.New("HTTP 429")},
 		},
-	})
+	}})
 	updated := updatedModel.(Model)
 
 	header := strings.Join(strings.Fields(ansi.Strip(updated.downloadModel.headerBlock())), " ")
@@ -434,12 +441,13 @@ func TestBackgroundNotificationPerRun(t *testing.T) {
 	require.True(t, root.View().ReportFocus)
 	require.Contains(t, ansi.Strip(root.View().Content), "n alerts on")
 	update(BackToURLMsg{})
-	update(SourceSubmitMsg{Tracks: []model.Track{
+	root.prepareSourceRead()
+	update(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{
 		{ID: "1", Title: "One", Available: true},
 		{ID: "2", Title: "Two", Available: true},
 		{ID: "3", Title: "Three", Available: true},
 		{ID: "4", Title: "Other", Available: true},
-	}})
+	}}})
 	d := &root.downloadModel
 	for _, row := range d.tracksProgress {
 		if row.track.ID != "4" {

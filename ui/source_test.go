@@ -1,14 +1,13 @@
 package ui
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"strings"
 	"testing"
-	"ya-music/source"
 	"ya-music/utils"
 	"ya-music/ya"
-	"ya-music/ya/model"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -126,25 +125,24 @@ func TestSourceKeyModifiers(t *testing.T) {
 		})
 		t.Run("Enter", func(t *testing.T) {
 			updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tt.mod})
-			require.Equal(t, tt.active, updated.isProcessing)
+			require.Equal(t, tt.active, updated.opening != nil)
 		})
 	}
 }
 
-type sourceTrackClient struct {
-	source.Client
-	calls []string
-}
-
-func (c *sourceTrackClient) TrackInfo(id string) (*model.Track, error) {
-	c.calls = append(c.calls, id)
-	return &model.Track{ID: model.FlexibleID(id), Title: "Track", Available: true}, nil
+func (m *Model) prepareSourceRead() {
+	m.initState = UiStateSelectSource
+	m.sourceModel.opening = &sourceRead{cancel: func() {}}
 }
 
 func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
-	c := &sourceTrackClient{}
-	m := StartUi(nil)
-	m.sourceModel = NewSourceModel(c)
+	var calls []string
+	client := utils.NewHttpClient()
+	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+		calls = append(calls, req.URL.Path)
+		return sourceResponse(`{"result":[{"id":"2","title":"Track","available":true}]}`), nil
+	}))
+	m := StartUi(ya.NewClient(client))
 	root, _ := m.Update(TokenOkMsg{})
 	root, _ = root.Update(keyCode(tea.KeyTab))
 	for _, input := range []string{"", "music.yandex.ru/album/"} {
@@ -161,7 +159,7 @@ func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
 	require.Equal(t, "music.yandex.ru/album/1/track/2?q", root.(Model).sourceModel.urlInput.Value())
 	require.Contains(t, root.View().Content, "Detected: Track")
 	require.Contains(t, root.View().Content, "/chart/world")
-	require.Empty(t, c.calls)
+	require.Empty(t, calls)
 	root, submit := root.Update(keyCode(tea.KeyEnter))
 	root, _ = root.Update(keyCode(tea.KeyTab))
 	require.Contains(t, root.View().Content, "Loading...")
@@ -171,7 +169,7 @@ func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
 	for _, cmd := range submit().(tea.BatchMsg) {
 		root, _ = root.Update(cmd())
 	}
-	require.Equal(t, []string{"2"}, c.calls)
+	require.Equal(t, []string{"/tracks/2"}, calls)
 	require.Equal(t, UiStateDownloading, root.(Model).initState)
 	require.Equal(t, 1, root.(Model).downloadModel.tracksTotalCount)
 }
@@ -183,16 +181,17 @@ func TestSourceDNSFailure(t *testing.T) {
 			Name: req.URL.Hostname(), Server: "private-resolver", Err: "no such host?sign=SIGNED",
 		}}
 	}))
-	m := NewSourceModel(ya.NewClient(client))
-	m.urlInput.SetValue("music.yandex.ru/album/1")
-	m, submit := m.Update(keyCode(tea.KeyEnter))
+	root, _ := StartUi(ya.NewClient(client)).Update(TokenOkMsg{})
+	m := root.(Model)
+	m.sourceModel.urlInput.SetValue("music.yandex.ru/album/1")
+	root, submit := m.Update(keyCode(tea.KeyEnter))
 	for _, cmd := range submit().(tea.BatchMsg) {
-		m, _ = m.Update(cmd())
+		root, _ = root.Update(cmd())
 	}
-	require.Equal(t, "DNS lookup failed. Check your connection.", m.errorMsg)
-	require.True(t, m.urlInput.Focused())
-	m.Resize(29, 12)
-	require.Contains(t, ansi.Strip(m.render()), "DNS lookup failed")
+	require.Equal(t, "DNS lookup failed. Check your connection.", root.(Model).sourceModel.errorMsg)
+	require.True(t, root.(Model).sourceModel.urlInput.Focused())
+	root, _ = root.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
+	require.Contains(t, ansi.Strip(root.View().Content), "DNS lookup failed")
 }
 
 func TestSourceFailureAllowsRetryWithSafeDiagnostic(t *testing.T) {
@@ -210,7 +209,7 @@ func TestSourceFailureAllowsRetryWithSafeDiagnostic(t *testing.T) {
 		{"HTTP 404: album missing", "HTTP 404: album missing"},
 		{"bad\nresponse\x1b[2J", `bad response\x1b[2J`},
 	} {
-		failed, _ := root.Update(URLHandleErrorMsg(tt.input))
+		failed, _ := root.Update(sourceOpenMsg{read: root.(Model).sourceModel.opening, err: errors.New(tt.input)})
 		field := failed.(Model).sourceModel
 		require.True(t, field.urlInput.Focused())
 		require.Equal(t, "Failed to get info: "+tt.want, field.errorMsg)
@@ -225,8 +224,8 @@ func TestSourceFailureAllowsRetryWithSafeDiagnostic(t *testing.T) {
 func TestSourceFailureWithWhitespaceOnlyToken(t *testing.T) {
 	m := StartUi(nil)
 	m.tokenModel.currentToken = "  "
-	root, _ := m.Update(TokenOkMsg{})
-	failed, _ := root.Update(URLHandleErrorMsg("album missing"))
+	m.prepareSourceRead()
+	failed, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, err: errors.New("album missing")})
 	require.Equal(t, "Failed to get info: album missing", failed.(Model).sourceModel.errorMsg)
 	failed, _ = failed.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
 	failed, _ = failed.Update(keyCode(tea.KeyTab))
