@@ -88,7 +88,19 @@ or perform an agent review.
 
 ## Verification levels
 
-Local, deterministic checks are the source of truth for repository changes:
+While iterating, start with the smallest check that covers the change.
+
+| Change | Focused check |
+| --- | --- |
+| Go code in one package | Test the affected package, e.g. `go test ./internal/cli` |
+| Concurrent state | Run race tests for affected packages, e.g. `go test -race ./internal/batch ./ui` |
+| Terminal UI | Test the model and rendering. Review layout or keyboard changes in a terminal. |
+| Provider payloads | Test the changed fields with a minimal fixture in `ya/model` |
+| Documentation or instructions | Check edited commands and links against the repository |
+| Release artifacts | Follow `release-flow` and validate the build with `bash scripts/release-validate.sh "$VERSION"` |
+
+Before handing off code or opening a PR, run the full
+[local verifier](docs/testing.md#local-gate) from the repository root.
 
 ```bash
 bash scripts/verify.sh
