@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"ya-music/utils"
 	"ya-music/ya"
+	"ya-music/ya/model"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -328,4 +330,140 @@ func TestOpenLikesFromCachedList(t *testing.T) {
 	files, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Empty(t, files)
+}
+
+func cachedLikesModel(t *testing.T, transport previewTransport, ids ...string) (*Model, func(tea.Msg) tea.Cmd) {
+	t.Helper()
+	client := utils.NewHttpClient()
+	t.Cleanup(client.Cancel)
+	client.SetTransport(transport)
+	root := StartUiWithDownloadDir(ya.NewClient(client), ya.DownloadOptions{}, t.TempDir())
+	send := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	root.tokenModel.uid = 42
+	send(TokenOkMsg{})
+	root.sourceModel.collection.playlists = []collectionPlaylist{}
+	for _, id := range ids {
+		root.sourceModel.collection.likes = append(root.sourceModel.collection.likes, model.LikedTrack{TrackShort: model.TrackShort{ID: model.FlexibleID(id)}})
+	}
+	require.Nil(t, send(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}))
+	return &root, send
+}
+
+func TestLikesMissingMetadata(t *testing.T) {
+	status, body := 404, `{"result":[]}`
+	root, send := cachedLikesModel(t, func(req *http.Request) (*http.Response, error) {
+		resp := sourceResponse(body)
+		resp.StatusCode = status
+		return resp, nil
+	}, "1", "2", "1", "3")
+	open := func() { send(send(keyCode(tea.KeyEnter))().(tea.BatchMsg)[0]()) }
+	open()
+	require.Contains(t, root.View().Content, "Liked tracks unavailable")
+	status = 200
+	open()
+	require.Equal(t, UiStateSelectSource, root.initState)
+	require.Contains(t, root.View().Content, "No track metadata")
+	body = `{"result":[{"id":3,"title":"C","available":false},{"id":1,"title":"A","available":true}]}`
+	open()
+	require.Equal(t, UiStateDownloading, root.initState)
+	require.Contains(t, root.View().Content, "1 skipped")
+	send(keyText("o"))
+	rows := root.downloadModel.tracksProgress
+	require.Len(t, rows, 3)
+	for i, title := range []string{"A", "A", "C"} {
+		require.Equal(t, title, rows[i].track.Title)
+	}
+	require.Equal(t, TrackStatusNotAvailable, rows[2].status)
+	send(send(keyText("b"))())
+	require.Contains(t, root.View().Content, "4 tracks")
+}
+
+func TestLikesSecondBatchRecovery(t *testing.T) {
+	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	for _, key := range []tea.KeyPressMsg{keyText("r"), keyCode(tea.KeyEsc), toggle} {
+		t.Run(key.String(), func(t *testing.T) {
+			ids := make([]string, 2*likesBatchSize+1)
+			for i := range ids {
+				ids[i] = fmt.Sprint(i/likesBatchSize + 1)
+			}
+			started := make(chan struct{})
+			var requests []string
+			root, send := cachedLikesModel(t, func(req *http.Request) (*http.Response, error) {
+				if err := req.ParseForm(); err != nil {
+					return nil, err
+				}
+				id := req.PostForm.Get("track-ids")
+				requests = append(requests, id)
+				if len(requests) == 2 {
+					if key.String() == "r" {
+						resp := sourceResponse("{}")
+						resp.StatusCode = http.StatusNotFound
+						return resp, nil
+					}
+					close(started)
+					<-req.Context().Done()
+					return nil, req.Context().Err()
+				}
+				return sourceResponse(fmt.Sprintf(`{"result":[{"id":"%s","title":"Song","available":true}]}`, id)), nil
+			}, ids...)
+			open := func(key tea.KeyPressMsg) tea.Cmd { return send(key)().(tea.BatchMsg)[0] }
+			enter := keyCode(tea.KeyEnter)
+			first := open(enter)()
+			second := send(first)
+			progress := fmt.Sprintf("%d/%d", likesBatchSize, len(ids))
+			require.Contains(t, root.View().Content, progress)
+			require.Nil(t, send(first))
+			var next tea.Cmd
+			if key.String() == "r" {
+				c := &root.sourceModel.collection
+				c.playlists = nil
+				c.listFailure = collectionFailure{label: "Server error", retry: true}
+				require.Nil(t, send(second()))
+				require.Equal(t, UiStateSelectSource, root.initState)
+				view := ansi.Strip(root.View().Content)
+				require.Contains(t, view, "Liked tracks unavailable  r Retry")
+				require.Contains(t, view, "Server error")
+				require.NotContains(t, view, "Server error  r Retry")
+				next = open(key)
+				require.Contains(t, root.View().Content, progress)
+				require.NotContains(t, ansi.Strip(root.View().Content), "r Retry")
+			} else {
+				done := make(chan tea.Msg, 1)
+				go func() { done <- second() }()
+				select {
+				case <-started:
+				case <-time.After(3 * time.Second):
+					t.Fatal("second batch did not start")
+				}
+				send(key)
+				if key.String() == "shift+tab" {
+					require.Nil(t, send(toggle))
+				}
+				next = open(enter)
+				select {
+				case late := <-done:
+					require.ErrorIs(t, late.(sourceOpenMsg).err, context.Canceled)
+					require.Nil(t, send(late))
+				case <-time.After(3 * time.Second):
+					t.Fatal("second batch was not canceled")
+				}
+				require.Nil(t, send(first))
+				require.Zero(t, root.sourceModel.opening.likes.done)
+				next = send(next())
+			}
+			last := send(next())
+			send(last())
+			require.Equal(t, UiStateDownloading, root.initState)
+			require.Len(t, root.downloadModel.sourceTracks, len(ids))
+			expected := []string{"1", "2", "2", "3"}
+			if key.String() != "r" {
+				expected = []string{"1", "2", "1", "2", "3"}
+			}
+			require.Equal(t, expected, requests)
+		})
+	}
 }

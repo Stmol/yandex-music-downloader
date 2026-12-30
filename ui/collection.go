@@ -45,8 +45,9 @@ func newCollection(uid int) collectionModel {
 }
 
 type collectionFailure struct {
-	label string
-	retry bool
+	label  string
+	retry  bool
+	resume *likesOpen
 }
 
 func (m *SourceModel) expireCollectionIfUnauthorized(err error) bool {
@@ -60,39 +61,48 @@ func (m *SourceModel) expireCollectionIfUnauthorized(err error) bool {
 }
 
 // Use fixed labels only. Both response bodies and transport errors can contain credentials.
-func collectionError(err error) collectionFailure {
+func collectionError(err error, unavailable string) collectionFailure {
 	if status, ok := errors.AsType[*utils.HTTPStatusError](err); ok {
 		switch status.StatusCode {
 		case http.StatusForbidden:
 			return collectionFailure{label: "Access denied"}
 		case http.StatusNotFound, http.StatusGone:
-			return collectionFailure{label: "Playlist unavailable"}
+			return collectionFailure{label: unavailable}
 		case http.StatusTooManyRequests:
-			return collectionFailure{"Rate limited", true}
+			return collectionFailure{label: "Rate limited", retry: true}
 		}
 		if status.StatusCode >= 500 {
-			return collectionFailure{"Server error", true}
+			return collectionFailure{label: "Server error", retry: true}
 		}
 	}
 	if _, ok := errors.AsType[*utils.TransportError](err); ok {
-		return collectionFailure{"Network error", true}
+		return collectionFailure{label: "Network error", retry: true}
 	}
-	return collectionFailure{"Invalid response", true}
+	return collectionFailure{label: "Invalid response", retry: true}
 }
 
 func collectionOpenFailure(msg sourceOpenMsg) collectionFailure {
-	if msg.err != nil || msg.result.Tracks == nil {
-		return collectionError(msg.err)
-	}
-	if len(msg.result.Tracks) == 0 {
-		if msg.read.likes != nil {
+	if msg.read.likes != nil {
+		if msg.err != nil {
+			failure := collectionError(msg.err, "Liked tracks unavailable")
+			failure.retry = true
+			failure.resume = msg.read.likes
+			return failure
+		}
+		if len(msg.result.Tracks) == 0 {
 			return collectionFailure{label: "No track metadata"}
 		}
+		return collectionFailure{}
+	}
+	if msg.err != nil || msg.result.Tracks == nil {
+		return collectionError(msg.err, "Playlist unavailable")
+	}
+	if len(msg.result.Tracks) == 0 {
 		return collectionFailure{label: "Empty playlist"}
 	}
 	for i := range msg.result.Tracks {
 		if strings.TrimSpace(msg.result.Tracks[i].ID.String()) == "" {
-			return collectionFailure{"Invalid response", true}
+			return collectionFailure{label: "Invalid response", retry: true}
 		}
 	}
 	return collectionFailure{}
@@ -439,11 +449,15 @@ func (m SourceModel) renderCollection() string {
 	for i, p := range rows[start:end] {
 		lines = append(lines, m.collectionRow(start+i+1, "♪", p.title, p.count))
 	}
+	canRetryList := m.opening == nil && !c.notice.retry
 	switch {
 	case c.listRead != nil:
 		lines = append(lines, m.theme.muted.Render("    Loading..."))
 	case c.listFailure.label != "":
+		c.listFailure.retry = c.listFailure.retry && canRetryList
 		lines = append(lines, m.renderCollectionFailure(c.listFailure, false))
+	case c.playlists == nil && !canRetryList:
+		lines = append(lines, m.theme.muted.Render("    Not loaded"))
 	case c.playlists == nil:
 		lines = append(lines, m.theme.muted.Render("r  Load playlists"))
 	case len(c.playlists) == 0:
@@ -521,6 +535,12 @@ func (m SourceModel) collectionHints() string {
 		}
 	}
 	switch {
+	case m.opening != nil && m.opening.likes != nil:
+		progress := fmt.Sprintf("%d/%d", m.opening.likes.done, len(c.likes))
+		keys = m.spinner.View() + " Metadata " + progress + "  " + key("Esc") + " Cancel"
+		if lipgloss.Width(keys) > m.width {
+			keys = "Metadata " + progress + "  " + key("Esc")
+		}
 	case m.opening != nil:
 		keys = m.spinner.View() + " Loading...  " + key("Esc") + " Cancel"
 	case c.notice.label != "":

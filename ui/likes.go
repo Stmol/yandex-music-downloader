@@ -25,11 +25,15 @@ func (m *SourceModel) openLikes() tea.Cmd {
 		c.notice = collectionFailure{label: "No liked tracks"}
 		return nil
 	}
-	c.notice = collectionFailure{}
 	ctx, cancel := context.WithCancel(context.Background())
+	likes := &likesOpen{client: m.client.WithContext(ctx)}
+	if previous := c.notice.resume; previous != nil {
+		likes.done, likes.tracks = previous.done, previous.tracks
+	}
+	c.notice = collectionFailure{}
 	m.opening = &sourceRead{
 		cancel: cancel, collection: true,
-		likes: &likesOpen{client: m.client.WithContext(ctx)},
+		likes: likes,
 	}
 	return tea.Batch(m.nextLikesBatch(), m.spinner.Tick)
 }

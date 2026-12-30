@@ -106,7 +106,7 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 					return m, cmd
 				}
 			} else if !m.expireCollectionIfUnauthorized(result.err) {
-				c.likesFailure = collectionError(result.err)
+				c.likesFailure = collectionError(result.err, "Liked tracks unavailable")
 			}
 		}
 		return m, nil
@@ -118,7 +118,7 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 			if result.err == nil {
 				c.playlists = result.rows
 			} else if !m.expireCollectionIfUnauthorized(result.err) {
-				c.listFailure = collectionError(result.err)
+				c.listFailure = collectionError(result.err, "Playlist unavailable")
 			}
 		}
 		return m, nil

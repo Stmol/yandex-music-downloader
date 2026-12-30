@@ -165,6 +165,9 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if likes := msg.read.likes; likes != nil && msg.err == nil {
+			if msg.likesEnd <= likes.done {
+				return m, nil
+			}
 			likes.done = msg.likesEnd
 			likes.tracks = append(likes.tracks, msg.result.Tracks...)
 			if likes.done < len(m.sourceModel.collection.likes) {
@@ -191,7 +194,11 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 		m.sourceModel.collection.cancelReads()
 		m.initState = UiStateDownloading
 		m.downloadModel.AddTracks(msg.result.Tracks)
-		m.downloadModel.SetSkippedAlbums(msg.result.SkippedAlbums)
+		if likes := msg.read.likes; likes != nil {
+			m.downloadModel.skippedLikes = likes.done - len(likes.tracks)
+		} else {
+			m.downloadModel.SetSkippedAlbums(msg.result.SkippedAlbums)
+		}
 		m.resizeToWindow()
 
 		cmds = append(cmds, m.downloadModel.Init())
