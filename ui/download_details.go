@@ -7,6 +7,7 @@ import (
 	"strings"
 	"ya-music/utils"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -46,9 +47,19 @@ func (m DownloadModel) hasDetails() bool {
 
 func (m DownloadModel) detailLines(width int) []string {
 	var lines []string
-	appendField := func(label, text string) {
+	appendField := func(label, text string, valueStyle *lipgloss.Style) {
 		rows := wrapDetails(label+" "+text, width)
-		// Style only the known ASCII prefix after wrapping the plain text.
+		// Style after wrapping so ANSI codes never count toward the width.
+		if valueStyle != nil {
+			skip := len(label) + 1 // ASCII prefix and separator
+			for i, row := range rows {
+				n := min(skip, len(row))
+				skip -= n
+				if n < len(row) {
+					rows[i] = row[:n] + valueStyle.Render(row[n:])
+				}
+			}
+		}
 		for i, remaining := 0, len(label); remaining > 0; i++ {
 			n := min(remaining, len(rows[i]))
 			rows[i] = m.theme.muted.Render(rows[i][:n]) + rows[i][n:]
@@ -60,12 +71,16 @@ func (m DownloadModel) detailLines(width int) []string {
 		track := item.track
 		field := func(label, value string) {
 			if text := strings.TrimSpace(queueText(value)); text != "" {
-				appendField(label+":", text)
+				appendField(label+":", text, nil)
 			}
 		}
 		field("Title", track.FullTitle())
 		field("Artist", track.ArtistsString())
-		appendField("Status:", item.detailsStatusLabel(m.downloadFrame))
+		var statusStyle *lipgloss.Style
+		if item.status == TrackStatusNotAvailable {
+			statusStyle = &m.theme.unavailable
+		}
+		appendField("Status:", item.detailsStatusLabel(m.downloadFrame), statusStyle)
 		year := track.MetaData.Year
 		if len(track.Albums) > 0 {
 			album := track.Albums[0]
@@ -99,7 +114,7 @@ func (m DownloadModel) detailLines(width int) []string {
 				lines = append(lines, wrapDetails(queueDiagnostic(row.errMsg), width)...)
 			}
 			if row.hasResultFile() {
-				appendField("File:", queueText(row.filename))
+				appendField("File:", queueText(row.filename), nil)
 			}
 			break
 		}

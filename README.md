@@ -131,11 +131,11 @@ Status | Meaning
 --- | ---
 `Ready` | Selectable
 `Queued` | Waiting for a slot
-`◐ Active` | In progress. Details (`i`) show `◐ Downloading`. Both indicators rotate together through ◐ ◓ ◑ ◒.
+`◐ Downloading` | The indicator rotates in sync in the list and details (`i`) through ◐ ◓ ◑ ◒.
 `✓ MP3`, `✓ FLAC`, `✓ M4A` | Saved in this format
 `On disk` | Target file present. Details show `Already exists`.
 `Duplicate` | Repeated track
-`Skipped` | Unavailable track. Details show `Not available`.
+`Not available` | The track is unavailable. The status stays yellow when selected.
 `Error` | Select the row and press `i` to read the error
 
 In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
