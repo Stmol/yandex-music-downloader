@@ -167,6 +167,8 @@ func TestLikesRetryAndCancellation(t *testing.T) {
 	}
 	send(read())
 	require.Contains(t, m.render(), "0 tracks")
+	require.Nil(t, send(keyCode(tea.KeyEnter)))
+	require.Contains(t, m.render(), "No liked tracks")
 	require.Equal(t, 7, calls)
 }
 
@@ -246,4 +248,84 @@ func TestQueueRestartsOnlyCanceledLikes(t *testing.T) {
 	require.Contains(t, root.View().Content, "Session expired")
 	require.Nil(t, root.sourceModel.collection.playlists)
 	require.Equal(t, 2, calls)
+}
+
+func TestOpenLikesFromCachedList(t *testing.T) {
+	client := utils.NewHttpClient()
+	defer client.Cancel()
+	client.SetToken("TOKEN")
+	var lists, batches int
+	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.RequestURI() {
+		case likesURL:
+			lists++
+			return sourceResponse(`{"result":{"library":{"tracks":[
+				{"id":"7","albumId":9},
+				{"track":{"id":8,"title":"Away","available":true}},
+				{"id":7,"albumId":"9"},
+				{"id":7,"albumId":"10"}
+			]}}}`), nil
+		case "/users/42/playlists/list":
+			return sourceResponse(`{"result":[]}`), nil
+		default:
+			batches++
+			require.Equal(t, "https://api.music.yandex.net/tracks", req.URL.String())
+			require.Equal(t, http.MethodPost, req.Method)
+			require.Equal(t, "OAuth TOKEN", req.Header.Get("Authorization"))
+			require.Equal(t, "application/x-www-form-urlencoded", req.Header.Get("Content-Type"))
+			_, ok := req.Context().Deadline()
+			require.True(t, ok)
+			require.NoError(t, req.ParseForm())
+			require.Equal(t, []string{"7:9", "7:10"}, req.PostForm["track-ids"])
+			return sourceResponse(`{"result":[
+				{"id":"7","title":"Other","albums":[{"id":10}],"available":true},
+				{"id":7,"title":"Zoo","albums":[{"id":"11"},{"id":"9"}],"available":true}
+			]}`), nil
+		}
+	}))
+	dir := t.TempDir()
+	root := StartUiWithDownloadDir(ya.NewClient(client), ya.DownloadOptions{}, dir)
+	send := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	root.tokenModel.uid = 42
+	send(TokenOkMsg{})
+	send(tea.PasteMsg{Content: "draft"})
+	reads := send(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})().(tea.BatchMsg)
+	send(reads[0]())
+	enter := keyCode(tea.KeyEnter)
+	require.Nil(t, send(enter))
+	require.Nil(t, send(enter))
+	open := send(reads[1]())
+	for i := 1; i <= 2; i++ {
+		require.NotNil(t, open)
+		require.Nil(t, send(enter))
+		result := open().(tea.BatchMsg)[0]()
+		send(result)
+		require.Equal(t, UiStateDownloading, root.initState)
+		require.False(t, root.downloadModel.isDownloading)
+		require.Equal(t, 1, lists)
+		require.Equal(t, i, batches)
+		send(keyText("o"))
+		rows := root.downloadModel.trackList.VisibleItems()
+		require.Len(t, rows, 4)
+		for j, title := range []string{"Zoo", "Away", "Zoo", "Other"} {
+			require.Equal(t, title, rows[j].(TrackListItem).track.Title)
+		}
+		require.Equal(t, "9", rows[0].(TrackListItem).track.Albums[0].ID.String())
+		require.Equal(t, TrackStatusDuplicate, root.downloadModel.tracksProgress[2].status)
+		require.Nil(t, send(send(keyText("b"))()))
+		require.Contains(t, root.View().Content, "4 tracks")
+		require.Equal(t, "draft", root.sourceModel.urlInput.Value())
+		if i == 1 {
+			open = send(enter)
+			require.Nil(t, send(result))
+			require.Equal(t, UiStateSelectSource, root.initState)
+		}
+	}
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, files)
 }

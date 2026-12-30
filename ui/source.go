@@ -19,12 +19,14 @@ import (
 type sourceRead struct {
 	cancel     context.CancelFunc
 	collection bool
+	likes      *likesOpen
 }
 
 type sourceOpenMsg struct {
-	read   *sourceRead
-	result source.Result
-	err    error
+	read     *sourceRead
+	result   source.Result
+	err      error
+	likesEnd int
 }
 
 type SourceModel struct {
@@ -95,9 +97,14 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	if result, ok := msg.(likesMsg); ok {
 		c := &m.collection
 		if m.collectionOpen && result.read != nil && result.read == c.likesRead && result.read.uid == c.uid {
+			pending := c.pendingLikes
 			c.cancelLikes()
 			if result.err == nil {
 				c.likes = result.tracks
+				if pending {
+					cmd := m.openLikes()
+					return m, cmd
+				}
 			} else if !m.expireCollectionIfUnauthorized(result.err) {
 				c.likesFailure = collectionError(result.err)
 			}

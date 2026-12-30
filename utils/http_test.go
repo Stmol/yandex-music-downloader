@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -557,4 +558,36 @@ func TestHTTPStatusErrorKeepsOrdinaryMessagesReadable(t *testing.T) {
 	err := newHTTPStatusError(http.StatusBadGateway, []byte("  Bad gateway: upstream is down  "))
 
 	assert.Equal(t, "HTTP 502: Bad gateway: upstream is down", err.Error())
+}
+
+func TestPrivateFormDoesNotForwardOrEchoData(t *testing.T) {
+	var logs bytes.Buffer
+	client := newLoggingClient(&logs, "TOKEN")
+	defer client.Cancel()
+	server := startServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, "https://cdn.api.music.yandex.net/leak", http.StatusTemporaryRedirect)
+		case "/error":
+			http.Error(w, "OAuth TOKEN track-ids=PRIVATE", http.StatusTooManyRequests)
+		default:
+			t.Error("unexpected private request")
+		}
+	})
+	client.SetTransport(&hostRewriteTransport{targetHost: server.Listener.Addr().String()})
+	for _, endpoint := range []string{
+		"https://api.music.yandex.net/redirect",
+		"https://api.music.yandex.net/error",
+		"http://api.music.yandex.net",
+		"https://api.music.yandex.net:8443",
+		"https://cdn.api.music.yandex.net",
+	} {
+		_, err := client.PostAPIForm(endpoint, map[string][]string{"track-ids": {"PRIVATE"}})
+		require.Error(t, err)
+		if strings.HasSuffix(endpoint, "/error") {
+			require.True(t, IsRetryableHTTPError(err))
+		}
+		require.NotContains(t, err.Error()+logs.String(), "PRIVATE")
+		require.NotContains(t, err.Error()+logs.String(), "TOKEN")
+	}
 }

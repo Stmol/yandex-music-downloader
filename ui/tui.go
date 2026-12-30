@@ -164,6 +164,15 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 		if m.initState != UiStateSelectSource || msg.read == nil || msg.read != m.sourceModel.opening || msg.read.collection != m.sourceModel.collectionOpen {
 			return m, nil
 		}
+		if likes := msg.read.likes; likes != nil && msg.err == nil {
+			likes.done = msg.likesEnd
+			likes.tracks = append(likes.tracks, msg.result.Tracks...)
+			if likes.done < len(m.sourceModel.collection.likes) {
+				cmd := m.sourceModel.nextLikesBatch()
+				return m, cmd
+			}
+			msg.result.Tracks = likes.tracks
+		}
 		m.sourceModel.cancelOpen()
 		if m.sourceModel.expireCollectionIfUnauthorized(msg.err) && msg.read.collection {
 			return m, nil

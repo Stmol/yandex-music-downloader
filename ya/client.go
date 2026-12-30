@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -220,6 +221,21 @@ func (c *Client) LikedTracks(uid int) ([]model.LikedTrack, error) {
 		return nil, fmt.Errorf("missing or incomplete liked tracks")
 	}
 	return library.Tracks, nil
+}
+
+func (c *Client) Tracks(ids []string) ([]model.Track, error) {
+	body, err := c.httpClient.PostAPIForm(baseURL+"/tracks", url.Values{"track-ids": ids})
+	if err != nil {
+		return nil, err
+	}
+	var data struct {
+		model.TracksResponse
+		Error *json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &data) != nil || data.Result == nil || data.Error != nil {
+		return nil, errors.New("invalid tracks response")
+	}
+	return data.Result, nil
 }
 
 func (c *Client) UserPlaylists(uid int) ([]model.PlaylistSummary, error) {

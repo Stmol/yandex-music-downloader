@@ -48,6 +48,10 @@ func NewHttpClientWithLogger(logger *DownloadLogger) *HttpClient {
 
 	client := &HttpClient{
 		httpClient: &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			// A 307 or 308 could replay the private form even without OAuth.
+			if via[0].Method == http.MethodPost {
+				return http.ErrUseLastResponse
+			}
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
 			}
@@ -123,10 +127,52 @@ func (c *HttpClient) SetToken(token string) {
 
 // Resource URLs and redirects can point outside the authenticated API.
 func restrictAuthorization(req *http.Request) {
-	u := req.URL
-	if u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "api.music.yandex.net") || (u.Port() != "" && u.Port() != "443") {
+	if !apiDestination(req.URL) {
 		req.Header.Del("Authorization")
 	}
+}
+
+func apiDestination(u *url.URL) bool {
+	return u.Scheme == "https" && strings.EqualFold(u.Hostname(), "api.music.yandex.net") && (u.Port() == "" || u.Port() == "443")
+}
+
+// PostAPIForm keeps private form data and potentially echoed errors out of diagnostics.
+func (c *HttpClient) PostAPIForm(endpoint string, form url.Values) ([]byte, error) {
+	ctx, cancel := withOptionalTimeout(c.baseContext(), c.requestTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil || !apiDestination(req.URL) || req.URL.User != nil {
+		return nil, errors.New("invalid API destination")
+	}
+	for key, value := range c.headers {
+		req.Header.Set(key, value)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := c.do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, &TransportError{errors.New("API request failed")}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= http.StatusBadRequest {
+		return nil, &HTTPStatusError{StatusCode: resp.StatusCode}
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New("unexpected API response")
+	}
+	body, err := io.ReadAll(resp.Body)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, &TransportError{errors.New("API response read failed")}
+	}
+	return body, nil
 }
 
 func (c *HttpClient) SetProxy(u *url.URL) error {

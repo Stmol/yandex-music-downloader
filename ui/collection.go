@@ -85,6 +85,9 @@ func collectionOpenFailure(msg sourceOpenMsg) collectionFailure {
 		return collectionError(msg.err)
 	}
 	if len(msg.result.Tracks) == 0 {
+		if msg.read.likes != nil {
+			return collectionFailure{label: "No track metadata"}
+		}
 		return collectionFailure{label: "Empty playlist"}
 	}
 	for i := range msg.result.Tracks {
@@ -332,7 +335,11 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 			c.clearFilter()
 		}
 	case "r":
-		if c.notice.retry && c.cursor > 0 {
+		if c.notice.retry {
+			if c.cursor == 0 {
+				cmd := m.openLikes()
+				return m, cmd
+			}
 			c.notice = collectionFailure{}
 			cmd := m.openRef(rows[c.cursor-1].ref)
 			return m, cmd
@@ -370,6 +377,8 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 				cmd := m.loadLikes()
 				return m, cmd
 			}
+			cmd := m.openLikes()
+			return m, cmd
 		} else {
 			ref := rows[c.cursor-1].ref
 			if ref == nil {
