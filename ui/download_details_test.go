@@ -378,6 +378,29 @@ func TestDetailsKeepQueueActions(t *testing.T) {
 	require.True(t, m.shutdownRequested)
 }
 
+func TestFilteredQueueStatusDetails(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Alpha", Available: true},
+		{ID: "2", Title: "Beta", Available: true},
+		{ID: "3", Title: "Bravo"},
+	})
+	m.tracksProgress[1].status = TrackStatusAlreadyExists
+	m.updateTrackList()
+	m.trackList.SetFilterText("B")
+	m, _ = m.Update(keyText("i"))
+	for _, width := range []int{36, 120} {
+		m.Resize(width, 24)
+		view := ansi.Strip(m.render())
+		require.Contains(t, view, "On disk")
+		require.Contains(t, view, "Skipped")
+		require.Contains(t, view, "Status: Already exists")
+		m, _ = m.Update(keyCode(tea.KeyDown))
+		require.Contains(t, ansi.Strip(m.render()), "Status: Not available")
+		m, _ = m.Update(keyCode(tea.KeyUp))
+	}
+}
+
 func TestDownloadSpinnerFollowsSession(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := NewDownloadModel(nil)
@@ -396,9 +419,8 @@ func TestDownloadSpinnerFollowsSession(t *testing.T) {
 		}
 		for _, frame := range []string{"◐", "◓", "◑", "◒", "◐"} {
 			view := ansi.Strip(m.render())
-			label := frame + " Downloading"
-			require.Equal(t, 3, strings.Count(view, label), view)
-			require.Contains(t, view, "Status: "+label)
+			require.Equal(t, 2, strings.Count(view, frame+" Active"), view)
+			require.Contains(t, view, "Status: "+frame+" Downloading")
 			require.NotContains(t, view, "Downloading...")
 			tick := cmd()
 			require.IsType(t, downloadTickMsg{}, tick)
@@ -416,6 +438,7 @@ func TestDownloadSpinnerFollowsSession(t *testing.T) {
 		}
 		require.False(t, m.isDownloading)
 		require.NotContains(t, ansi.Strip(m.render()), "Downloading")
+		require.NotContains(t, ansi.Strip(m.render()), "Active")
 		m, cmd = m.Update(late)
 		require.Nil(t, cmd)
 
