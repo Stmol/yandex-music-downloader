@@ -49,14 +49,14 @@ Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmo
 3. Move with `↑` and `↓`, mark tracks with `Space`, then press uppercase `D`. With no marks, `D` downloads the whole queue.
 4. Find your files in `./downloads` where you started YAMDL.
 
+If you see `Network or service error`, check your connection and press `Enter` to retry with the same token, even if it came from `token.txt`. If YAMDL reports an invalid token, enter a valid one.
+
 <details>
 <summary>First launch in pictures</summary>
 
 ![Masked token prompt](assets/img_insert_token.png)
 
 ![Y saves the token in plain text to token.txt. N uses it for this session only.](assets/img_save_token.png)
-
-<img src="assets/img_copy_link.png" alt="Share and Copy link in Yandex Music" width="350" />
 
 ![Album URL pasted into the source screen](assets/img_paste_link.png)
 
@@ -114,11 +114,11 @@ In wide windows, the artist’s name follows the title in each row. Long titles 
 
 The local filter looks for fuzzy matches in the title, track version or any artist’s name. Matching characters are underlined. When an artist matches, the details line above the list shows their name first.
 
-![Two matching Live tracks marked with check marks before their numbers](assets/img_filtered_tracks.png)
+![Light theme with both Live matches marked and the matching letters underlined](assets/img_filtered_tracks.png)
 
-Press `Esc` to clear the filter. Both marks remain. Here we added eight more with `Space`. Check the header count and press `D`.
+Press `Esc` to clear the filter. Both marks remain. Here we added eight more with `Space`. Press `i` to view track details. Check the header count and press `D`.
 
-![Ten tracks selected in source order with FLAC enabled](assets/img_ready_to_download.png)
+![Wide queue with ten tracks selected for FLAC download and the cover and details for track 7 on the right](assets/img_ready_to_download.png)
 
 Filtering, hiding duplicates and sorting preserve marks. Downloads follow the displayed order when started. Sorting during a run leaves its queue unchanged.
 
@@ -144,6 +144,8 @@ Status | Meaning
 `Duplicate` | Repeated track
 `Not available` | The track is unavailable. The status stays yellow when selected.
 `Error` | Select the row and press `i` to read the error
+
+The queue checks available tracks in source order. It compares each track only with earlier available tracks that passed the duplicate check. A track is a duplicate if it shares a nonempty ID or the same full title (including the version) and artists with one of those tracks. Missing IDs alone never match. Unavailable tracks keep their status and never block an available copy.
 
 In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
 
@@ -182,12 +184,21 @@ After moving one live recording, press `Shift+R`.
 
 Press `?` for all shortcuts. Scroll with `↑` / `↓` or `Page Up` / `Page Down`. Press `?` or `Esc` to return to the same track or control without clearing your filter or marks. Progress stays visible and `q` still cancels an active download or quits when idle. While typing a filter, `?` and `q` enter text. Apply it with `Enter` to use shortcuts.
 
+<details>
+<summary>Queue help during a download</summary>
+
+![Keyboard shortcuts with alerts off and four of ten tracks processed](assets/img_queue_help.png)
+
+</details>
+
 #### Navigation
 
 Key | Action
 --- | ---
 `↑` / `↓` or `k` / `j` | Move between tracks
 `←` / `→` or `Page Up` / `Page Down` | Change pages. `f` also advances
+`Home` / `End` | Jump to the first or last track in the filtered list
+`]` | In the list, jump to the next error matching the filter. Wrap to the first after the last
 `i` | Show or hide track details
 `K` / `J` | Scroll details up or down
 `/` → `Enter` → `Esc` | Type, apply and clear a title, version or artist filter
@@ -222,6 +233,9 @@ Arrows or `h`, `j`, `k`, `l` | Navigate controls
 `Esc` | Return focus to list
 `b` | Return to link prompt and clear selection
 `q` | Cancel active run or quit when idle
+`?` | Open or close queue help
+`n` | In help only, toggle background alerts for this session
+`Ctrl+C` | Cancel any active download and quit the TUI, even while typing a filter
 
 ## Command-line downloads
 

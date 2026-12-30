@@ -61,6 +61,18 @@ func resolveSettings(settingFlags *config.Flags, stderr io.Writer) (config.Setti
 
 func parseTUIOptions(args []string, stderr io.Writer) parseOutcome[config.Settings] {
 	flags, settingFlags := newSettingFlagSet("yamdl", stderr)
+	flags.Usage = func() {
+		fmt.Fprintln(stderr, `Usage of yamdl:
+  yamdl [options]           Start the interactive terminal UI (TUI)
+  yamdl download [options]  Download tracks non-interactively
+  yamdl config [options]    Print effective settings and their sources
+  yamdl --version           Print the build version
+
+Run 'yamdl download --help' or 'yamdl config --help' for command options.
+
+TUI options:`)
+		flags.PrintDefaults()
+	}
 	if code, ok := parseFlags(flags, args); !ok {
 		return parseOutcome[config.Settings]{exitCode: code}
 	}

@@ -64,6 +64,35 @@ back to the model. Changing the display order leaves the active run intact.
 While idle, the model can check saved paths locally. It ignores stale results
 and returns rows with missing files to `Ready`.
 
+### Queue search
+
+`ui.TrackListItem.FilterValue` separates the full title (including the version)
+from each artist name. `filterTracks` uses Bubbles' fuzzy matching on each
+field independently, keeping queue order and preferring title matches for
+highlighting. The model tags asynchronous filter results with a generation
+and discards stale matches. Filtered rows share live status with the full list.
+
+### Cover previews
+
+In a color terminal, previews require a side-by-side details panel with
+room for at least four lines of artwork above eight lines of metadata.
+The model requests a 100×100 preview from an approved HTTPS path on
+`avatars.yandex.net`.
+It uses the first album's artwork if the track has no usable artwork URL.
+The preview client shares the API client's transport and configured proxy.
+It sends no OAuth token, refuses redirects and limits JPEG
+or PNG input to 512 KiB and 512×512 pixels. The model keeps the preview in
+memory, cancels obsolete requests and ignores late responses. Fetch failures
+and `--skip-cover` leave the details panel in text mode.
+
+### Background notifications
+
+Alerts default to off. Pressing `n` in queue help toggles focus reporting
+for this session. After the terminal reports loss of focus, a completed run
+can send one Bubble Tea notification with saved, existing and failed counts.
+Regaining focus, cancelling the run or quitting suppresses the alert.
+Retries count as separate runs.
+
 ## Boundaries
 
 - `internal/cli` owns flags, streams, and exit codes. Keep any future playlist

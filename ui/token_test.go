@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -62,7 +65,11 @@ func TestMaskedTokenResize(t *testing.T) {
 	require.NotContains(t, string(log), "TOKEN_")
 }
 
-type tokenTransport struct{ calls int }
+type tokenTransport struct {
+	calls  int
+	err    error
+	status int
+}
 
 func (tr *tokenTransport) newModel() TokenModel {
 	client := utils.NewHttpClient()
@@ -72,6 +79,12 @@ func (tr *tokenTransport) newModel() TokenModel {
 
 func (tr *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	tr.calls++
+	if tr.err != nil {
+		return nil, tr.err
+	}
+	if tr.status != 0 {
+		return &http.Response{StatusCode: tr.status, Body: io.NopCloser(strings.NewReader("OAuth TOKEN_VALID"))}, nil
+	}
 	body := `{"result":{"account":{"uid":0}}}`
 	if req.Header.Get("Authorization") == "OAuth TOKEN_VALID" {
 		body = `{"result":{"account":{"uid":1}}}`
@@ -83,12 +96,97 @@ func tokenCheckResult(t *testing.T, check tea.Cmd) tea.Msg {
 	t.Helper()
 	for _, cmd := range check().(tea.BatchMsg) {
 		switch msg := cmd().(type) {
-		case TokenCorrectMsg, TokenIncorrectMsg:
+		case TokenCorrectMsg, TokenIncorrectMsg, tokenCheckFailedMsg:
 			return msg
 		}
 	}
 	t.Fatal("missing validation result")
 	return nil
+}
+
+func TestEmptyTokenFileShowsInputWithoutRequest(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, content := range []string{"", " \t\r\n"} {
+		require.NoError(t, utils.SaveTokenToFile(content))
+		tr := &tokenTransport{}
+		m := tr.newModel()
+		m, cmd := m.Update(m.readTokenFromFile()())
+		if cmd != nil {
+			if batch, ok := cmd().(tea.BatchMsg); ok {
+				for _, run := range batch {
+					run()
+				}
+			}
+		}
+		require.Zero(t, tr.calls)
+		require.True(t, m.inputField.Focused())
+		require.Contains(t, ansi.Strip(m.render()), "Enter  Continue")
+	}
+}
+
+func TestTokenCheckRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		saved bool
+		err   error
+	}{
+		{"dns", true, &net.DNSError{Err: "lookup TOKEN_VALID failed"}},
+		{"timeout", false, context.DeadlineExceeded},
+		{"connection", false, errors.New("connection failed: https://example.invalid/TOKEN_VALID")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if tc.saved {
+				require.NoError(t, os.WriteFile(utils.TokenFileName, []byte("TOKEN_VALID\n"), 0600))
+			}
+			tr := &tokenTransport{err: tc.err}
+			m := tr.newModel()
+			m, check := m.Update(m.readTokenFromFile()())
+			if !tc.saved {
+				m, _ = m.Update(tea.PasteMsg{Content: "TOKEN_VALID"})
+				m, check = m.Update(keyCode(tea.KeyEnter))
+			}
+			m, _ = m.Update(tokenCheckResult(t, check))
+			view := ansi.Strip(m.render())
+			require.Contains(t, view, "Network")
+			require.Contains(t, view, "Retry")
+			require.NotContains(t, view, "TOKEN_VALID")
+			require.NotContains(t, view, "invalid")
+			tr.err = nil
+			m, check = m.Update(keyCode(tea.KeyEnter))
+			m, finish := m.Update(tokenCheckResult(t, check))
+			require.Equal(t, 2, tr.calls)
+			if tc.saved {
+				data, err := os.ReadFile(utils.TokenFileName)
+				require.NoError(t, err)
+				require.Equal(t, "TOKEN_VALID\n", string(data))
+			} else {
+				require.True(t, m.confirmSave)
+				_, finish = m.Update(keyText("N"))
+			}
+			require.IsType(t, TokenOkMsg{}, finish())
+			if !tc.saved {
+				require.NoFileExists(t, utils.TokenFileName)
+			}
+		})
+	}
+}
+
+func TestSavedTokenRejectedAfterRetry(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			tr := &tokenTransport{err: context.DeadlineExceeded}
+			m := tr.newModel()
+			m, check := m.Update(TokenReadFromFileMsg{Token: "TOKEN_VALID"})
+			m, _ = m.Update(tokenCheckResult(t, check))
+			tr.err, tr.status = nil, status
+			m, check = m.Update(keyCode(tea.KeyEnter))
+			m, _ = m.Update(tokenCheckResult(t, check))
+			require.Contains(t, m.render(), "Token from file is invalid")
+			require.NotContains(t, m.render(), "TOKEN_VALID")
+			require.Empty(t, m.inputField.Value())
+		})
+	}
 }
 
 func TestTokenValidationAndStorage(t *testing.T) {
