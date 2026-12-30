@@ -72,6 +72,16 @@ func TestTokenSaveFailureAllowsRetryOrSkip(t *testing.T) {
 	assert.IsType(t, TokenOkMsg{}, retry())
 }
 
+func TestLateTokenOkIgnoredAfterAuthentication(t *testing.T) {
+	for _, state := range []UiState{UiStateSelectSource, UiStateDownloading} {
+		m := StartUi(nil)
+		m.initState = state
+		updated, cmd := m.Update(TokenOkMsg{})
+		assert.Equal(t, state, updated.(Model).initState)
+		assert.Nil(t, cmd)
+	}
+}
+
 func TestShutdownRequestedMsgCancelsDownloadsBeforeQuit(t *testing.T) {
 	client := ya.NewClient(utils.NewHttpClient())
 	model := StartUi(client)
