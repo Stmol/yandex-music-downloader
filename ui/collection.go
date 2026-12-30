@@ -2,7 +2,9 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -26,8 +28,70 @@ type collectionModel struct {
 	beforeFilter int
 	help         bool
 	listRead     *playlistListRead
-	listFailed   bool
-	notice       string
+	listFailure  collectionFailure
+	expired      bool
+	notice       collectionFailure
+}
+
+type collectionFailure struct {
+	label string
+	retry bool
+}
+
+func (m *SourceModel) expireCollectionIfUnauthorized(err error) bool {
+	if status, ok := errors.AsType[*utils.HTTPStatusError](err); ok && status.StatusCode == http.StatusUnauthorized {
+		m.cancelOpen()
+		m.collection.cancelList()
+		m.collection = collectionModel{expired: true}
+		return true
+	}
+	return false
+}
+
+// Use fixed labels only. Both response bodies and transport errors can contain credentials.
+func collectionError(err error) collectionFailure {
+	if status, ok := errors.AsType[*utils.HTTPStatusError](err); ok {
+		switch status.StatusCode {
+		case http.StatusForbidden:
+			return collectionFailure{label: "Access denied"}
+		case http.StatusNotFound, http.StatusGone:
+			return collectionFailure{label: "Playlist unavailable"}
+		case http.StatusTooManyRequests:
+			return collectionFailure{"Rate limited", true}
+		}
+		if status.StatusCode >= 500 {
+			return collectionFailure{"Server error", true}
+		}
+	}
+	if _, ok := errors.AsType[*utils.TransportError](err); ok {
+		return collectionFailure{"Network error", true}
+	}
+	return collectionFailure{"Invalid response", true}
+}
+
+func collectionOpenFailure(msg sourceOpenMsg) collectionFailure {
+	if msg.err != nil || msg.result.Tracks == nil {
+		return collectionError(msg.err)
+	}
+	if len(msg.result.Tracks) == 0 {
+		return collectionFailure{label: "Empty playlist"}
+	}
+	for i := range msg.result.Tracks {
+		if strings.TrimSpace(msg.result.Tracks[i].ID.String()) == "" {
+			return collectionFailure{"Invalid response", true}
+		}
+	}
+	return collectionFailure{}
+}
+
+func (m SourceModel) renderCollectionFailure(f collectionFailure, closeHint bool) string {
+	suffix := ""
+	if f.retry {
+		suffix = "  " + m.theme.key.Render("r") + " Retry"
+	} else if closeHint {
+		suffix = "  " + m.theme.key.Render("Esc")
+	}
+	return m.theme.failure.Render(ansi.Truncate(f.label, m.width-lipgloss.Width(suffix), "…")) + suffix
 }
 
 type collectionPlaylist struct {
@@ -54,7 +118,7 @@ func (m *SourceModel) loadPlaylists() tea.Cmd {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	read := &playlistListRead{uid: c.uid, cancel: cancel}
-	c.listRead, c.listFailed = read, false
+	c.listRead, c.listFailure = read, collectionFailure{}
 	client := m.client
 	return func() tea.Msg {
 		defer cancel()
@@ -181,7 +245,7 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 		c.help = true
 	case "/":
 		if len(rows) > 0 {
-			c.notice = ""
+			c.notice = collectionFailure{}
 			if c.matches == nil {
 				c.beforeFilter = c.cursor
 			}
@@ -192,14 +256,22 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 		}
 	case "esc":
 		switch {
-		case c.notice != "":
-			c.notice = ""
+		case c.notice.label != "":
+			c.notice = collectionFailure{}
 		case c.listRead != nil:
 			c.cancelList()
 		case c.matches != nil:
 			c.clearFilter()
 		}
 	case "r":
+		if c.notice.retry && c.cursor > 0 {
+			c.notice = collectionFailure{}
+			cmd := m.openRef(rows[c.cursor-1].ref)
+			return m, cmd
+		}
+		if c.listFailure.label != "" && !c.listFailure.retry {
+			return m, nil
+		}
 		cmd := m.loadPlaylists()
 		return m, cmd
 	case "down", "j":
@@ -222,24 +294,28 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 		if c.cursor > 0 {
 			ref := rows[c.cursor-1].ref
 			if ref == nil {
-				c.notice = "Playlist unavailable"
+				c.notice = collectionFailure{label: "Playlist unavailable"}
 				return m, nil
 			}
-			c.notice = ""
+			c.notice = collectionFailure{}
 			cmd := m.openRef(ref)
 			return m, cmd
 		}
 	default:
 		return m, nil
 	}
-	c.notice = ""
+	c.notice = collectionFailure{}
 	return m, nil
 }
 
 func (m SourceModel) renderCollection() string {
 	c := m.collection
 	if c.uid <= 0 {
-		return m.theme.primary.Render(ansi.Wrap("Sign in to browse your collection.", m.width, "")) + "\n" +
+		prompt := "Sign in to browse your collection."
+		if c.expired {
+			prompt = "Session expired. Sign in again."
+		}
+		return m.theme.primary.Render(ansi.Wrap(prompt, m.width, "")) + "\n" +
 			m.theme.muted.Render(ansi.Wrap("You can still paste a link.", m.width, "")) + "\n\n" +
 			m.tabHints(m.theme.key.Render("Enter")+"  "+m.theme.active.Render("[ Paste URL ]"))
 	}
@@ -277,8 +353,8 @@ func (m SourceModel) renderCollection() string {
 	switch {
 	case c.listRead != nil:
 		lines = append(lines, m.theme.muted.Render("    Loading..."))
-	case c.listFailed:
-		lines = append(lines, m.theme.failure.Render("Failed to load · r"))
+	case c.listFailure.label != "":
+		lines = append(lines, m.renderCollectionFailure(c.listFailure, false))
 	case c.playlists == nil:
 		lines = append(lines, m.theme.muted.Render("r  Load playlists"))
 	case len(c.playlists) == 0:
@@ -355,8 +431,8 @@ func (m SourceModel) collectionHints() string {
 		keys = m.spinner.View() + " Loading...  " + key("Esc") + " Cancel"
 	case c.listRead != nil:
 		keys = key("Esc") + " Cancel  " + keys
-	case c.notice != "":
-		keys = m.theme.failure.Render(ansi.Truncate(c.notice, m.width-11, "…")) + "  " + key("Esc") + " Close"
+	case c.notice.label != "":
+		keys = m.renderCollectionFailure(c.notice, true)
 	case c.filter.Focused():
 		keys = key("Esc") + " Clear"
 		if len(rows) > 0 {

@@ -98,8 +98,11 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 		c := &m.collection
 		if m.collectionOpen && result.read != nil && result.read == c.listRead && result.read.uid == c.uid {
 			c.cancelList()
-			c.listFailed = result.err != nil
-			c.playlists = result.rows
+			if result.err == nil {
+				c.playlists = result.rows
+			} else if !m.expireCollectionIfUnauthorized(result.err) {
+				c.listFailure = collectionError(result.err)
+			}
 		}
 		return m, nil
 	}
@@ -293,6 +296,9 @@ func (m SourceModel) switchTab() (SourceModel, tea.Cmd) {
 		if m.collection.filter.Focused() {
 			cmd := m.collection.filter.Focus()
 			return m, cmd
+		}
+		if m.collection.listFailure.label != "" {
+			return m, nil
 		}
 		cmd := m.loadPlaylists()
 		return m, cmd

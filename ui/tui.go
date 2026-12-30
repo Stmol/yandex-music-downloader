@@ -161,14 +161,14 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.sourceModel.cancelOpen()
-		if msg.read.collection && (msg.err != nil || len(msg.result.Tracks) == 0) {
-			switch {
-			case msg.err != nil || msg.result.Tracks == nil:
-				m.sourceModel.collection.notice = "Playlist unavailable"
-			default:
-				m.sourceModel.collection.notice = "Empty playlist"
-			}
+		if m.sourceModel.expireCollectionIfUnauthorized(msg.err) && msg.read.collection {
 			return m, nil
+		}
+		if msg.read.collection {
+			if failure := collectionOpenFailure(msg); failure.label != "" {
+				m.sourceModel.collection.notice = failure
+				return m, nil
+			}
 		}
 		if msg.err != nil {
 			cmd := m.sourceModel.failOpen(msg.err, m.tokenModel.currentToken)

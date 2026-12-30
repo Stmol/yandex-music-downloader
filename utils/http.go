@@ -199,14 +199,18 @@ func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url stri
 	resp, err := c.do(req)
 	if err != nil {
 		logFailure("http request failed", err)
-		return nil, fmt.Errorf("failed to send request: %w", err)
+		return nil, &TransportError{fmt.Errorf("failed to send request: %w", err)}
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		logFailure("http response read failed", err, "status_code", resp.StatusCode)
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+		readErr := &TransportError{fmt.Errorf("failed to read response body: %w", err)}
+		if resp.StatusCode >= http.StatusBadRequest {
+			return nil, &HTTPStatusError{StatusCode: resp.StatusCode, readErr: readErr}
+		}
+		return nil, readErr
 	}
 
 	logLevel := slog.LevelInfo

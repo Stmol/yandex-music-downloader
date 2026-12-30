@@ -182,7 +182,7 @@ func TestCollectionFilterAndPaging(t *testing.T) {
 	send(keyCode(tea.KeyEnd))
 	require.Equal(t, "16", c.rows()[c.cursor-1].ref.PlaylistID)
 	require.NotNil(t, send(keyCode(tea.KeyEnter)))
-	send(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{{Title: "Song"}}}})
+	send(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{{ID: "1", Title: "Song"}}}})
 	require.Equal(t, UiStateDownloading, root.initState)
 	send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	send(tea.BackgroundColorMsg{Color: color.White})
