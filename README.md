@@ -1,15 +1,22 @@
 # Yandex Music Downloader
 
-[English](README.md) · [Russian](README.ru.md)
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.ru.md">Russian</a>
+</p>
 
 Pick tracks in the terminal, download albums and playlists in one batch, or automate Yandex Music downloads with JSON Lines. YAMDL ships as a single Go binary for Windows, macOS, and Linux.
 
-[Get started](#get-started) · [Supported links](#supported-links) · [Terminal UI](#using-the-terminal-ui) · [Keyboard shortcuts](#keyboard-shortcuts) · [Command-line downloads](#command-line-downloads) · [Scripts and AI agents](#scripts-and-ai-agents) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
+- [Get started](#get-started)
+- [Supported links](#supported-links)
+- [Terminal UI](#using-the-terminal-ui)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Command-line downloads](#command-line-downloads)
+- [Scripts and AI agents](#scripts-and-ai-agents)
+- [Settings](#settings)
+- [Troubleshooting](#troubleshooting)
 
 <div align="center">
   <img src="assets/img_download_in_progress.png" alt="YAMDL downloading two FLAC tracks in source order with four queued and four complete" width="100%" />
-  <br />
-  <em>Ten selected tracks with <code>--concurrency 2</code>. Other tracks stay ready or are skipped as duplicates.</em>
 </div>
 
 ⚠️ YAMDL is an unofficial application with no affiliation with Yandex or its services.
