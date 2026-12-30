@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"ya-music/utils"
 	"ya-music/ya/lossless"
@@ -190,6 +191,35 @@ func (c *Client) ArtistDirectAlbums(id string) ([]model.Album, error) {
 		}
 	}
 	return all, nil
+}
+
+func (c *Client) LikedTracks(uid int) ([]model.LikedTrack, error) {
+	var data struct {
+		Result struct {
+			Library struct {
+				UID        model.FlexibleID   `json:"uid"`
+				Tracks     []model.LikedTrack `json:"tracks"`
+				TrackCount *int               `json:"trackCount"`
+				Total      *int               `json:"total"`
+				HasMore    bool               `json:"hasMore"`
+			} `json:"library"`
+			Pager model.Pager `json:"pager"`
+		} `json:"result"`
+	}
+	endpoint := fmt.Sprintf("%s/users/%d/likes/tracks?if-modified-since-revision=0", baseURL, uid)
+	if err := c.fetchJSON(endpoint, &data, "liked tracks"); err != nil {
+		return nil, err
+	}
+	library := data.Result.Library
+	if library.UID != "" && library.UID.String() != strconv.Itoa(uid) {
+		return nil, errors.New("liked tracks account mismatch")
+	}
+	n := len(library.Tracks)
+	if library.Tracks == nil || library.HasMore || data.Result.Pager.Total > n ||
+		(library.TrackCount != nil && *library.TrackCount != n) || (library.Total != nil && *library.Total != n) {
+		return nil, fmt.Errorf("missing or incomplete liked tracks")
+	}
+	return library.Tracks, nil
 }
 
 func (c *Client) UserPlaylists(uid int) ([]model.PlaylistSummary, error) {

@@ -224,6 +224,10 @@ func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url stri
 		"response_bytes", len(body),
 	)
 
+	if resp.StatusCode == http.StatusPartialContent && req.Header.Get("Range") == "" {
+		return nil, errors.New("unexpected partial response")
+	}
+
 	var errorResp model.ErrorResponse
 	if err := json.Unmarshal(body, &errorResp); err == nil && errorResp.IsError() {
 		if strings.Contains(errorResp.Error(), "://") {

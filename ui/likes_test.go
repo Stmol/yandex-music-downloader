@@ -1,0 +1,249 @@
+package ui
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"ya-music/utils"
+	"ya-music/ya"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/require"
+)
+
+const likesURL = "/users/42/likes/tracks?if-modified-since-revision=0"
+const likesBody = `{"result":{"library":{"uid":42,"revision":77,"tracks":[{"id":1,"albumId":"12"},{"id":"1"},{"track":{"id":3,"available":false}}]}}}`
+
+func TestIndependentCollectionReads(t *testing.T) {
+	for _, first := range []string{"likes", "playlists"} {
+		t.Run(first, func(t *testing.T) {
+			client := utils.NewHttpClient()
+			defer client.Cancel()
+			release := make(chan struct{})
+			started := make(chan string, 2)
+			client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+				var section, body string
+				switch req.URL.RequestURI() {
+				case likesURL:
+					section, body = "likes", likesBody
+				case "/users/42/playlists/list":
+					section, body = "playlists", `{"result":[{"title":"Mix","uid":42,"kind":9}]}`
+				default:
+					return nil, fmt.Errorf("unexpected path %s", req.URL.Path)
+				}
+				started <- section
+				if section != first {
+					select {
+					case <-release:
+					case <-req.Context().Done():
+						return nil, req.Context().Err()
+					}
+				}
+				return sourceResponse(body), nil
+			}))
+			dir := t.TempDir()
+			root := StartUiWithDownloadDir(ya.NewClient(client), ya.DownloadOptions{}, dir)
+			send := func(msg tea.Msg) tea.Cmd {
+				next, cmd := root.Update(msg)
+				root = next.(Model)
+				return cmd
+			}
+			root.tokenModel.uid = 42
+			send(TokenOkMsg{})
+			toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+			batch := send(toggle)().(tea.BatchMsg)
+			require.Len(t, batch, 2)
+			require.Equal(t, 2, strings.Count(root.View().Content, "Loading..."))
+			done := make(chan tea.Msg, 2)
+			for _, cmd := range batch {
+				go func() { done <- cmd() }()
+			}
+			var sections []string
+			for range 2 {
+				select {
+				case s := <-started:
+					sections = append(sections, s)
+				case <-time.After(3 * time.Second):
+					t.Fatal("reads did not start concurrently")
+				}
+			}
+			require.ElementsMatch(t, []string{"likes", "playlists"}, sections)
+			receive := func() tea.Msg {
+				select {
+				case result := <-done:
+					return result
+				case <-time.After(3 * time.Second):
+					t.Fatal("section blocked")
+					return nil
+				}
+			}
+			send(receive())
+			view := ansi.Strip(root.View().Content)
+			require.Contains(t, view, "Loading...")
+			if first == "playlists" {
+				require.Contains(t, view, "Mix")
+				require.Nil(t, send(keyCode(tea.KeyEnter)))
+				require.Nil(t, send(keyCode(tea.KeyEnter)))
+				require.True(t, root.sourceModel.collection.pendingLikes)
+				send(keyCode(tea.KeyDown))
+				require.False(t, root.sourceModel.collection.pendingLikes)
+			} else {
+				require.Contains(t, view, "3 tracks")
+			}
+			close(release)
+			send(receive())
+			require.Equal(t, UiStateSelectSource, root.initState)
+			require.Equal(t, first == "playlists", root.sourceModel.collection.cursor == 1)
+			require.Contains(t, root.View().Content, "3 tracks")
+			require.Contains(t, root.View().Content, "Mix")
+			send(toggle)
+			require.Nil(t, send(toggle))
+			files, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Empty(t, files)
+			root.initState = UiStateTokenInput
+			root.tokenModel.uid = 43
+			send(TokenOkMsg{})
+			require.Nil(t, root.sourceModel.collection.likes)
+			require.Nil(t, root.sourceModel.collection.playlists)
+		})
+	}
+}
+
+func TestLikesRetryAndCancellation(t *testing.T) {
+	client := utils.NewHttpClient()
+	defer client.Cancel()
+	calls := 0
+	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, likesURL, req.URL.RequestURI())
+		calls++
+		switch calls {
+		case 1:
+			return sourceResponse(likesBody), nil
+		case 2:
+			resp := sourceResponse(`{"result":{"library":{"tracks":[]}}}`)
+			resp.StatusCode = 206
+			return resp, nil
+		case 3:
+			return sourceResponse(`{"result":{"library":{"tracks":null}}}`), nil
+		case 4:
+			return sourceResponse(`{"result":{"library":{"revision":9}}}`), nil
+		case 5:
+			return sourceResponse(`{"result":{"library":{"tracks":[],"trackCount":1}}}`), nil
+		case 6:
+			return sourceResponse(`{"result":{"library":{"uid":"43","tracks":[]}}}`), nil
+		default:
+			return sourceResponse(`{"result":{"library":{"tracks":[]}}}`), nil
+		}
+	}))
+	m := NewSourceModel(ya.NewClient(client))
+	m.collection.uid = 42
+	m.collection.playlists = []collectionPlaylist{}
+	send := func(msg tea.Msg) tea.Cmd {
+		var cmd tea.Cmd
+		m, cmd = m.Update(msg)
+		return cmd
+	}
+	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	late := send(toggle)()
+	send(keyCode(tea.KeyEnter))
+	send(keyCode(tea.KeyEsc))
+	send(toggle)
+	read := send(toggle)
+	send(late)
+	require.Nil(t, m.collection.likes)
+	for range 5 {
+		send(read())
+		require.NotContains(t, m.render(), "0 tracks")
+		require.Contains(t, m.render(), "r Retry")
+		read = send(keyText("r"))
+		require.NotNil(t, read)
+		require.Nil(t, send(keyText("r")))
+	}
+	send(read())
+	require.Contains(t, m.render(), "0 tracks")
+	require.Equal(t, 7, calls)
+}
+
+func TestCollectionEscCancelsOneReadBeforeClearingFilter(t *testing.T) {
+	m := NewSourceModel(ya.NewClient(nil))
+	m.collection.uid = 42
+	send := func(msg tea.Msg) {
+		m, _ = m.Update(msg)
+	}
+	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	esc := keyCode(tea.KeyEsc)
+	send(toggle)
+	list := m.collection.listRead
+	require.NotNil(t, list)
+	send(esc)
+	require.Nil(t, m.collection.likesRead)
+	require.Same(t, list, m.collection.listRead)
+	send(esc)
+	require.Nil(t, m.collection.listRead)
+
+	send(toggle)
+	send(toggle)
+	send(playlistListMsg{read: m.collection.listRead, rows: []collectionPlaylist{{title: "Mix"}}})
+	send(likesMsg{read: m.collection.likesRead, err: fmt.Errorf("invalid response")})
+	send(keyText("/"))
+	send(keyText("M"))
+	send(keyCode(tea.KeyEnter))
+	send(keyText("r"))
+	require.NotNil(t, m.collection.likesRead)
+	require.Contains(t, ansi.Strip(m.render()), "Esc Cancel")
+	send(esc)
+	require.Nil(t, m.collection.likesRead)
+	require.NotNil(t, m.collection.matches)
+	send(esc)
+	require.Nil(t, m.collection.matches)
+}
+
+func TestQueueRestartsOnlyCanceledLikes(t *testing.T) {
+	client := utils.NewHttpClient()
+	defer client.Cancel()
+	calls := 0
+	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.RequestURI() {
+		case "/users/42/playlists/list":
+			return sourceResponse(`{"result":[{"title":"Mix","uid":42,"kind":9}]}`), nil
+		case "/users/42/playlists/9":
+			return sourceResponse(`{"result":{"tracks":[{"track":{"id":1,"title":"Song"}}]}}`), nil
+		default:
+			require.Equal(t, likesURL, req.URL.RequestURI())
+			calls++
+			resp := sourceResponse(likesBody)
+			if calls == 2 {
+				resp.StatusCode = 401
+			}
+			return resp, nil
+		}
+	}))
+	root := StartUiWithDownloadDir(ya.NewClient(client), ya.DownloadOptions{}, t.TempDir())
+	send := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	root.tokenModel.uid = 42
+	send(TokenOkMsg{})
+	batch := send(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})().(tea.BatchMsg)
+	send(batch[0]())
+	late := batch[1]()
+	send(keyCode(tea.KeyDown))
+	send(send(keyCode(tea.KeyEnter))().(tea.BatchMsg)[0]())
+	require.Equal(t, UiStateDownloading, root.initState)
+	require.Nil(t, root.sourceModel.collection.likesRead)
+	reload := send(send(keyText("b"))())
+	send(late)
+	require.Nil(t, root.sourceModel.collection.likes)
+	send(reload())
+	require.Contains(t, root.View().Content, "Session expired")
+	require.Nil(t, root.sourceModel.collection.playlists)
+	require.Equal(t, 2, calls)
+}
