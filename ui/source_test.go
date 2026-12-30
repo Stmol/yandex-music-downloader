@@ -228,4 +228,102 @@ func TestSourceFailureWithWhitespaceOnlyToken(t *testing.T) {
 	root, _ := m.Update(TokenOkMsg{})
 	failed, _ := root.Update(URLHandleErrorMsg("album missing"))
 	require.Equal(t, "Failed to get info: album missing", failed.(Model).sourceModel.errorMsg)
+	failed, _ = failed.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
+	failed, _ = failed.Update(keyCode(tea.KeyTab))
+	view := ansi.Strip(failed.View().Content)
+	for _, label := range []string{"[URL]", "album missing", "Shift+Tab"} {
+		require.Contains(t, view, label)
+	}
+	require.LessOrEqual(t, lipgloss.Width(view), 29)
+	require.LessOrEqual(t, lipgloss.Height(view), 12)
+}
+
+func TestSourceTabsPreserveDraftAndGuestAccess(t *testing.T) {
+	tr := &tokenTransport{}
+	m := StartUi(tr.newModel().client)
+	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	root, _ := m.Update(TokenReadFromFileMsg{})
+	root, _ = root.Update(toggle)
+	require.NotContains(t, root.View().Content, "My Collection")
+	root, skip := root.Update(keyCode(tea.KeyEnter))
+	root, finish := root.Update(skip())
+	root, _ = root.Update(finish())
+	require.Contains(t, ansi.Strip(root.View().Content), "[ Paste URL ]")
+	draft := "music.yandex.ru/album/1?" + strings.Repeat("x", 130) + "shift+tab"
+	root, _ = root.Update(tea.PasteMsg{Content: draft})
+	root, _ = root.Update(keyCode(tea.KeyLeft))
+	root, _ = root.Update(keyCode(tea.KeyTab))
+	root, _ = root.Update(toggle)
+	require.False(t, root.(Model).sourceModel.urlInput.Focused())
+	require.Contains(t, ansi.Strip(root.View().Content), "Sign in to browse your collection.")
+	root, _ = root.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
+	view := ansi.Strip(root.View().Content)
+	require.Contains(t, view, "Shift+Tab")
+	require.Contains(t, view, "[My Collection]")
+	require.LessOrEqual(t, lipgloss.Width(view), 29)
+	require.LessOrEqual(t, lipgloss.Height(view), 12)
+	root, _ = root.Update(tea.WindowSizeMsg{Width: 27, Height: 12})
+	view = ansi.Strip(root.View().Content)
+	require.Contains(t, view, "[Collection]")
+	require.LessOrEqual(t, lipgloss.Width(view), 27)
+	root, _ = root.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
+	root, _ = root.Update(tea.PasteMsg{Content: "enter"})
+	root, _ = root.Update(toggle)
+	field := root.(Model).sourceModel.urlInput
+	require.True(t, field.Focused())
+	require.Equal(t, draft, field.Value())
+	require.Equal(t, len(draft)-1, field.Position())
+	require.Contains(t, ansi.Strip(root.View().Content), "/chart/world")
+	root, _ = root.Update(toggle)
+	root, _ = root.Update(keyCode(tea.KeyEnter))
+	require.True(t, root.(Model).sourceModel.urlInput.Focused())
+	require.Zero(t, tr.calls)
+}
+
+func TestSourceTabsVerifiedAccount(t *testing.T) {
+	for _, saved := range []bool{false, true} {
+		tr := &tokenTransport{}
+		m := StartUi(tr.newModel().client)
+		var root tea.Model = m
+		var check tea.Cmd
+		if saved {
+			root, check = root.Update(TokenReadFromFileMsg{Token: "TOKEN_VALID"})
+		} else {
+			root, _ = root.Update(TokenReadFromFileMsg{})
+			root, _ = root.Update(tea.PasteMsg{Content: "TOKEN_VALID"})
+			root, check = root.Update(keyCode(tea.KeyEnter))
+		}
+		root, finish := root.Update(tokenCheckResult(t, check))
+		if !saved {
+			root, finish = root.Update(keyText("n"))
+		}
+		root, _ = root.Update(finish())
+		require.Equal(t, 1, tr.calls)
+		require.Equal(t, 1, root.(Model).sourceModel.collection.uid)
+		require.Contains(t, ansi.Strip(root.View().Content), "[ Paste URL ]")
+		root, _ = root.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+		view := ansi.Strip(root.View().Content)
+		for _, label := range []string{"[ My Collection ]", "FAVORITES", "> ♥  Liked Tracks", "MY PLAYLISTS", "Shift+Tab"} {
+			require.Contains(t, view, label)
+		}
+		require.NotContains(t, view, "TOKEN_VALID")
+	}
+}
+
+func TestCollectionCursorSkipsHeadings(t *testing.T) {
+	m := NewSourceModel(nil)
+	m.collection = collectionModel{uid: 1, playlists: []collectionPlaylist{{title: "Jazz", count: new(1)}, {title: "Rock", count: new(0)}}}
+	m, _ = m.switchTab()
+	m, _ = m.Update(keyCode(tea.KeyDown))
+	view := ansi.Strip(m.render())
+	require.Equal(t, 1, strings.Count(view, "> "))
+	require.Contains(t, view, "> ♪  Jazz")
+	require.Contains(t, view, "  ♥  Liked Tracks")
+	for _, line := range strings.Split(view, "\n") {
+		if strings.Contains(line, "♪") || strings.Contains(line, "♥") {
+			require.Equal(t, m.width, lipgloss.Width(line))
+		}
+	}
+	m, _ = m.Update(keyCode(tea.KeyUp))
+	require.Contains(t, ansi.Strip(m.render()), "> ♥  Liked Tracks")
 }

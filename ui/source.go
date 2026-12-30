@@ -26,15 +26,17 @@ type (
 )
 
 type SourceModel struct {
-	theme        *theme
-	client       source.Client
-	urlInput     textinput.Model
-	errorMsg     string
-	spinner      spinner.Model
-	isProcessing bool
-	showExamples bool
-	width        int
-	height       int
+	theme          *theme
+	client         source.Client
+	collectionOpen bool
+	collection     collectionModel
+	urlInput       textinput.Model
+	errorMsg       string
+	spinner        spinner.Model
+	isProcessing   bool
+	showExamples   bool
+	width          int
+	height         int
 }
 
 func NewSourceModel(client source.Client) SourceModel {
@@ -83,6 +85,12 @@ func (m *SourceModel) Reset() tea.Cmd {
 
 func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	key, pressed := msg.(tea.KeyPressMsg)
+	if pressed && key.String() == "shift+tab" && !m.isProcessing {
+		return m.switchTab()
+	}
+	if m.collectionOpen {
+		return m.updateCollection(msg)
+	}
 	if pressed && !m.isProcessing {
 		switch key.String() {
 		case "tab":
@@ -189,10 +197,13 @@ func (m SourceModel) renderExamples() string {
 }
 
 func (m SourceModel) render() string {
-	header := m.theme.renderScreenHeader("Paste a Yandex Music link")
+	if m.collectionOpen {
+		return m.withTabs(m.renderCollection())
+	}
+	title := m.theme.primary.Bold(true).Render("Paste a Yandex Music link")
 	input := m.urlInput.View()
 	if m.isProcessing {
-		return header + "\n\n" + input + "\n\n" + m.spinner.View() + " Loading..."
+		return m.withTabs(title + "\n\n" + input + "\n\n" + m.spinner.View() + " Loading...")
 	}
 
 	status := m.theme.muted.Render(ansi.Wrap("Track · Album · Artist · Playlist · Chart", m.width, ""))
@@ -208,22 +219,88 @@ func (m SourceModel) render() string {
 	}
 	load := m.theme.key.Render("Enter") + "  " + m.theme.primary.Render("Load")
 	keys := load + "   " + m.theme.key.Render("Tab")
-	form := header + "\n\n" + input + "\n" + status + "\n\n" + keys
-	if !m.showExamples {
-		return form + "  " + m.theme.primary.Render("Examples")
+	if m.showExamples {
+		keys += "/" + m.theme.key.Render("Esc") + "  " + m.theme.primary.Render("Hide")
+	} else {
+		keys += "  " + m.theme.primary.Render("Examples")
 	}
-	hide := "/" + m.theme.key.Render("Esc") + "  " + m.theme.primary.Render("Hide")
-	list := m.renderExamples()
-	height := lipgloss.Height(form) + lipgloss.Height(list)
-	if height < m.height {
-		return form + hide + "\n\n" + list
+	if lipgloss.Width(keys) > m.width {
+		keys = strings.ReplaceAll(keys, "  ", " ")
 	}
-	// The root can reclaim its top padding before we drop the header.
-	if height > m.height+rootTopPadding {
-		if strings.Contains(status, "\n") {
-			status = m.theme.muted.Render("Paste a Yandex Music link")
+	hints := m.tabHints(keys)
+	list := ""
+	if m.showExamples {
+		list = "\n" + m.renderExamples()
+	}
+	form := title + "\n\n" + input + "\n" + status + "\n\n" + hints
+	if lipgloss.Height(form+list) > m.height {
+		available := m.height + rootTopPadding
+		if lipgloss.Height(input+"\n"+status+"\n"+hints+list) > available {
+			// At 29x12 the examples need nine rows of their own.
+			if m.errorMsg != "" {
+				status = m.theme.failure.Render(strings.TrimPrefix(m.errorMsg, "Failed to get info: "))
+			}
+			status, _, _ = strings.Cut(status, "\n")
+			status = ansi.Truncate(status, m.width-11, "…") + "  " + m.theme.key.Render("Shift+Tab")
+			hints = keys
 		}
-		form = input + "\n" + status + "\n" + keys
+		footer := "\n" + status + "\n" + hints
+		if lipgloss.Height(input+footer+list) >= available {
+			// Render the active tab in the prompt when the header cannot fit.
+			m.urlInput.Prompt = "[URL] "
+			m.urlInput.SetWidth(m.width - len(m.urlInput.Prompt) - 1)
+			refreshInputViewport(&m.urlInput)
+			input = m.urlInput.View()
+		}
+		form = input + footer
+	} else if list != "" && lipgloss.Height(form+list) < m.height {
+		list = "\n" + list
 	}
-	return form + hide + "\n" + list
+	return m.withTabs(form + list)
+}
+
+func (m SourceModel) switchTab() (SourceModel, tea.Cmd) {
+	m.collectionOpen = !m.collectionOpen
+	if m.collectionOpen {
+		m.urlInput.Blur()
+		return m, nil
+	}
+	cmd := m.urlInput.Focus()
+	return m, cmd
+}
+
+func (m SourceModel) tabHints(keys string) string {
+	hint := m.theme.key.Render("Shift+Tab") + " " + m.theme.primary.Render("Switch tab")
+	if lipgloss.Width(keys)+3+lipgloss.Width(hint) > m.width {
+		return keys + "\n" + hint
+	}
+	return keys + "   " + hint
+}
+
+func (m SourceModel) withTabs(body string) string {
+	compact := m.width < len("[ Paste URL ]    My Collection  ")
+	tab := func(label string, active bool) string {
+		if compact {
+			if active {
+				return m.theme.active.Render("[" + label + "]")
+			}
+			return m.theme.muted.Render(label)
+		}
+		if active {
+			return m.theme.active.Render("[ " + label + " ]")
+		}
+		return m.theme.muted.Render("  " + label + "  ")
+	}
+	tabs := tab("Paste URL", !m.collectionOpen) + "  " + tab("My Collection", m.collectionOpen)
+	if lipgloss.Width(tabs) > m.width {
+		tabs = tab("URL", !m.collectionOpen) + "  " + tab("Collection", m.collectionOpen)
+	}
+	spare := m.height + rootTopPadding - lipgloss.Height(body)
+	if spare >= 3 && lipgloss.Width(m.theme.logo)+3+lipgloss.Width(tabs) <= m.width {
+		return lipgloss.JoinHorizontal(lipgloss.Top, m.theme.logo, "   ", tabs) + "\n\n" + body
+	}
+	if spare > 0 {
+		return tabs + strings.Repeat("\n", min(2, spare)) + body
+	}
+	return body
 }

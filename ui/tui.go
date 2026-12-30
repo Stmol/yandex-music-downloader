@@ -103,6 +103,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.initState = UiStateSelectSource
 		m.resizeToWindow()
+		m.sourceModel.collection.uid = m.tokenModel.uid
 		cmds = append(cmds, m.sourceModel.Init())
 
 	case SourceSubmitMsg:

@@ -22,7 +22,7 @@ func TestDebugLogOmitsTokenValues(t *testing.T) {
 	t.Setenv("DEBUG", "1")
 	m := StartUi(nil)
 	m.Update(TokenReadFromFileMsg{Token: "TOKEN_FROM_FILE"})
-	m.Update(TokenCorrectMsg("TOKEN_FROM_INPUT"))
+	m.Update(TokenCorrectMsg{token: "TOKEN_FROM_INPUT", uid: 1})
 
 	data, err := os.ReadFile(utils.DefaultDebugLogPath)
 	require.NoError(t, err)
@@ -41,7 +41,7 @@ func TestTokenEntryAndSavePromptHideToken(t *testing.T) {
 
 	m, _ = m.Update(keyCode(tea.KeyEnter))
 	assert.True(t, m.isCheckingToken)
-	m, _ = m.Update(TokenCorrectMsg("TOKEN"))
+	m, _ = m.Update(TokenCorrectMsg{token: "TOKEN", uid: 1})
 	assert.True(t, m.confirmSave)
 	assert.NotContains(t, ansi.Strip(m.render()), "TOKEN")
 	m, cmd := m.Update(keyText("n"))
@@ -57,7 +57,7 @@ func TestTokenSaveFailureAllowsRetryOrSkip(t *testing.T) {
 	m, _ = m.Update(TokenReadFromFileMsg{Err: os.ErrNotExist})
 	m.inputField.SetValue("TOKEN")
 	m, _ = m.Update(keyCode(tea.KeyEnter))
-	m, _ = m.Update(TokenCorrectMsg("TOKEN"))
+	m, _ = m.Update(TokenCorrectMsg{token: "TOKEN", uid: 1})
 	m, save := m.Update(keyText("y"))
 	require.NotNil(t, save)
 	m, _ = m.Update(save())
@@ -249,7 +249,11 @@ func TestInputScreensUseSharedBrandHeader(t *testing.T) {
 			"Paste a Yandex Music link": source.render(),
 		} {
 			plain := ansi.Strip(view)
-			assert.Contains(t, plain, logo)
+			lines := strings.Split(plain, "\n")
+			for row, expected := range strings.Split(logo, "\n") {
+				require.Greater(t, len(lines), row)
+				assert.True(t, strings.HasPrefix(lines[row], expected))
+			}
 			assert.NotContains(t, plain, "yamdl")
 			assert.Equal(t, 1, strings.Count(plain, title))
 		}
