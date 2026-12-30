@@ -1,14 +1,13 @@
 package ui
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"strings"
 	"testing"
-	"ya-music/source"
 	"ya-music/utils"
 	"ya-music/ya"
-	"ya-music/ya/model"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -126,25 +125,24 @@ func TestSourceKeyModifiers(t *testing.T) {
 		})
 		t.Run("Enter", func(t *testing.T) {
 			updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tt.mod})
-			require.Equal(t, tt.active, updated.isProcessing)
+			require.Equal(t, tt.active, updated.opening != nil)
 		})
 	}
 }
 
-type sourceTrackClient struct {
-	source.Client
-	calls []string
-}
-
-func (c *sourceTrackClient) TrackInfo(id string) (*model.Track, error) {
-	c.calls = append(c.calls, id)
-	return &model.Track{ID: model.FlexibleID(id), Title: "Track", Available: true}, nil
+func (m *Model) prepareSourceRead() {
+	m.initState = UiStateSelectSource
+	m.sourceModel.opening = &sourceRead{cancel: func() {}}
 }
 
 func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
-	c := &sourceTrackClient{}
-	m := StartUi(nil)
-	m.sourceModel = NewSourceModel(c)
+	var calls []string
+	client := utils.NewHttpClient()
+	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+		calls = append(calls, req.URL.Path)
+		return sourceResponse(`{"result":[{"id":"2","title":"Track","available":true}]}`), nil
+	}))
+	m := StartUi(ya.NewClient(client))
 	root, _ := m.Update(TokenOkMsg{})
 	root, _ = root.Update(keyCode(tea.KeyTab))
 	for _, input := range []string{"", "music.yandex.ru/album/"} {
@@ -161,7 +159,7 @@ func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
 	require.Equal(t, "music.yandex.ru/album/1/track/2?q", root.(Model).sourceModel.urlInput.Value())
 	require.Contains(t, root.View().Content, "Detected: Track")
 	require.Contains(t, root.View().Content, "/chart/world")
-	require.Empty(t, c.calls)
+	require.Empty(t, calls)
 	root, submit := root.Update(keyCode(tea.KeyEnter))
 	root, _ = root.Update(keyCode(tea.KeyTab))
 	require.Contains(t, root.View().Content, "Loading...")
@@ -171,7 +169,7 @@ func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
 	for _, cmd := range submit().(tea.BatchMsg) {
 		root, _ = root.Update(cmd())
 	}
-	require.Equal(t, []string{"2"}, c.calls)
+	require.Equal(t, []string{"/tracks/2"}, calls)
 	require.Equal(t, UiStateDownloading, root.(Model).initState)
 	require.Equal(t, 1, root.(Model).downloadModel.tracksTotalCount)
 }
@@ -183,16 +181,17 @@ func TestSourceDNSFailure(t *testing.T) {
 			Name: req.URL.Hostname(), Server: "private-resolver", Err: "no such host?sign=SIGNED",
 		}}
 	}))
-	m := NewSourceModel(ya.NewClient(client))
-	m.urlInput.SetValue("music.yandex.ru/album/1")
-	m, submit := m.Update(keyCode(tea.KeyEnter))
+	root, _ := StartUi(ya.NewClient(client)).Update(TokenOkMsg{})
+	m := root.(Model)
+	m.sourceModel.urlInput.SetValue("music.yandex.ru/album/1")
+	root, submit := m.Update(keyCode(tea.KeyEnter))
 	for _, cmd := range submit().(tea.BatchMsg) {
-		m, _ = m.Update(cmd())
+		root, _ = root.Update(cmd())
 	}
-	require.Equal(t, "DNS lookup failed. Check your connection.", m.errorMsg)
-	require.True(t, m.urlInput.Focused())
-	m.Resize(29, 12)
-	require.Contains(t, ansi.Strip(m.render()), "DNS lookup failed")
+	require.Equal(t, "DNS lookup failed. Check your connection.", root.(Model).sourceModel.errorMsg)
+	require.True(t, root.(Model).sourceModel.urlInput.Focused())
+	root, _ = root.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
+	require.Contains(t, ansi.Strip(root.View().Content), "DNS lookup failed")
 }
 
 func TestSourceFailureAllowsRetryWithSafeDiagnostic(t *testing.T) {
@@ -210,7 +209,7 @@ func TestSourceFailureAllowsRetryWithSafeDiagnostic(t *testing.T) {
 		{"HTTP 404: album missing", "HTTP 404: album missing"},
 		{"bad\nresponse\x1b[2J", `bad response\x1b[2J`},
 	} {
-		failed, _ := root.Update(URLHandleErrorMsg(tt.input))
+		failed, _ := root.Update(sourceOpenMsg{read: root.(Model).sourceModel.opening, err: errors.New(tt.input)})
 		field := failed.(Model).sourceModel
 		require.True(t, field.urlInput.Focused())
 		require.Equal(t, "Failed to get info: "+tt.want, field.errorMsg)
@@ -225,7 +224,105 @@ func TestSourceFailureAllowsRetryWithSafeDiagnostic(t *testing.T) {
 func TestSourceFailureWithWhitespaceOnlyToken(t *testing.T) {
 	m := StartUi(nil)
 	m.tokenModel.currentToken = "  "
-	root, _ := m.Update(TokenOkMsg{})
-	failed, _ := root.Update(URLHandleErrorMsg("album missing"))
+	m.prepareSourceRead()
+	failed, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, err: errors.New("album missing")})
 	require.Equal(t, "Failed to get info: album missing", failed.(Model).sourceModel.errorMsg)
+	failed, _ = failed.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
+	failed, _ = failed.Update(keyCode(tea.KeyTab))
+	view := ansi.Strip(failed.View().Content)
+	for _, label := range []string{"[URL]", "album missing", "Shift+Tab"} {
+		require.Contains(t, view, label)
+	}
+	require.LessOrEqual(t, lipgloss.Width(view), 29)
+	require.LessOrEqual(t, lipgloss.Height(view), 12)
+}
+
+func TestSourceTabsPreserveDraftAndGuestAccess(t *testing.T) {
+	tr := &tokenTransport{}
+	m := StartUi(tr.newModel().client)
+	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	root, _ := m.Update(TokenReadFromFileMsg{})
+	root, _ = root.Update(toggle)
+	require.NotContains(t, root.View().Content, "My Collection")
+	root, skip := root.Update(keyCode(tea.KeyEnter))
+	root, finish := root.Update(skip())
+	root, _ = root.Update(finish())
+	require.Contains(t, ansi.Strip(root.View().Content), "[ Paste URL ]")
+	draft := "music.yandex.ru/album/1?" + strings.Repeat("x", 130) + "shift+tab"
+	root, _ = root.Update(tea.PasteMsg{Content: draft})
+	root, _ = root.Update(keyCode(tea.KeyLeft))
+	root, _ = root.Update(keyCode(tea.KeyTab))
+	root, _ = root.Update(toggle)
+	require.False(t, root.(Model).sourceModel.urlInput.Focused())
+	require.Contains(t, ansi.Strip(root.View().Content), "Sign in to browse your collection.")
+	root, _ = root.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
+	view := ansi.Strip(root.View().Content)
+	require.Contains(t, view, "Shift+Tab")
+	require.Contains(t, view, "[My Collection]")
+	require.LessOrEqual(t, lipgloss.Width(view), 29)
+	require.LessOrEqual(t, lipgloss.Height(view), 12)
+	root, _ = root.Update(tea.WindowSizeMsg{Width: 27, Height: 12})
+	view = ansi.Strip(root.View().Content)
+	require.Contains(t, view, "[Collection]")
+	require.LessOrEqual(t, lipgloss.Width(view), 27)
+	root, _ = root.Update(tea.WindowSizeMsg{Width: 29, Height: 12})
+	root, _ = root.Update(tea.PasteMsg{Content: "enter"})
+	root, _ = root.Update(toggle)
+	field := root.(Model).sourceModel.urlInput
+	require.True(t, field.Focused())
+	require.Equal(t, draft, field.Value())
+	require.Equal(t, len(draft)-1, field.Position())
+	require.Contains(t, ansi.Strip(root.View().Content), "/chart/world")
+	root, _ = root.Update(toggle)
+	root, _ = root.Update(keyCode(tea.KeyEnter))
+	require.True(t, root.(Model).sourceModel.urlInput.Focused())
+	require.Zero(t, tr.calls)
+}
+
+func TestSourceTabsVerifiedAccount(t *testing.T) {
+	for _, saved := range []bool{false, true} {
+		tr := &tokenTransport{}
+		m := StartUi(tr.newModel().client)
+		var root tea.Model = m
+		var check tea.Cmd
+		if saved {
+			root, check = root.Update(TokenReadFromFileMsg{Token: "TOKEN_VALID"})
+		} else {
+			root, _ = root.Update(TokenReadFromFileMsg{})
+			root, _ = root.Update(tea.PasteMsg{Content: "TOKEN_VALID"})
+			root, check = root.Update(keyCode(tea.KeyEnter))
+		}
+		root, finish := root.Update(tokenCheckResult(t, check))
+		if !saved {
+			root, finish = root.Update(keyText("n"))
+		}
+		root, _ = root.Update(finish())
+		require.Equal(t, 1, tr.calls)
+		require.Equal(t, 1, root.(Model).sourceModel.collection.uid)
+		require.Contains(t, ansi.Strip(root.View().Content), "[ Paste URL ]")
+		root, _ = root.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+		view := ansi.Strip(root.View().Content)
+		for _, label := range []string{"[ My Collection ]", "FAVORITES", "> ♥  Liked Tracks", "MY PLAYLISTS", "Shift+Tab"} {
+			require.Contains(t, view, label)
+		}
+		require.NotContains(t, view, "TOKEN_VALID")
+	}
+}
+
+func TestCollectionCursorSkipsHeadings(t *testing.T) {
+	m := NewSourceModel(nil)
+	m.collection = collectionModel{uid: 1, playlists: []collectionPlaylist{{title: "Jazz", count: new(1)}, {title: "Rock", count: new(0)}}}
+	m, _ = m.switchTab()
+	m, _ = m.Update(keyCode(tea.KeyDown))
+	view := ansi.Strip(m.render())
+	require.Equal(t, 1, strings.Count(view, "> "))
+	require.Contains(t, view, "> ♪  Jazz")
+	require.Contains(t, view, "  ♥  Liked Tracks")
+	for _, line := range strings.Split(view, "\n") {
+		if strings.Contains(line, "♪") || strings.Contains(line, "♥") {
+			require.Equal(t, m.width, lipgloss.Width(line))
+		}
+	}
+	m, _ = m.Update(keyCode(tea.KeyUp))
+	require.Contains(t, ansi.Strip(m.render()), "> ♥  Liked Tracks")
 }

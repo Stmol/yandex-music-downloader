@@ -3,11 +3,13 @@ package utils
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/iotest"
 	"time"
 	"ya-music/ya/model"
 
@@ -230,6 +232,36 @@ func TestGetReturnsHTTPStatusErrorForNonJSONRateLimit(t *testing.T) {
 	assert.ErrorContains(t, err, "HTTP 429")
 	assert.ErrorContains(t, err, "Captcha required")
 	assert.True(t, IsRetryableHTTPError(err))
+}
+
+type failingGetTransport struct {
+	err  error
+	body bool
+}
+
+func (tr failingGetTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	if !tr.body {
+		return nil, tr.err
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(tr.err))}, nil
+}
+
+func TestGetCancellationLog(t *testing.T) {
+	for _, tr := range []failingGetTransport{
+		{err: context.Canceled}, {err: context.Canceled, body: true}, {err: context.DeadlineExceeded},
+	} {
+		var logs bytes.Buffer
+		client := newLoggingClient(&logs, "")
+		client.SetTransport(tr)
+		_, err := client.Get("https://example.invalid")
+		require.ErrorIs(t, err, tr.err)
+		if tr.err == context.Canceled {
+			assert.Contains(t, logs.String(), "http request canceled")
+			assert.NotContains(t, logs.String(), "level=ERROR")
+		} else {
+			assert.Contains(t, logs.String(), "level=ERROR")
+		}
+	}
 }
 
 func TestGetWithContextLogsRequestAndRedactsAuthorization(t *testing.T) {

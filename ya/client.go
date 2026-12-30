@@ -2,6 +2,7 @@ package ya
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
@@ -64,6 +65,13 @@ func NewClient(httpClient *utils.HttpClient) *Client {
 		logger:             httpClient.Logger(),
 		losslessDownloader: lossless.NewDownloader(httpClient),
 	}
+}
+
+// WithContext scopes requests to ctx without canceling other operations.
+func (c *Client) WithContext(ctx context.Context) *Client {
+	scoped := NewClient(c.httpClient.WithContext(ctx))
+	scoped.userUID = c.userUID
+	return scoped
 }
 
 func (c *Client) SetToken(token string) {

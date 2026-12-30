@@ -95,7 +95,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.initState = UiStateSelectSource
 		m.downloadModel.Reset()
 		m.resizeToWindow()
-		return m, m.sourceModel.Reset()
+		if m.sourceModel.collectionOpen {
+			return m, nil
+		}
+		cmd := m.sourceModel.Reset()
+		return m, cmd
 
 	case TokenOkMsg:
 		if m.initState != UiStateTokenInput {
@@ -103,12 +107,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.initState = UiStateSelectSource
 		m.resizeToWindow()
+		m.sourceModel.collection.uid = m.tokenModel.uid
 		cmds = append(cmds, m.sourceModel.Init())
 
-	case SourceSubmitMsg:
+	case sourceOpenMsg:
+		if m.initState != UiStateSelectSource || msg.read == nil || msg.read != m.sourceModel.opening || msg.read.collection != m.sourceModel.collectionOpen {
+			return m, nil
+		}
+		m.sourceModel.cancelOpen()
+		if msg.err != nil {
+			cmd := m.sourceModel.failOpen(msg.err, m.tokenModel.currentToken)
+			return m, cmd
+		}
+
 		m.initState = UiStateDownloading
-		m.downloadModel.AddTracks(msg.Tracks)
-		m.downloadModel.SetSkippedAlbums(msg.SkippedAlbums)
+		m.downloadModel.AddTracks(msg.result.Tracks)
+		m.downloadModel.SetSkippedAlbums(msg.result.SkippedAlbums)
 		m.resizeToWindow()
 
 		cmds = append(cmds, m.downloadModel.Init())
@@ -119,9 +133,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch m.initState {
 	case UiStateSelectSource:
-		if detail, ok := msg.(URLHandleErrorMsg); ok {
-			msg = URLHandleErrorMsg(redactToken(string(detail), m.tokenModel.currentToken))
-		}
 		newSourceModel, newCmd := m.sourceModel.Update(msg)
 		m.sourceModel = newSourceModel
 		cmds = append(cmds, newCmd)
@@ -235,6 +246,7 @@ func refreshInputViewport(field *textinput.Model) {
 }
 
 func (m Model) handleShutdown(reason string) (tea.Model, tea.Cmd) {
+	m.sourceModel.cancelOpen()
 	downloadModel, cmd := m.downloadModel.quitOrCancelAfter(reason, true)
 	m.downloadModel = downloadModel
 	return m, cmd
