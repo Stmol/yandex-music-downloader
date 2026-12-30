@@ -134,7 +134,7 @@ func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
 						rows := m.trackList.VisibleItems()
 						assert.Equal(t, "Ready", rows[0].(TrackListItem).statusLabel(0))
 						assert.Equal(t, "Queued", rows[1].(TrackListItem).statusLabel(0))
-						assert.Equal(t, "◐ Active", rows[2].(TrackListItem).statusLabel(0))
+						assert.Equal(t, "◐ Downloading", rows[2].(TrackListItem).statusLabel(0))
 					}
 				}
 			}

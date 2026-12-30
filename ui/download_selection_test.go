@@ -176,7 +176,7 @@ func TestLateFilterMatchesKeepCurrentQueueStatus(t *testing.T) {
 	view := ansi.Strip(m.renderTrackList())
 	assert.Contains(t, view, ">   01. Beta")
 	assert.NotContains(t, view, ">   02. Blue")
-	assert.Contains(t, view, "◐ Active")
+	assert.Contains(t, view, "◐ Downloading")
 	assert.NotContains(t, view, "Queued")
 }
 
@@ -464,7 +464,7 @@ func TestSessionCountsAcrossFilterAndOrder(t *testing.T) {
 	view := ansi.Strip(m.renderTrackList())
 	assert.Equal(t, 8, strings.Count(view, "Queued"))
 	assert.Equal(t, 8, strings.Count(view, "Ready"))
-	assert.Equal(t, 2, strings.Count(view, "Active"))
+	assert.Equal(t, 2, strings.Count(view, "Downloading"))
 	for _, result := range []error{nil, ya.ErrTrackAlreadyExists, errors.New("failed"), nil} {
 		results <- result
 		nextEvent() // completion

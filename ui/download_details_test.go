@@ -389,15 +389,20 @@ func TestFilteredQueueStatusDetails(t *testing.T) {
 	m.updateTrackList()
 	m.trackList.SetFilterText("B")
 	m, _ = m.Update(keyText("i"))
-	for _, width := range []int{36, 120} {
-		m.Resize(width, 24)
-		view := ansi.Strip(m.render())
-		require.Contains(t, view, "On disk")
-		require.Contains(t, view, "Skipped")
-		require.Contains(t, view, "Status: Already exists")
-		m, _ = m.Update(keyCode(tea.KeyDown))
-		require.Contains(t, ansi.Strip(m.render()), "Status: Not available")
-		m, _ = m.Update(keyCode(tea.KeyUp))
+	for _, palette := range []*theme{darkTheme, lightTheme} {
+		m.setTheme(palette)
+		for _, width := range []int{36, 120} {
+			m.Resize(width, 24)
+			view := m.render()
+			require.Contains(t, ansi.Strip(view), "On disk")
+			require.Contains(t, view, palette.unavailable.Render("Not available"))
+			require.Contains(t, ansi.Strip(view), "Status: Already exists")
+			m, _ = m.Update(keyCode(tea.KeyDown))
+			view = m.render()
+			require.Contains(t, view, palette.unavailable.Background(palette.surface).Render("Not available"))
+			require.Contains(t, view, palette.muted.Render("Status:")+" "+palette.unavailable.Render("Not available"))
+			m, _ = m.Update(keyCode(tea.KeyUp))
+		}
 	}
 }
 
@@ -419,7 +424,7 @@ func TestDownloadSpinnerFollowsSession(t *testing.T) {
 		}
 		for _, frame := range []string{"◐", "◓", "◑", "◒", "◐"} {
 			view := ansi.Strip(m.render())
-			require.Equal(t, 2, strings.Count(view, frame+" Active"), view)
+			require.Equal(t, 3, strings.Count(view, frame+" Downloading"), view)
 			require.Contains(t, view, "Status: "+frame+" Downloading")
 			require.NotContains(t, view, "Downloading...")
 			tick := cmd()
@@ -438,7 +443,6 @@ func TestDownloadSpinnerFollowsSession(t *testing.T) {
 		}
 		require.False(t, m.isDownloading)
 		require.NotContains(t, ansi.Strip(m.render()), "Downloading")
-		require.NotContains(t, ansi.Strip(m.render()), "Active")
 		m, cmd = m.Update(late)
 		require.Nil(t, cmd)
 

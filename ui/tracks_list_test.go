@@ -53,7 +53,7 @@ func TestTrackListItemRenderKeepsStatusColumnAlignedForTripleDigitIndexes(t *tes
 	for _, row := range []string{twoDigitRow, threeDigitRow} {
 		assert.Equal(t, 40, ansi.StringWidth(row))
 		prefix, _, _ := strings.Cut(row, "Ready")
-		assert.Equal(t, 40-9, ansi.StringWidth(prefix))
+		assert.Equal(t, 40-13, ansi.StringWidth(prefix))
 	}
 }
 
@@ -74,7 +74,7 @@ func TestTrackListItemRenderFillsListWidth(t *testing.T) {
 		}, 36, "On disk"},
 		{"unavailable", TrackListItem{
 			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusNotAvailable},
-		}, 36, "Skipped"},
+		}, 36, "Not available"},
 		{"downloaded mp3", TrackListItem{
 			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloaded, format: "MP3"},
 		}, 80, ""},
@@ -86,7 +86,7 @@ func TestTrackListItemRenderFillsListWidth(t *testing.T) {
 		}, 80, ""},
 		{"downloading marker", TrackListItem{
 			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloading},
-		}, 80, "◐ Active"},
+		}, 80, "◐ Downloading"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

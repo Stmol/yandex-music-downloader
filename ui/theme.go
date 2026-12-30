@@ -15,11 +15,11 @@ var (
 )
 
 type theme struct {
-	logo                                                           string
-	primary, muted, accent, active, key, divider, success, failure lipgloss.Style
-	selected, selectedNumber, selectedArtist, focusedControl       lipgloss.Style
-	surface                                                        color.Color
-	input                                                          textinput.Styles
+	logo                                                                        string
+	primary, muted, accent, active, key, divider, success, failure, unavailable lipgloss.Style
+	selected, selectedNumber, selectedArtist, focusedControl                    lipgloss.Style
+	surface                                                                     color.Color
+	input                                                                       textinput.Styles
 }
 
 func newTheme(dark bool) *theme {
@@ -32,16 +32,17 @@ func newTheme(dark bool) *theme {
 			pick(lipgloss.Color("#C12778"), lipgloss.Color("#FF91CE")),
 			pick(lipgloss.Color("#7842CB"), lipgloss.Color("#BB9AFF")),
 		),
-		primary: fg("#202434", "#E8EDF5"),
-		muted:   fg("#51596B", "#8E98AA"),
-		accent:  fg("#861566", "#E46AC4"),
-		active:  fg("#94145F", "#F29AD6").Bold(true),
-		key:     fg("#68305B", "#D5B7D0").Bold(true),
-		divider: fg("#808595", "#5F6573"),
-		success: fg("#116437", "#A8DFB0"),
-		failure: fg("#AE1436", "#FF7D93"),
-		surface: pick(lipgloss.Color("#F6DDF0"), lipgloss.Color("#3B2C40")),
-		input:   textinput.DefaultStyles(dark),
+		primary:     fg("#202434", "#E8EDF5"),
+		muted:       fg("#51596B", "#8E98AA"),
+		accent:      fg("#861566", "#E46AC4"),
+		active:      fg("#94145F", "#F29AD6").Bold(true),
+		key:         fg("#68305B", "#D5B7D0").Bold(true),
+		divider:     fg("#808595", "#5F6573"),
+		success:     fg("#116437", "#A8DFB0"),
+		failure:     fg("#AE1436", "#FF7D93"),
+		unavailable: fg("#765900", "#D5AA23"),
+		surface:     pick(lipgloss.Color("#F6DDF0"), lipgloss.Color("#3B2C40")),
+		input:       textinput.DefaultStyles(dark),
 	}
 	t.selected = t.primary.Background(t.surface)
 	t.selectedNumber = t.accent.Background(t.surface).Bold(true)

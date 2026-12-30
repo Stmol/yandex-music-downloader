@@ -162,7 +162,9 @@ func (t trackDelegate) Render(w io.Writer, m list.Model, index int, listItem lis
 		statusStr = t.muted.Render(statusPlain)
 	case TrackStatusDownloaded:
 		statusStr = t.success.Render(statusPlain)
-	case TrackStatusError, TrackStatusNotAvailable:
+	case TrackStatusNotAvailable:
+		statusStr = t.unavailable.Render(statusPlain)
+	case TrackStatusError:
 		statusStr = t.failure.Render(statusPlain)
 	}
 
@@ -188,7 +190,11 @@ func (t trackDelegate) Render(w io.Writer, m list.Model, index int, listItem lis
 	if isSelected {
 		titleStyleToUse = t.selected
 		descStyleToUse = t.selectedArtist
-		statusStr = t.selected.Render(statusPlain)
+		statusStyle := t.selected
+		if item.status == TrackStatusNotAvailable {
+			statusStyle = t.unavailable.Background(t.surface)
+		}
+		statusStr = statusStyle.Render(statusPlain)
 	}
 
 	trackNumberRendered := trackNumberStyleToUse.Render(cursor + mark + trackNumber)
@@ -214,7 +220,7 @@ func (t trackDelegate) Render(w io.Writer, m list.Model, index int, listItem lis
 		trackColumn(desc, textWidth-titleWidth, artistMatches, descStyleToUse), statusStr)
 }
 
-const trackStatusColumnWidth = 9
+const trackStatusColumnWidth = 13
 
 func trackColumn(text string, width int, matches []int, style lipgloss.Style) string {
 	if width <= 1 {
@@ -299,16 +305,10 @@ func trackMatchWindow(text string, width int, matches []int) (string, []int, str
 var downloadFrames = [...]string{"◐", "◓", "◑", "◒"}
 
 func (t TrackListItem) statusLabel(frame int) string {
-	switch t.status {
-	case TrackStatusDownloading:
-		return downloadFrames[frame] + " Active"
-	case TrackStatusAlreadyExists:
+	if t.status == TrackStatusAlreadyExists {
 		return "On disk"
-	case TrackStatusNotAvailable:
-		return "Skipped"
-	default:
-		return t.detailsStatusLabel(frame)
 	}
+	return t.detailsStatusLabel(frame)
 }
 
 func (t TrackListItem) detailsStatusLabel(frame int) string {
