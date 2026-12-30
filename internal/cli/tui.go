@@ -33,19 +33,9 @@ func runTUI(args []string, stderr io.Writer) int {
 	}
 	defer downloadLogger.Close()
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
-
 	downloadOptions := ya.DownloadOptions{SkipCover: settings.SkipCover, AudioFormat: settings.Format}
 	model := ui.StartUiWithDownloadDir(client, downloadOptions, settings.DownloadDir)
 	model.SetConcurrency(settings.Concurrency)
-	prog := tea.NewProgram(model)
-
-	go func() {
-		sig := <-sigCh
-		prog.Send(ui.ShutdownRequestedMsg{Reason: "signal_" + strings.ToLower(sig.String())})
-	}()
 
 	downloadLogger.Info("application started",
 		"log_path", downloadLogger.Path(),
@@ -59,13 +49,34 @@ func runTUI(args []string, stderr io.Writer) int {
 		utils.CleanDebugLog()
 	}
 
-	if _, err := prog.Run(); err != nil {
+	if err := runTUIProgram(model); err != nil {
 		downloadLogger.Error("application terminated with error", "error", err)
 		return 1
 	}
 
 	downloadLogger.Info("application stopped")
 	return 0
+}
+
+func runTUIProgram(model tea.Model, opts ...tea.ProgramOption) error {
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer func() {
+		signal.Stop(sigCh)
+		close(sigCh)
+	}()
+
+	// Bubble Tea's default signal handler would quit before downloads drain.
+	prog := tea.NewProgram(model, append(opts, tea.WithoutSignalHandler())...)
+
+	go func() {
+		if sig, ok := <-sigCh; ok {
+			prog.Send(ui.ShutdownRequestedMsg{Reason: "signal_" + strings.ToLower(sig.String())})
+		}
+	}()
+
+	_, err := prog.Run()
+	return err
 }
 
 func isKnownProblematicTerm(term string) bool {

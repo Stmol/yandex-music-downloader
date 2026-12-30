@@ -98,6 +98,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.sourceModel.Reset()
 
 	case TokenOkMsg:
+		if m.initState != UiStateTokenInput {
+			return m, nil
+		}
 		m.initState = UiStateSelectSource
 		m.resizeToWindow()
 		cmds = append(cmds, m.sourceModel.Init())

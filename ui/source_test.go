@@ -1,9 +1,13 @@
 package ui
 
 import (
+	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"ya-music/source"
+	"ya-music/utils"
+	"ya-music/ya"
 	"ya-music/ya/model"
 
 	tea "charm.land/bubbletea/v2"
@@ -170,6 +174,25 @@ func TestSourceSubmitOnceAfterCorrection(t *testing.T) {
 	require.Equal(t, []string{"2"}, c.calls)
 	require.Equal(t, UiStateDownloading, root.(Model).initState)
 	require.Equal(t, 1, root.(Model).downloadModel.tracksTotalCount)
+}
+
+func TestSourceDNSFailure(t *testing.T) {
+	client := utils.NewHttpClient()
+	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{
+			Name: req.URL.Hostname(), Server: "private-resolver", Err: "no such host?sign=SIGNED",
+		}}
+	}))
+	m := NewSourceModel(ya.NewClient(client))
+	m.urlInput.SetValue("music.yandex.ru/album/1")
+	m, submit := m.Update(keyCode(tea.KeyEnter))
+	for _, cmd := range submit().(tea.BatchMsg) {
+		m, _ = m.Update(cmd())
+	}
+	require.Equal(t, "DNS lookup failed. Check your connection.", m.errorMsg)
+	require.True(t, m.urlInput.Focused())
+	m.Resize(29, 12)
+	require.Contains(t, ansi.Strip(m.render()), "DNS lookup failed")
 }
 
 func TestSourceFailureAllowsRetryWithSafeDiagnostic(t *testing.T) {

@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"ya-music/source"
 	"ya-music/ya/model"
@@ -20,6 +22,7 @@ type (
 	}
 
 	URLHandleErrorMsg string
+	sourceDNSErrorMsg struct{}
 )
 
 type SourceModel struct {
@@ -98,6 +101,10 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	case SourceSubmitMsg:
 		m.isProcessing = false
 		cmd = m.urlInput.Focus()
+	case sourceDNSErrorMsg:
+		m.isProcessing = false
+		m.errorMsg = "DNS lookup failed. Check your connection."
+		cmd = m.urlInput.Focus()
 	case URLHandleErrorMsg:
 		m.isProcessing = false
 		detail := string(msg)
@@ -139,6 +146,10 @@ func (m *SourceModel) handleURL(ref *source.Ref) tea.Cmd {
 	return func() tea.Msg {
 		result, err := source.ResolveRef(m.client, ref)
 		if err != nil {
+			var dnsErr *net.DNSError
+			if errors.As(err, &dnsErr) {
+				return sourceDNSErrorMsg{}
+			}
 			return URLHandleErrorMsg(err.Error())
 		}
 		return SourceSubmitMsg{Tracks: result.Tracks, SkippedAlbums: result.SkippedAlbums}

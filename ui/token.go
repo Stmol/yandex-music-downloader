@@ -21,6 +21,7 @@ type TokenModel struct {
 	currentToken    string          // Currently entered or read token
 	isCheckingToken bool            // Flag indicating token validation in progress
 	confirmSave     bool            // Flag to confirm token saving
+	finishing       bool            // Waiting for TokenOkMsg or a save failure
 	tokenFromFile   bool            // Flag indicating token was read from file
 	displayInput    bool            // Flag to display the input field
 }
@@ -93,6 +94,7 @@ func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 	case TokenIncorrectMsg:
 		m.isCheckingToken = false
 		if m.confirmSave {
+			m.finishing = false
 			m.errorMessage = "Failed to save token"
 			break
 		}
@@ -107,6 +109,7 @@ func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 		m.isCheckingToken = false
 		m.currentToken = string(msg)
 		if m.tokenFromFile || m.currentToken == "" {
+			m.finishing = true
 			cmd = func() tea.Msg { return TokenOkMsg{} }
 		} else {
 			m.confirmSave = true
@@ -123,11 +126,16 @@ func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 }
 
 func (m *TokenModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+	if m.finishing {
+		return nil
+	}
 	if m.confirmSave {
 		switch msg.String() {
 		case "y", "Y":
+			m.finishing = true
 			return m.saveTokenToFile(m.currentToken)
 		case "n", "N":
+			m.finishing = true
 			m.confirmSave = false
 			return func() tea.Msg { return TokenOkMsg{} }
 		}

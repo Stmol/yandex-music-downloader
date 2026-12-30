@@ -109,6 +109,11 @@ func TestTokenValidationAndStorage(t *testing.T) {
 			m, _ = m.Update(tokenCheckResult(t, submit))
 			require.True(t, m.confirmSave)
 			m, finish := m.Update(keyText(choice))
+			for _, key := range []tea.KeyPressMsg{keyText("y"), keyText("n"), keyCode(tea.KeyEnter)} {
+				var extra tea.Cmd
+				m, extra = m.Update(key)
+				require.Nil(t, extra, "unexpected command for %s after %s", key.String(), choice)
+			}
 			require.IsType(t, TokenOkMsg{}, finish())
 			require.Equal(t, 2, tr.calls)
 			if choice == "N" {
@@ -138,6 +143,8 @@ func TestInvalidSavedTokenAllowsEmptyInput(t *testing.T) {
 	m, submit := m.Update(keyCode(tea.KeyEnter))
 	m, finish := m.Update(submit())
 	require.False(t, m.confirmSave)
+	_, extra := m.Update(keyCode(tea.KeyEnter))
+	require.Nil(t, extra)
 	require.IsType(t, TokenOkMsg{}, finish())
 	require.Equal(t, 1, tr.calls)
 }
