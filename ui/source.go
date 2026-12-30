@@ -102,7 +102,8 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 			pending := c.pendingLikes
 			c.cancelLikes()
 			if result.err == nil {
-				c.likes = result.tracks
+				c.likes, c.likesUUID = result.tracks, result.playlistUUID
+				m.excludeLikedPlaylist()
 				if pending {
 					cmd := m.openLikes()
 					return m, cmd
@@ -119,6 +120,7 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 			c.cancelList()
 			if result.err == nil {
 				c.playlists = result.rows
+				m.excludeLikedPlaylist()
 			} else if !m.expireCollectionIfUnauthorized(result.unauthorized) {
 				c.listFailure = collectionError(result.err, "Playlist unavailable")
 			}

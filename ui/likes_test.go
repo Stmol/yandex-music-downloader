@@ -20,7 +20,7 @@ import (
 )
 
 const likesURL = "/users/42/likes/tracks?if-modified-since-revision=0"
-const likesBody = `{"result":{"library":{"uid":42,"revision":77,"tracks":[{"id":1,"albumId":"12"},{"id":"1"},{"track":{"id":3,"available":false}}]}}}`
+const likesBody = `{"result":{"library":{"uid":42,"playlistUuid":"AAAAAAAA-0000-0000-0000-000000000001","revision":77,"tracks":[{"id":1,"albumId":"12"},{"id":"1"},{"track":{"id":3,"available":false}}]}}}`
 
 func TestIndependentCollectionReads(t *testing.T) {
 	for _, first := range []string{"likes", "playlists"} {
@@ -35,7 +35,7 @@ func TestIndependentCollectionReads(t *testing.T) {
 				case likesURL:
 					section, body = "likes", likesBody
 				case "/users/42/playlists/list":
-					section, body = "playlists", `{"result":[{"title":"Mix","uid":42,"kind":9}]}`
+					section, body = "playlists", `{"result":[{"title":"Mix","uid":42,"kind":9},{"title":"Duplicate","playlistUuid":"aaaaaaaa-0000-0000-0000-000000000001"}]}`
 				default:
 					return nil, fmt.Errorf("unexpected path %s", req.URL.Path)
 				}
@@ -104,6 +104,7 @@ func TestIndependentCollectionReads(t *testing.T) {
 			require.Equal(t, first == "playlists", root.sourceModel.collection.cursor == 1)
 			require.Contains(t, root.View().Content, "3 tracks")
 			require.Contains(t, root.View().Content, "Mix")
+			require.NotContains(t, root.View().Content, "Duplicate")
 			send(toggle)
 			require.Nil(t, send(toggle))
 			files, err := os.ReadDir(dir)
@@ -430,6 +431,11 @@ func TestLikesSecondBatchRecovery(t *testing.T) {
 				require.Contains(t, view, "Liked tracks unavailable  r Retry")
 				require.Contains(t, view, "Server error")
 				require.NotContains(t, view, "Server error  r Retry")
+				send(keyText("?"))
+				send(keyCode(tea.KeyEsc))
+				send(keyCode(tea.KeyHome))
+				send(keyCode(tea.KeyPgDown))
+				require.Contains(t, ansi.Strip(root.View().Content), "Liked tracks unavailable  r Retry")
 				next = open(key)
 				require.Contains(t, root.View().Content, progress)
 				require.NotContains(t, ansi.Strip(root.View().Content), "r Retry")
@@ -468,4 +474,91 @@ func TestLikesSecondBatchRecovery(t *testing.T) {
 			require.Equal(t, expected, requests)
 		})
 	}
+}
+
+func TestLateLikesUUIDPreservesPlaylistSelection(t *testing.T) {
+	const uuid = "aaaaaaaa-0000-0000-0000-000000000001"
+	for _, applied := range []bool{false, true} {
+		m := NewSourceModel(nil)
+		c := &m.collection
+		m.collectionOpen, c.uid = true, 42
+		c.playlists = playlistRows(42, []model.PlaylistSummary{
+			{UUID: uuid, Title: "Mix"},
+			{UID: "42", Kind: "3", Title: "Mix"},
+			{UID: "42", Kind: "4", Title: "Mix"},
+			{UID: "42", Kind: "5", Title: "Other"},
+		})
+		send := func(msg tea.Msg) { m, _ = m.Update(msg) }
+		send(keyCode(tea.KeyEnd))
+		send(keyText("/"))
+		if applied {
+			send(tea.PasteMsg{Content: "Mix"})
+			send(keyCode(tea.KeyEnter))
+			send(keyCode(tea.KeyDown))
+		}
+		c.likesRead = &collectionRead{uid: 42, cancel: func() {}}
+		send(likesMsg{read: c.likesRead, playlistUUID: uuid, tracks: []model.CollectionTrack{}})
+		if applied {
+			require.Len(t, c.matches, 2)
+			require.Equal(t, "3", c.rows()[c.cursor-1].ref.PlaylistID)
+		}
+		send(keyCode(tea.KeyEsc))
+		require.Equal(t, "5", c.rows()[c.cursor-1].ref.PlaylistID)
+	}
+}
+
+func TestLateLikesUUIDKeepsClearHintForEmptyFilterResult(t *testing.T) {
+	const uuid = "aaaaaaaa-0000-0000-0000-000000000001"
+	m := NewSourceModel(nil)
+	m.Resize(29, 12)
+	c := &m.collection
+	m.collectionOpen, c.uid = true, 42
+	c.playlists = playlistRows(42, []model.PlaylistSummary{
+		{UUID: uuid, Title: "Mix"},
+		{UID: "42", Kind: "5", Title: "Other"},
+	})
+	send := func(msg tea.Msg) { m, _ = m.Update(msg) }
+	send(keyCode(tea.KeyEnd))
+	send(keyText("/"))
+	send(tea.PasteMsg{Content: "Mix"})
+	send(keyCode(tea.KeyEnter))
+	c.likesRead = &collectionRead{uid: 42, cancel: func() {}}
+	send(likesMsg{read: c.likesRead, playlistUUID: uuid, tracks: []model.CollectionTrack{}})
+	require.Contains(t, m.render(), "No matches")
+	hints := ansi.Strip(m.collectionHints())
+	require.Contains(t, hints, "Esc Clear")
+	for line := range strings.SplitSeq(hints, "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), m.width)
+	}
+	send(keyCode(tea.KeyEsc))
+	require.Nil(t, c.matches)
+	require.Equal(t, "5", c.rows()[c.cursor-1].ref.PlaylistID)
+}
+
+func TestLateLikesUUIDCancelsOpeningOnlyMatch(t *testing.T) {
+	const uuid = "aaaaaaaa-0000-0000-0000-000000000001"
+	m := NewSourceModel(nil)
+	c := &m.collection
+	m.collectionOpen, c.uid = true, 42
+	c.playlists = playlistRows(42, []model.PlaylistSummary{{UUID: uuid, Title: "Mix"}})
+	send := func(msg tea.Msg) { m, _ = m.Update(msg) }
+	send(keyCode(tea.KeyEnd))
+	send(keyText("/"))
+	send(tea.PasteMsg{Content: "Mix"})
+	send(keyCode(tea.KeyEnter))
+	send(keyCode(tea.KeyEnter))
+	require.NotNil(t, m.opening)
+	canceled := false
+	cancel := m.opening.cancel
+	m.opening.cancel = func() { canceled = true; cancel() }
+	c.likesRead = &collectionRead{uid: 42, cancel: func() {}}
+	send(likesMsg{read: c.likesRead, playlistUUID: uuid, tracks: []model.CollectionTrack{}})
+	require.True(t, canceled)
+	require.Nil(t, m.opening)
+	require.Equal(t, []collectionPlaylist{}, c.playlists)
+	require.Equal(t, []collectionPlaylist{}, c.matches)
+	require.Zero(t, c.cursor)
+	send(keyCode(tea.KeyEsc))
+	send(keyCode(tea.KeyEnter))
+	require.Contains(t, m.render(), "No liked tracks")
 }

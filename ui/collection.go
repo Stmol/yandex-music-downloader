@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,7 @@ type collectionModel struct {
 	beforeFilter int
 	help         bool
 	likes        []model.CollectionTrack
+	likesUUID    string
 	likesRead    *collectionRead
 	likesFailure collectionFailure
 	pendingLikes bool
@@ -135,6 +137,7 @@ type likesMsg struct {
 	unauthorized bool
 	read         *collectionRead
 	tracks       []model.CollectionTrack
+	playlistUUID string
 	err          error
 }
 
@@ -165,8 +168,8 @@ func (m *SourceModel) loadLikes() tea.Cmd {
 	return func() tea.Msg {
 		defer cancel()
 		scoped := client.WithContext(ctx)
-		tracks, err := scoped.LikedTracks(read.uid)
-		return likesMsg{read: read, tracks: tracks, err: err, unauthorized: scoped.APIUnauthorized()}
+		tracks, uuid, err := scoped.LikedTracks(read.uid)
+		return likesMsg{read: read, tracks: tracks, playlistUUID: uuid, err: err, unauthorized: scoped.APIUnauthorized()}
 	}
 }
 
@@ -249,6 +252,46 @@ func playlistRows(uid int, list []model.PlaylistSummary) []collectionPlaylist {
 	return rows
 }
 
+// Either read can finish first. Remove only the confirmed duplicate, preserving
+// each cursor by counting removals before its row in the corresponding list.
+func (m *SourceModel) excludeLikedPlaylist() {
+	c := &m.collection
+	if c.likesUUID == "" || c.playlists == nil {
+		return
+	}
+	duplicate := func(row collectionPlaylist) bool {
+		return row.ref != nil && strings.EqualFold(row.ref.PlaylistUUID, c.likesUUID)
+	}
+	if !slices.ContainsFunc(c.playlists, duplicate) {
+		return
+	}
+	rows := c.rows()
+	if c.cursor > 0 && c.cursor <= len(rows) && duplicate(rows[c.cursor-1]) {
+		m.cancelOpen()
+		c.notice = collectionFailure{}
+	}
+	remap := func(old []collectionPlaylist, cursor, size int) int {
+		next := cursor
+		for i, row := range old {
+			if i+1 >= cursor {
+				break
+			}
+			if duplicate(row) {
+				next--
+			}
+		}
+		return min(next, size)
+	}
+	original := c.playlists
+	c.playlists = slices.DeleteFunc(slices.Clone(original), duplicate)
+	c.matches = slices.DeleteFunc(slices.Clone(c.matches), duplicate)
+	c.beforeFilter = remap(original, c.beforeFilter, len(c.playlists))
+	c.cursor = remap(rows, c.cursor, len(c.rows()))
+	if c.filter.Focused() && len(c.rows()) == 0 {
+		c.cursor = 1 // No row is selected while editing an empty result.
+	}
+}
+
 func (c collectionModel) rows() []collectionPlaylist {
 	if c.matches != nil {
 		return c.matches
@@ -324,11 +367,14 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 		return m, cmd
 	}
 	rows := c.rows()
+	previous := c.cursor
 	switch key {
 	case "?":
 		c.help = true
+		c.pendingLikes = false
+		return m, nil
 	case "/":
-		if len(rows) > 0 {
+		if len(c.playlists) > 0 {
 			c.pendingLikes = false
 			c.notice = collectionFailure{}
 			if c.matches == nil {
@@ -408,8 +454,10 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 	default:
 		return m, nil
 	}
-	c.pendingLikes = false
-	c.notice = collectionFailure{}
+	if c.cursor != previous {
+		c.pendingLikes = false
+		c.notice = collectionFailure{}
+	}
 	return m, nil
 }
 
@@ -532,10 +580,7 @@ func (m SourceModel) collectionHints() string {
 	rows := c.rows()
 	key := m.theme.key.Render
 	keys := key("?") + " Help"
-	if len(rows) == 0 && c.likes != nil {
-		keys = key("Enter") + " Open  " + keys
-	}
-	if len(rows) > 0 {
+	if len(rows) > 0 || c.matches != nil {
 		filter := key("/") + " Filter"
 		if c.likesRead != nil {
 			filter = key("Esc") + " Cancel"
@@ -545,9 +590,11 @@ func (m SourceModel) collectionHints() string {
 		keys = key("Enter") + " Open  " + filter + "  " + keys
 		if lipgloss.Width(keys) > m.width {
 			keys = key("Enter") + " Open  " + filter + "  " + key("?")
-		} else if m.width >= 60 {
+		} else if m.width >= 60 && len(rows) > 0 {
 			keys = key("↑↓←→") + "  " + keys
 		}
+	} else if c.likes != nil {
+		keys = key("Enter") + " Open  " + keys
 	}
 	switch {
 	case m.opening != nil && m.opening.likes != nil:
