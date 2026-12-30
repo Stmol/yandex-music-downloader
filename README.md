@@ -49,6 +49,8 @@ Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmo
 3. Move with `↑` and `↓`, mark tracks with `Space`, then press uppercase `D`. With no marks, `D` downloads the whole queue.
 4. Find your files in `./downloads` where you started YAMDL.
 
+If you see `Network or service error`, check your connection and press `Enter` to retry with the same token, even if it came from `token.txt`. If YAMDL reports an invalid token, enter a valid one.
+
 <details>
 <summary>First launch in pictures</summary>
 
@@ -145,6 +147,8 @@ Status | Meaning
 `Not available` | The track is unavailable. The status stays yellow when selected.
 `Error` | Select the row and press `i` to read the error
 
+The queue checks available tracks in source order. It compares each track only with earlier available tracks that passed the duplicate check. A track is a duplicate if it shares a nonempty ID or the same full title (including the version) and artists with one of those tracks. Missing IDs alone never match. Unavailable tracks keep their status and never block an available copy.
+
 In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
 
 Press `i` to see the title, artist, status, saved or existing file path, and any download error. When available, the panel also shows the album, year, genre, disc and track number. The number in the heading matches the row in the filtered list.
@@ -188,6 +192,8 @@ Key | Action
 --- | ---
 `↑` / `↓` or `k` / `j` | Move between tracks
 `←` / `→` or `Page Up` / `Page Down` | Change pages. `f` also advances
+`Home` / `End` | Jump to the first or last track in the filtered list
+`]` | In the list, jump to the next error matching the filter. Wrap to the first after the last
 `i` | Show or hide track details
 `K` / `J` | Scroll details up or down
 `/` → `Enter` → `Esc` | Type, apply and clear a title, version or artist filter
@@ -222,6 +228,9 @@ Arrows or `h`, `j`, `k`, `l` | Navigate controls
 `Esc` | Return focus to list
 `b` | Return to link prompt and clear selection
 `q` | Cancel active run or quit when idle
+`?` | Open or close queue help
+`n` | In help only, toggle background alerts for this session
+`Ctrl+C` | Cancel any active download and quit the TUI, even while typing a filter
 
 ## Command-line downloads
 
