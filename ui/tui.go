@@ -2,11 +2,16 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	"ya-music/utils"
 	"ya-music/ya"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type UiState int
@@ -16,13 +21,15 @@ const (
 	UiStateSelectSource
 	UiStateDownloading
 
-	minInputWidth         = 20
-	inputHorizontalChrome = 4
-	rootTopPadding        = 2
+	minInputWidth  = 20
+	rootTopPadding = 2
 )
 
 // BackToURLMsg is sent when the user chooses to leave the download screen and return to URL input.
-type BackToURLMsg struct{}
+type BackToURLMsg struct {
+	generation uint64
+}
+
 type ShutdownRequestedMsg struct {
 	Reason string
 }
@@ -37,7 +44,7 @@ type Model struct {
 }
 
 func (m Model) Init() tea.Cmd {
-	return m.tokenModel.Init()
+	return tea.Batch(m.tokenModel.Init(), tea.RequestBackgroundColor)
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -47,11 +54,34 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	utils.Debug(fmt.Sprintf("Update: %T", msg))
 
 	switch msg := msg.(type) {
+	case tea.BlurMsg:
+		m.downloadModel.windowBlurred = m.downloadModel.notifications
+		return m, nil
+	case tea.FocusMsg, tea.ResumeMsg:
+		m.downloadModel.windowBlurred = false
+		return m, nil
+
+	case tea.BackgroundColorMsg:
+		t := darkTheme
+		if msg.Color != nil && !msg.IsDark() {
+			t = lightTheme
+		}
+		m.tokenModel.setTheme(t)
+		m.sourceModel.setTheme(t)
+		m.downloadModel.setTheme(t)
+		return m, nil
+
+	case tea.ColorProfileMsg:
+		m.downloadModel.hasColor = msg.Profile >= colorprofile.ANSI
+		cmd := m.downloadModel.syncCover()
+		return m, cmd
+
 	case tea.WindowSizeMsg:
 		m.windowWidth = msg.Width
 		m.windowHeight = msg.Height
 		m.resizeToWindow()
-		return m, nil
+		cmd := m.downloadModel.syncCover()
+		return m, cmd
 
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
@@ -59,12 +89,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case BackToURLMsg:
+		if m.initState != UiStateDownloading || msg.generation != m.downloadModel.sessionGeneration {
+			return m, nil
+		}
 		m.initState = UiStateSelectSource
 		m.downloadModel.Reset()
 		m.resizeToWindow()
 		return m, m.sourceModel.Reset()
 
 	case TokenOkMsg:
+		if m.initState != UiStateTokenInput {
+			return m, nil
+		}
 		m.initState = UiStateSelectSource
 		m.resizeToWindow()
 		cmds = append(cmds, m.sourceModel.Init())
@@ -83,11 +119,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch m.initState {
 	case UiStateSelectSource:
+		if detail, ok := msg.(URLHandleErrorMsg); ok {
+			msg = URLHandleErrorMsg(redactToken(string(detail), m.tokenModel.currentToken))
+		}
 		newSourceModel, newCmd := m.sourceModel.Update(msg)
 		m.sourceModel = newSourceModel
 		cmds = append(cmds, newCmd)
 
 	case UiStateDownloading:
+		if event, ok := msg.(DownloadProgressUpdateMsg); ok && event.progress.errMsg != "" {
+			event.progress.errMsg = redactToken(event.progress.errMsg, m.tokenModel.currentToken)
+			msg = event
+		}
 		newDownloadModel, newCmd := m.downloadModel.Update(msg)
 		m.downloadModel = newDownloadModel
 		cmds = append(cmds, newCmd)
@@ -101,20 +144,45 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
+// A provider may echo the bare token without whitespace from the input field.
+func redactToken(detail, token string) string {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return detail
+	}
+	return strings.ReplaceAll(detail, token, "[redacted]")
+}
+
 func (m Model) View() tea.View {
 	var content string
 
 	switch m.initState {
 	case UiStateDownloading:
-		content = "\n\n" + m.downloadModel.render()
+		content = m.downloadModel.render()
 	case UiStateSelectSource:
-		content = "\n\n" + marginLeftStyle.Render(m.sourceModel.render())
+		content = marginLeftStyle.Render(m.sourceModel.render())
 	case UiStateTokenInput:
-		content = "\n\n" + marginLeftStyle.Render(m.tokenModel.render())
+		content = marginLeftStyle.Render(m.tokenModel.render())
+	}
+	if m.initState == UiStateTokenInput || m.initState == UiStateSelectSource {
+		padding := rootTopPadding
+		if m.windowHeight > 0 {
+			padding = min(padding, max(0, m.windowHeight-lipgloss.Height(content)))
+		}
+		content = strings.Repeat("\n", padding) + content
 	}
 
 	view := tea.NewView(content)
 	view.AltScreen = true
+	d := &m.downloadModel
+	// OnlyWhenUnfocused alone also allows notifications when focus is unknown.
+	view.ReportFocus = d.notifications
+	if m.initState == UiStateDownloading {
+		view.Images = d.coverImages()
+	}
+	if m.initState == UiStateDownloading && d.isDownloading && !d.shutdownRequested && d.sessionTotal > 0 {
+		view.ProgressBar = tea.NewProgressBar(tea.ProgressBarDefault, 100*d.sessionCompletedCount/d.sessionTotal)
+	}
 	return view
 }
 
@@ -140,6 +208,7 @@ func (m *Model) SetConcurrency(limit int) {
 }
 
 func (m *Model) resizeToWindow() {
+	m.downloadModel.Resize(m.windowWidth, m.windowHeight)
 	if m.windowWidth <= 0 || m.windowHeight <= 0 {
 		return
 	}
@@ -151,15 +220,18 @@ func (m *Model) resizeToWindow() {
 
 	m.tokenModel.Resize(m.windowWidth, contentHeight)
 	m.sourceModel.Resize(m.windowWidth, contentHeight)
-	m.downloadModel.Resize(m.windowWidth, contentHeight)
 }
 
-func responsiveWidth(windowWidth, horizontalChrome, minimum int) int {
-	width := windowWidth - horizontalChrome
-	if width < minimum {
-		return minimum
-	}
-	return width
+func resizeInput(field *textinput.Model, width int) {
+	field.SetWidth(max(minInputWidth, width-ansi.StringWidth(field.Prompt)-1))
+	refreshInputViewport(field)
+}
+
+func refreshInputViewport(field *textinput.Model) {
+	// Bubbles only recomputes the viewport when the cursor crosses an edge.
+	pos := field.Position()
+	field.CursorEnd()
+	field.SetCursor(pos)
 }
 
 func (m Model) handleShutdown(reason string) (tea.Model, tea.Cmd) {

@@ -130,6 +130,14 @@ func (c *HttpClient) SetTransport(rt http.RoundTripper) {
 	c.httpClient.Transport = rt
 }
 
+// Transport returns the configured transport, or nil for http.DefaultTransport.
+func (c *HttpClient) Transport() http.RoundTripper {
+	if c == nil || c.httpClient == nil {
+		return nil
+	}
+	return c.httpClient.Transport
+}
+
 func (c *HttpClient) SetDownloadTimeout(timeout time.Duration) {
 	if timeout < 0 {
 		timeout = 0

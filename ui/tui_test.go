@@ -72,18 +72,150 @@ func TestTokenSaveFailureAllowsRetryOrSkip(t *testing.T) {
 	assert.IsType(t, TokenOkMsg{}, retry())
 }
 
+func TestLateTokenOkIgnoredAfterAuthentication(t *testing.T) {
+	for _, state := range []UiState{UiStateSelectSource, UiStateDownloading} {
+		m := StartUi(nil)
+		m.initState = state
+		updated, cmd := m.Update(TokenOkMsg{})
+		assert.Equal(t, state, updated.(Model).initState)
+		assert.Nil(t, cmd)
+	}
+}
+
 func TestShutdownRequestedMsgCancelsDownloadsBeforeQuit(t *testing.T) {
 	client := ya.NewClient(utils.NewHttpClient())
 	model := StartUi(client)
 	model.initState = UiStateDownloading
 	model.downloadModel.isDownloading = true
+	assert.Nil(t, model.View().ProgressBar)
+	model.downloadModel.sessionTotal = 1
+	assert.NotNil(t, model.View().ProgressBar)
 
 	updatedModel, cmd := model.Update(ShutdownRequestedMsg{Reason: "signal_sigterm"})
 	updated := updatedModel.(Model)
 
 	assert.True(t, updated.downloadModel.shutdownRequested)
 	assert.True(t, updated.downloadModel.quitAfterCancel)
+	assert.Nil(t, updated.View().ProgressBar)
 	assert.Nil(t, cmd)
+}
+
+func TestShutdownDuringCancellationWaitsForSessionEnd(t *testing.T) {
+	for _, exit := range []tea.Msg{
+		tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl},
+		ShutdownRequestedMsg{Reason: "signal_sigterm"},
+	} {
+		m := StartUi(nil)
+		m.initState = UiStateDownloading
+		m.downloadModel.client = nil
+		m.downloadModel.isDownloading = true
+		root, cmd := m.Update(keyText("q"))
+		require.Nil(t, cmd)
+		root, cmd = root.Update(exit)
+		require.Nil(t, cmd)
+		root, cmd = root.Update(keyText("q"))
+		require.Nil(t, cmd)
+		_, cmd = root.Update(DownloadEndMsg{})
+		require.NotNil(t, cmd, "%T", exit)
+		require.IsType(t, tea.QuitMsg{}, cmd())
+	}
+}
+
+func TestTerminalProgressFollowsOnlyCurrentSession(t *testing.T) {
+	root := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
+	root.initState = UiStateDownloading
+	d := &root.downloadModel
+	d.AddTracks([]model.Track{
+		{ID: "1", Title: "One", Available: true},
+		{ID: "2", Title: "Two", Available: true},
+	})
+	d.client = retryClient{download: func(model.Track, string, ya.DownloadOptions) (string, error) {
+		return "", errors.New("failed")
+	}}
+	update := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	require.Nil(t, root.View().ProgressBar)
+	var stale []tea.Msg
+	for cmd := update(keyText("D")); cmd != nil; {
+		msg := cmd()
+		stale = append(stale, msg)
+		cmd = update(msg)
+	}
+	require.Equal(t, 2, d.errorCount)
+	require.Nil(t, root.View().ProgressBar)
+
+	d.client = selectionClient{}
+	cmd := update(keyText("r"))
+	require.NotNil(t, cmd)
+	for _, msg := range stale {
+		require.Nil(t, update(msg))
+	}
+	require.Equal(t, tea.NewProgressBar(tea.ProgressBarDefault, 0), root.View().ProgressBar)
+	for cmd != nil {
+		cmd = update(cmd())
+		if d.sessionCompletedCount == 1 {
+			require.Equal(t, tea.NewProgressBar(tea.ProgressBarDefault, 50), root.View().ProgressBar)
+		}
+	}
+	require.Equal(t, 2, d.sessionSavedCount)
+	require.Nil(t, root.View().ProgressBar)
+
+	cmd = update(keyText("D"))
+	require.NotNil(t, root.View().ProgressBar)
+	update(keyText("q"))
+	require.Nil(t, root.View().ProgressBar)
+	for cmd != nil {
+		cmd = update(cmd())
+		require.Nil(t, root.View().ProgressBar)
+	}
+	back := update(keyText("b"))
+	require.NotNil(t, back)
+	update(back())
+	require.Equal(t, UiStateSelectSource, root.initState)
+	require.Nil(t, root.View().ProgressBar)
+}
+
+func TestDelayedBackSurvivesFileRefresh(t *testing.T) {
+	model, _ := StartUi(nil).Update(SourceSubmitMsg{Tracks: []model.Track{
+		{ID: "1", Title: "One", Available: true},
+	}})
+	model, back := model.Update(keyText("b"))
+	require.NotNil(t, back)
+	model, _ = model.Update(keyText("R"))
+	model, _ = model.Update(back())
+	require.Equal(t, UiStateSelectSource, model.(Model).initState)
+}
+
+func TestDelayedBackCannotResetNewDownloadSession(t *testing.T) {
+	root := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
+	root.downloadModel.client = selectionClient{}
+	update := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	update(SourceSubmitMsg{Tracks: []model.Track{
+		{ID: "1", Title: "One", Available: true},
+		{ID: "2", Title: "Two", Available: true},
+	}})
+	back := update(keyText("b"))
+	require.NotNil(t, back)
+	start := update(keyText("D"))
+	require.NotNil(t, start)
+	delayed := back()
+	update(delayed)
+	require.Equal(t, UiStateDownloading, root.initState)
+	require.True(t, root.downloadModel.isDownloading)
+	for cmd := start; cmd != nil; {
+		cmd = update(cmd())
+	}
+	require.False(t, root.downloadModel.isDownloading)
+	update(delayed)
+	require.Equal(t, UiStateDownloading, root.initState)
+	require.Equal(t, 2, root.downloadModel.sessionSavedCount)
 }
 
 func TestShutdownRequestedMsgQuitsImmediatelyWhenIdle(t *testing.T) {
@@ -106,13 +238,23 @@ func TestStartUiPassesDownloadOptions(t *testing.T) {
 }
 
 func TestInputScreensUseSharedBrandHeader(t *testing.T) {
-	tokenView := ansi.Strip(NewTokenModel(nil).render())
-	sourceView := ansi.Strip(NewSourceModel(nil).render())
-
-	assert.Contains(t, tokenView, "yamdl  //  AUTH")
-	assert.Contains(t, tokenView, "Connect to Yandex Music")
-	assert.Contains(t, sourceView, "yamdl  //  SOURCE")
-	assert.Contains(t, sourceView, "Paste a Yandex Music link")
+	const logo = "█▄█ █▀█ █▄ ▄█ █▀▄ █\n █  █▀█ █ ▀ █ █▄▀ █▄▄"
+	for _, palette := range []*theme{darkTheme, lightTheme} {
+		token := NewTokenModel(nil)
+		token.setTheme(palette)
+		source := NewSourceModel(nil)
+		source.setTheme(palette)
+		for title, view := range map[string]string{
+			"Connect to Yandex Music":   token.render(),
+			"Paste a Yandex Music link": source.render(),
+		} {
+			plain := ansi.Strip(view)
+			assert.Contains(t, plain, logo)
+			assert.NotContains(t, plain, "yamdl")
+			assert.Equal(t, 1, strings.Count(plain, title))
+		}
+	}
+	assert.NotEqual(t, darkTheme.logo, lightTheme.logo)
 }
 
 func TestWindowSizeMsgIsStoredAndAppliedToChildModels(t *testing.T) {
@@ -124,11 +266,11 @@ func TestWindowSizeMsgIsStoredAndAppliedToChildModels(t *testing.T) {
 
 	assert.Equal(t, 120, updated.windowWidth)
 	assert.Equal(t, 40, updated.windowHeight)
-	assert.Equal(t, 116, updated.tokenModel.inputField.Width())
-	assert.Equal(t, 116, updated.sourceModel.urlInput.Width())
-	assert.Equal(t, 115, updated.downloadModel.trackList.Width())
-	assert.Equal(t, 115, updated.downloadModel.progress.Width())
-	assert.Equal(t, 38, updated.downloadModel.windowHeight)
+	assert.Equal(t, 113, updated.tokenModel.inputField.Width())
+	assert.Equal(t, 115, updated.sourceModel.urlInput.Width())
+	assert.Equal(t, 116, updated.downloadModel.trackList.Width())
+	assert.Equal(t, 116, updated.downloadModel.progress.Width())
+	assert.Equal(t, 40, updated.downloadModel.windowHeight)
 }
 
 func TestSourceSubmitAppliesStoredWindowSizeToDownloadModel(t *testing.T) {
@@ -147,9 +289,9 @@ func TestSourceSubmitAppliesStoredWindowSizeToDownloadModel(t *testing.T) {
 	updated := updatedModel.(Model)
 
 	assert.Equal(t, UiStateDownloading, updated.initState)
-	assert.Equal(t, 95, updated.downloadModel.trackList.Width())
-	assert.Equal(t, 17, updated.downloadModel.trackList.Height())
-	assert.Equal(t, 95, updated.downloadModel.progress.Width())
+	assert.Equal(t, 96, updated.downloadModel.trackList.Width())
+	assert.Equal(t, 24, updated.downloadModel.trackList.Height())
+	assert.Equal(t, 96, updated.downloadModel.progress.Width())
 }
 
 func TestDownloadViewFitsInsideStoredWindowHeight(t *testing.T) {
@@ -189,7 +331,7 @@ func TestEnteringSourceViewAppliesStoredWindowSize(t *testing.T) {
 			updated := updatedModel.(Model)
 
 			assert.Equal(t, UiStateSelectSource, updated.initState)
-			assert.Equal(t, 96, updated.sourceModel.urlInput.Width())
+			assert.Equal(t, 95, updated.sourceModel.urlInput.Width())
 		})
 	}
 }
@@ -202,14 +344,14 @@ func TestInputResizeFollowsWindowWidth(t *testing.T) {
 		width, height int
 		want          int
 	}{
-		{"expands to window width", 120, 40, 116},
+		{"expands to window width", 120, 40, 115},
 		{"keeps minimum input width", 10, 40, minInputWidth},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			token := NewTokenModel(nil)
 			token.Resize(tt.width, tt.height)
-			assert.Equal(t, tt.want, token.inputField.Width(), "token input")
+			assert.Equal(t, max(minInputWidth, tt.want-2), token.inputField.Width(), "framed token input")
 
 			source := NewSourceModel(nil)
 			source.Resize(tt.width, tt.height)
@@ -270,4 +412,101 @@ func TestDownloadScreenDoesNotReadTheEnvironmentForItsDirectory(t *testing.T) {
 	t.Setenv("YAMDL_DOWNLOAD_DIR", "/from/env")
 
 	assert.Equal(t, "./downloads", StartUi(nil).downloadModel.targetDir())
+}
+
+func TestBackgroundNotificationPerRun(t *testing.T) {
+	root := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
+	root.initState = UiStateDownloading
+	update := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	update(tea.WindowSizeMsg{Width: 36, Height: 12})
+	update(keyText("?"))
+	require.False(t, root.View().ReportFocus)
+	require.Contains(t, ansi.Strip(root.View().Content), "n alerts off")
+	update(keyText("n"))
+	require.True(t, root.View().ReportFocus)
+	require.Contains(t, ansi.Strip(root.View().Content), "n alerts on")
+	update(BackToURLMsg{})
+	update(SourceSubmitMsg{Tracks: []model.Track{
+		{ID: "1", Title: "One", Available: true},
+		{ID: "2", Title: "Two", Available: true},
+		{ID: "3", Title: "Three", Available: true},
+		{ID: "4", Title: "Other", Available: true},
+	}})
+	d := &root.downloadModel
+	for _, row := range d.tracksProgress {
+		if row.track.ID != "4" {
+			d.marked[row.uid] = true
+		}
+	}
+	d.client = retryClient{download: func(track model.Track, _ string, _ ya.DownloadOptions) (string, error) {
+		switch track.ID {
+		case "1":
+			return "song.mp3", ya.ErrTrackAlreadyExists
+		case "2":
+			return "", errors.New("private error TOKEN")
+		default:
+			return "new.mp3", nil
+		}
+	}}
+	update(tea.BlurMsg{})
+	run := func(key, summary string) {
+		t.Helper()
+		cmd := update(keyText(key))
+		for {
+			require.NotNil(t, cmd)
+			msg := cmd()
+			cmd = update(msg)
+			if end, ok := msg.(DownloadEndMsg); ok {
+				require.NotNil(t, cmd)
+				want := tea.SendNotification(tea.Notification{Title: "YAMDL", Body: summary, OnlyWhenUnfocused: true})
+				require.Equal(t, want(), cmd())
+				require.Nil(t, root.View().ProgressBar)
+				require.Nil(t, update(end))
+				return
+			}
+		}
+	}
+	run("D", "Saved 1, already on disk 1, failed 1")
+	d.client = selectionClient{}
+	run("r", "Saved 1, already on disk 0, failed 0")
+}
+
+func TestBackgroundNotificationRequiresConfirmedBlurAndNormalCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		messages []tea.Msg
+	}{
+		{"default", []tea.Msg{tea.BlurMsg{}}},
+		{"unknown", []tea.Msg{keyText("n")}},
+		{"focused", []tea.Msg{keyText("n"), tea.BlurMsg{}, tea.FocusMsg{}}},
+		{"disabled", []tea.Msg{keyText("n"), tea.BlurMsg{}, keyText("n")}},
+		{"cancel", []tea.Msg{keyText("n"), tea.BlurMsg{}, keyText("q")}},
+		{"exit", []tea.Msg{keyText("n"), tea.BlurMsg{}, ShutdownRequestedMsg{Reason: "quit"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := StartUi(nil)
+			root.initState = UiStateDownloading
+			d := &root.downloadModel
+			d.client = selectionClient{}
+			d.isDownloading = true
+			d.sessionTotal, d.sessionCompletedCount, d.sessionSavedCount = 1, 1, 1
+			d.sessionEvents = make(chan DownloadSessionEvent)
+			d.help.ShowAll = true
+			for _, msg := range tc.messages {
+				next, _ := root.Update(msg)
+				root = next.(Model)
+			}
+			_, cmd := root.Update(DownloadEndMsg{events: d.sessionEvents})
+			if tc.name == "exit" {
+				require.NotNil(t, cmd)
+				require.IsType(t, tea.QuitMsg{}, cmd())
+			} else {
+				require.Nil(t, cmd)
+			}
+		})
+	}
 }

@@ -1,15 +1,22 @@
 # Yandex Music Downloader
 
-[English](README.md) · [Russian](README.ru.md)
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.ru.md">Russian</a>
+</p>
 
 Pick tracks in the terminal, download albums and playlists in one batch, or automate Yandex Music downloads with JSON Lines. YAMDL ships as a single Go binary for Windows, macOS, and Linux.
 
-[Get started](#get-started) · [Supported links](#supported-links) · [Terminal UI](#using-the-terminal-ui) · [Keyboard shortcuts](#keyboard-shortcuts) · [Command-line downloads](#command-line-downloads) · [Scripts and AI agents](#scripts-and-ai-agents) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
+- [Get started](#get-started)
+- [Supported links](#supported-links)
+- [Terminal UI](#using-the-terminal-ui)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Command-line downloads](#command-line-downloads)
+- [Scripts and AI agents](#scripts-and-ai-agents)
+- [Settings](#settings)
+- [Troubleshooting](#troubleshooting)
 
 <div align="center">
   <img src="assets/img_download_in_progress.png" alt="YAMDL downloading two FLAC tracks in source order with four queued and four complete" width="100%" />
-  <br />
-  <em>Ten selected tracks with <code>--concurrency 2</code>. Other tracks stay ready or are skipped as duplicates.</em>
 </div>
 
 ⚠️ YAMDL is an unofficial application with no affiliation with Yandex or its services.
@@ -38,18 +45,18 @@ The examples below use Bash. In PowerShell, run `.\yamdl.exe` and use PowerShell
 Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmol/yandex-oauth-token), a local QR sign-in helper, or follow the [yandex-music API guide](https://yandex-music.readthedocs.io/en/main/token.html).
 
 1. YAMDL checks `token.txt` in the working directory. If prompted, paste the token into the masked field and press `Enter`. Choose `Y` to save it in plain text or `N` for this session. You can leave the field blank, but downloads may fail or contain only previews.
-2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL and press `Enter`.
-3. Move with `↑` and `↓`, mark tracks with `Space`, then press `s`. For the entire list, press uppercase `D`.
+2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL. It detects the source type locally. Press `Tab` to show examples below the shortcuts. You can keep editing the link. Press `Tab` again or `Esc` to hide the examples. Press `Enter` to load the tracks.
+3. Move with `↑` and `↓`, mark tracks with `Space`, then press uppercase `D`. With no marks, `D` downloads the whole queue.
 4. Find your files in `./downloads` where you started YAMDL.
+
+If you see `Network or service error`, check your connection and press `Enter` to retry with the same token, even if it came from `token.txt`. If YAMDL reports an invalid token, enter a valid one.
 
 <details>
 <summary>First launch in pictures</summary>
 
 ![Masked token prompt](assets/img_insert_token.png)
 
-![Prompt to save the validated token to token.txt](assets/img_save_token.png)
-
-<img src="assets/img_copy_link.png" alt="Share and Copy link in Yandex Music" width="350" />
+![Y saves the token in plain text to token.txt. N uses it for this session only.](assets/img_save_token.png)
 
 ![Album URL pasted into the source screen](assets/img_paste_link.png)
 
@@ -58,7 +65,7 @@ Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmo
 <details>
 <summary>Version and help</summary>
 
-This guide covers [v1.17](CHANGELOG.md). Check your binary for available flags or [build from source](#development).
+This guide describes the current [source code](#development). For published versions, see the [changelog](CHANGELOG.md) and run `./yamdl --help` to check the flags in your version.
 
 Task | Command
 --- | ---
@@ -97,40 +104,65 @@ YAMDL creates missing output directories. Relative paths start in the working di
 
 Open one link at a time. For multiple sources, use [command-line downloads](#command-line-downloads).
 
+YAMDL starts with a dark palette and switches to a light one if the terminal reports a light background. Symbols and text show focus, selection and track status even without color.
+
 ### Download a selection
 
-To find live recordings in this fictional playlist, start with no marks. Press `o` for source order and `2` for FLAC. Press `/`, type `live`, then press `Enter` and `a`. Review fuzzy title matches and unmark unwanted tracks with `Space`.
+To find live recordings in this fictional playlist, start with no marks. Press `o` for source order and `2` for FLAC. Press `/`, type `live`, then press `Enter` and `a`. Review the results and unmark unwanted tracks with `Space`.
 
-![Two matching Live tracks marked with check marks before their numbers](assets/img_filtered_tracks.png)
+In wide windows, the artist’s name follows the title in each row. Long titles are shortened to leave room for the name.
 
-Press `Esc` to clear the filter. Both marks remain. Here we added eight more with `Space`. Check the header count and press `s`.
+The local filter looks for fuzzy matches in the title, track version or any artist’s name. Matching characters are underlined. When an artist matches, the details line above the list shows their name first.
 
-![Ten tracks selected in source order with FLAC enabled](assets/img_ready_to_download.png)
+![Light theme with both Live matches marked and the matching letters underlined](assets/img_filtered_tracks.png)
+
+Press `Esc` to clear the filter. Both marks remain. Here we added eight more with `Space`. Press `i` to view track details. Check the header count and press `D`.
+
+![Wide queue with ten tracks selected for FLAC download and the cover and details for track 7 on the right](assets/img_ready_to_download.png)
 
 Filtering, hiding duplicates and sorting preserve marks. Downloads follow the displayed order when started. Sorting during a run leaves its queue unchanged.
 
+`7 selected · 3 hidden` means four marked tracks match the filter across all pages. Press `D` to download all seven. Even if nothing matches, press `Enter` to apply the filter, then `D` to download your selection or `Esc` to clear the filter.
+
 ### Read the queue
 
-`s` and `D` clear marks when downloads start. The progress bar counts only tracks in the current run. In the [opening screenshot](#yandex-music-downloader), four of ten tracks have finished, two are downloading, and four are queued.
+Starting a download with `D` or the `Download selected` button clears marks. The header counts the entire list, including files already on disk. The progress bar covers only the current run, even under a filter. In the [opening screenshot](#yandex-music-downloader), four of ten jobs have finished, two are active and four are queued.
+
+`processed` counts finished jobs, including errors and files that already existed. `saved` counts only newly saved files. Duplicates and unavailable tracks are excluded from the run.
+
+Supported terminals also show the percentage of jobs processed in the current run. Retrying failed tracks starts at 0% for those tracks alone. The terminal indicator clears when the run finishes or you cancel it.
+
+Background alerts are off by default. In the queue, open help with `?` and press `n` to toggle alerts for this TUI session. If your terminal supports notifications and reports that it has lost focus, each finished run sends one summary with counts of newly saved files, existing files and failures. Retries have their own summary. Cancelling or quitting sends no alert.
 
 Status | Meaning
 --- | ---
 `Ready` | Selectable
 `Queued` | Waiting for a slot
-`● Downloading...` | In progress
+`◐ Downloading` | The indicator rotates in sync in the list and details (`i`) through ◐ ◓ ◑ ◒.
 `✓ MP3`, `✓ FLAC`, `✓ M4A` | Saved in this format
-`Already Exists` | Target file present
-`Duplicate`, `Not Available` | Repeated or unavailable track skipped
-`Error` | Select the row for details
+`On disk` | Target file present. Details show `Already exists`.
+`Duplicate` | Repeated track
+`Not available` | The track is unavailable. The status stays yellow when selected.
+`Error` | Select the row and press `i` to read the error
 
-For artists, a red warning above the list identifies albums that failed to load. These never enter the queue, so `r` cannot retry them.
+The queue checks available tracks in source order. It compares each track only with earlier available tracks that passed the duplicate check. A track is a duplicate if it shares a nonempty ID or the same full title (including the version) and artists with one of those tracks. Missing IDs alone never match. Unavailable tracks keep their status and never block an available copy.
+
+In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
+
+Press `i` to see the title, artist, status, saved or existing file path, and any download error. When available, the panel also shows the album, year, genre, disc and track number. The number in the heading matches the row in the filtered list.
+
+Details follow the selected track beside the list in wide windows or below it in smaller ones. The queue keeps focus. You can still change pages with `Page Up` / `Page Down`, mark tracks with `Space` and start a download with `D`. Scroll the details with uppercase `K` / `J` and press `i` again to hide them.
+
+In a wide color terminal with enough space, opening details fetches a small track or album cover from the Yandex artwork CDN without sending your OAuth token. The preview stays in memory. If artwork is unavailable, the panel shows text only. `--skip-cover` also disables previews.
+
+For artists, a red warning above the list identifies albums that failed to load. Press `i` for the full list. These albums never enter the queue, so `r` cannot retry them.
 
 ### Retry or refresh
 
 Wait for the queue to stop.
 
-- **Failed tracks** — press `r` when you see `retry failed (N)`. Retries use the current format and directory, preserving other marks and results.
-- **Moved or deleted files** — `Shift+R` checks completed and `Already Exists` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `s` to download again.
+- **Failed tracks** — press `r` when you see `retry failed (N)` to retry all failed tracks, including those hidden by the filter. Retries use the current format and directory, preserving other marks and results.
+- **Moved or deleted files** — press `Shift+R` or select `R Refresh` in Actions to check completed and `On disk` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `D` to download again.
 - **Cancelled downloads** — select unfinished tracks again once they return to `Ready`.
 
 <details>
@@ -138,9 +170,9 @@ Wait for the queue to stop.
 
 ![Eight finished tracks and errors on tracks 10 and 13 with retry failed (2)](assets/img_retry_failed.png)
 
-Press `r` once. When both retries succeed, the header shows `10 done` and `0 errors`.
+Press `r` once. When both retries succeed, the header shows `10 files` and `0 errors`.
 
-![After pressing r, the header shows 10 done and 0 errors](assets/img_download_complete.png)
+![After pressing r, the header shows 10 files and 0 errors](assets/img_download_complete.png)
 
 After moving one live recording, press `Shift+R`.
 
@@ -150,7 +182,14 @@ After moving one live recording, press `Shift+R`.
 
 ### Keyboard shortcuts
 
-Press `?` to toggle help. Hints wrap in narrow terminals. Apply filters with `Enter` before using letter shortcuts.
+Press `?` for all shortcuts. Scroll with `↑` / `↓` or `Page Up` / `Page Down`. Press `?` or `Esc` to return to the same track or control without clearing your filter or marks. Progress stays visible and `q` still cancels an active download or quits when idle. While typing a filter, `?` and `q` enter text. Apply it with `Enter` to use shortcuts.
+
+<details>
+<summary>Queue help during a download</summary>
+
+![Keyboard shortcuts with alerts off and four of ten tracks processed](assets/img_queue_help.png)
+
+</details>
 
 #### Navigation
 
@@ -158,13 +197,17 @@ Key | Action
 --- | ---
 `↑` / `↓` or `k` / `j` | Move between tracks
 `←` / `→` or `Page Up` / `Page Down` | Change pages. `f` also advances
-`/` → `Enter` → `Esc` | Type, apply, clear a title filter
-`o` | Toggle title (default) and source order
+`Home` / `End` | Jump to the first or last track in the filtered list
+`]` | In the list, jump to the next error matching the filter. Wrap to the first after the last
+`i` | Show or hide track details
+`K` / `J` | Scroll details up or down
+`/` → `Enter` → `Esc` | Type, apply and clear a title, version or artist filter
+`o` | Toggle title (default) and source order. The bottom hints show the current order
 `t` | Show or hide duplicates
 
 #### Selection
 
-To mark tracks (`Space`, `a`) or download your selection (`s`), wait until the queue is idle and focus the track list. Press `Esc` to return from the controls.
+To mark tracks (`Space`, `a`), wait until the queue is idle and focus the track list. Press `Esc` to return from the controls.
 
 Key | Action
 --- | ---
@@ -176,8 +219,7 @@ Key | Action
 Key | Action
 --- | ---
 `1` / `2` | Choose MP3 / lossless for the next run
-`s` | Download marked tracks, including hidden ones. Requires marks
-`D` | Download everything regardless of marks or filters
+`D` | Activate the download button from the list or controls. `Download selected` downloads marked tracks, including hidden ones. With no marks, `Download all` downloads the whole queue regardless of filters
 `r` | Retry all failures, including hidden ones
 `Shift+R` | Refresh saved files without downloading
 
@@ -191,6 +233,9 @@ Arrows or `h`, `j`, `k`, `l` | Navigate controls
 `Esc` | Return focus to list
 `b` | Return to link prompt and clear selection
 `q` | Cancel active run or quit when idle
+`?` | Open or close queue help
+`n` | In help only, toggle background alerts for this session
+`Ctrl+C` | Cancel any active download and quit the TUI, even while typing a filter
 
 ## Command-line downloads
 
@@ -381,8 +426,8 @@ Symptom | What to check
 --- | ---
 UI rejects `TERM=xterm` | Run `export TERM=xterm-256color` in a compatible terminal and restart YAMDL.
 `--token is required` | Only the UI reads `token.txt`. Pass `--token "$TOKEN"` to `download`.
-`s` does nothing | Apply filters with `Enter`, focus the list and mark a `Ready` track.
-Deleted file shows `Already Exists` | Once idle, press `Shift+R`, mark the track and press `s`.
+The button says `Download all` | Filtering alone does not limit downloads. Apply the filter with `Enter` and press `a` to mark all matching `Ready` tracks.
+Deleted file shows `On disk` | Once idle, press `Shift+R`, mark the track and press `D`.
 Exit 0 with missing files | Check `failed`, `albums_not_loaded` and `skipped` reasons in [JSON Lines](#json-lines).
 
 ## Development

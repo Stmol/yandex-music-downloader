@@ -1,5 +1,47 @@
 # Changelog
 
+## v1.18.0
+
+**Upgrading from v1.17 — use uppercase `D` instead of `s` in the terminal UI.**
+The separate `s` shortcut is gone. With marks, `D` downloads every marked track, including those hidden by a filter. **With no marks, `D` downloads the whole queue, even when filtered.**
+
+To download only the matches, start with no marks, apply the filter with `Enter` and press `a` to mark matching `Ready` tracks across all pages. Press `D` only if the selected count is greater than zero.
+
+### Queue and search
+
+- The queue adapts to window size and light or dark backgrounds. Wide layouts keep artists next to titles. Focus and selection remain visible without color.
+- Press `/` to search by title, track version or individual artist. Matching characters are underlined. Wrapping and shortening long names preserve accented characters and joined emoji.
+- The header shows how many marks the filter hides. The download button switches between `Download selected` and `Download all`. Contextual hints show the current sort order and available shortcuts.
+- Press `?` for scrollable keyboard help. Close it with `?` or `Esc` to return to the same track or control. The Actions menu now includes `R Refresh` for checking saved files locally.
+- Unavailable tracks keep their status and no longer block available copies. Missing IDs alone no longer make tracks duplicates. The queue still checks for a shared nonempty ID or matching full title (including version) and artists.
+- Search results no longer overwrite newer edits. Marking tracks and receiving progress updates reuse existing matches. The filter cursor stays visible when the window resizes.
+
+### Track details and artwork
+
+- Press `i` to show details beside or below the queue. The panel follows the cursor while you navigate, filter, mark tracks and start downloads. Scroll with uppercase `K` and `J`. Press `i` again to hide the panel.
+- Inspect album, year, genre, disc and track number when available, along with file paths, full download errors and skipped albums. Press `]` in the list to cycle through errors across all pages in the current filter and sort order.
+- Wide color terminals can show a cover thumbnail, including when a file check frees up space. Artwork requests use the configured proxy and send no OAuth token. Previews stay in memory. Details remain available as text if artwork fails or you use `--skip-cover`.
+
+### Progress and notifications
+
+- The header counts the whole queue. The progress bar spans the queue and reports processed, newly saved, active and queued tracks for the current run. Retries start their own progress count.
+- A rotating indicator marks active downloads in the list and details. Compact rows show `On disk` for existing files and keep `Not available` yellow on the selected row. Details show full status labels.
+- Supported terminals can display the current run's progress outside the queue. The indicator clears on completion or cancellation.
+- Press `?` then `n` to enable background alerts for this session. Alerts default to off. In terminals that support notifications and report lost focus, each completed background run sends one summary with counts of newly saved files, existing files and failures. Cancelling or quitting sends no alert.
+
+### Sign-in, links and shutdown
+
+- The sign-in and link screens have a new YAMDL logo. The masked token field fits the window. The prompt explains that `Y` saves plain text in `token.txt` and `N` uses the token for this session only. Repeated keypresses cannot change a choice while YAMDL processes it.
+- Token checks now distinguish network and service failures from invalid credentials. Press `Enter` to retry with the same token, including one read from `token.txt`. If `token.txt` is empty, YAMDL shows the token input without sending a network request.
+- YAMDL identifies pasted links locally. Press `Tab` to see examples while editing and `Tab` again or `Esc` to hide them. DNS failures when loading a link now have a distinct message. Source and download errors redact credentials and signed URLs.
+- During downloads, `b` no longer changes pages and delayed Back actions cannot leave the queue. The terminal UI waits for active downloads to cancel before exiting on `Ctrl+C`, SIGINT or SIGTERM, even if cancellation has already started.
+
+### Help and compatibility
+
+- `yamdl --help` now lists the interactive UI, `download`, `config` and `--version`. The non-interactive download command, configuration options and JSON Lines format are unchanged.
+- Updated the English and Russian guides, keyboard tables and architecture notes. New screenshots show the light queue, wide cover preview and keyboard help.
+- Updated Bubble Tea to v2.4.2, Bubbles to v2.2.2 and Lip Gloss to v2.1.2.
+
 ## v1.17.0 - 2026-12-29
 - download several sources in one batch with repeated `--link` flags or a `--file` list, skipping duplicate tracks across sources
 - stream source counts, track events, and a final summary as JSON Lines with `yamdl download --json`

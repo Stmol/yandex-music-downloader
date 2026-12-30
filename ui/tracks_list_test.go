@@ -5,19 +5,22 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 	"ya-music/ya/model"
 
 	"charm.land/bubbles/v2/list"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // renderItemAt renders items[index] through a throwaway list of the given
 // width and returns the ANSI-stripped row.
 func renderItemAt(items []list.Item, width, index int) string {
-	modelList := list.New(items, TrackListItem{}, width, 20)
+	modelList := list.New(items, trackDelegate{theme: darkTheme}, width, 20)
 	var row bytes.Buffer
-	TrackListItem{}.Render(&row, modelList, index, items[index])
+	trackDelegate{theme: darkTheme}.Render(&row, modelList, index, items[index])
 	return ansi.Strip(row.String())
 }
 
@@ -35,7 +38,7 @@ func TestTrackListItemRenderKeepsStatusColumnAlignedForTripleDigitIndexes(t *tes
 				Title:   "Mystic Passage",
 				Artists: []model.Artist{{Name: "Margot Reisinger"}},
 			},
-			status: TrackStatusReady,
+			trackListStatus: &trackListStatus{status: TrackStatusReady},
 		}
 	}
 
@@ -50,7 +53,7 @@ func TestTrackListItemRenderKeepsStatusColumnAlignedForTripleDigitIndexes(t *tes
 	for _, row := range []string{twoDigitRow, threeDigitRow} {
 		assert.Equal(t, 40, ansi.StringWidth(row))
 		prefix, _, _ := strings.Cut(row, "Ready")
-		assert.Equal(t, 24, ansi.StringWidth(prefix))
+		assert.Equal(t, 40-13, ansi.StringWidth(prefix))
 	}
 }
 
@@ -62,22 +65,28 @@ func TestTrackListItemRenderFillsListWidth(t *testing.T) {
 		contains string
 	}{
 		{"ready track", TrackListItem{
-			uid:    "item",
-			track:  &model.Track{Title: "Intazrin", Artists: []model.Artist{{Name: "D"}}},
-			status: TrackStatusReady,
+			uid:             "item",
+			track:           &model.Track{Title: "Intazrin", Artists: []model.Artist{{Name: "D"}}},
+			trackListStatus: &trackListStatus{status: TrackStatusReady},
 		}, 160, ""},
+		{"existing file", TrackListItem{
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusAlreadyExists},
+		}, 36, "On disk"},
+		{"unavailable", TrackListItem{
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusNotAvailable},
+		}, 36, "Not available"},
 		{"downloaded mp3", TrackListItem{
-			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloaded, format: "MP3",
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloaded, format: "MP3"},
 		}, 80, ""},
 		{"downloaded flac", TrackListItem{
-			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloaded, format: "FLAC",
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloaded, format: "FLAC"},
 		}, 80, "✓ FLAC"},
 		{"oversized format label", TrackListItem{
-			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloaded, format: "SUPERLONGFORMATNAME",
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloaded, format: "SUPERLONGFORMATNAME"},
 		}, 80, ""},
 		{"downloading marker", TrackListItem{
-			uid: "item", track: &model.Track{Title: "Song"}, status: TrackStatusDownloading,
-		}, 80, "● Downloading..."},
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloading},
+		}, 80, "◐ Downloading"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -91,9 +100,9 @@ func TestTrackListItemRenderFillsListWidth(t *testing.T) {
 }
 
 func TestTrackListItemDownloadedStatusDefaultsToMP3(t *testing.T) {
-	item := TrackListItem{status: TrackStatusDownloaded}
+	item := TrackListItem{trackListStatus: &trackListStatus{status: TrackStatusDownloaded}}
 
-	assert.Equal(t, "✓ MP3", item.statusLabel())
+	assert.Equal(t, "✓ MP3", item.statusLabel(0))
 }
 
 func TestTrackListItemKeepsNumberAndTitleColumnsStableWhenHidingDuplicates(t *testing.T) {
@@ -116,7 +125,7 @@ func TestTrackListItemKeepsNumberAndTitleColumnsStableWhenHidingDuplicates(t *te
 	renderFirstRow := func() string {
 		items := m.trackList.Items()
 		var row bytes.Buffer
-		TrackListItem{}.Render(&row, m.trackList, 0, items[0])
+		trackDelegate{theme: darkTheme}.Render(&row, m.trackList, 0, items[0])
 		return ansi.Strip(row.String())
 	}
 
@@ -140,15 +149,101 @@ func TestFormatTrackNumberAddsLeadingZeroOnlyToSingleDigits(t *testing.T) {
 	assert.Equal(t, "100. ", formatTrackNumber(99, 3))
 }
 
-func TestTrackListItemRenderHandlesWideTitleCharacters(t *testing.T) {
-	row := renderRow(TrackListItem{
+func TestTrackArtistFollowsTitleWithoutMovingStatus(t *testing.T) {
+	item := TrackListItem{
 		uid: "item",
 		track: &model.Track{
 			Title:   "広いタイトル🙂",
 			Artists: []model.Artist{{Name: "演奏者"}},
 		},
-		status: TrackStatusReady,
-	}, 80)
+		trackListStatus: &trackListStatus{status: TrackStatusReady},
+	}
+	for _, width := range []int{80, 120, 200} {
+		row := renderRow(item, width)
+		require.Contains(t, row, ">   01. 広いタイトル🙂 演奏者 ")
+		require.Equal(t, width, ansi.StringWidth(row))
+		prefix, _, found := strings.Cut(row, "Ready")
+		require.True(t, found)
+		require.Equal(t, width-trackStatusColumnWidth, ansi.StringWidth(prefix))
+	}
+}
 
-	assert.LessOrEqual(t, ansi.StringWidth(row), 80)
+func TestTrackStatusKeepsGapAfterLongText(t *testing.T) {
+	item := TrackListItem{
+		track: &model.Track{
+			Title:   strings.Repeat("Длинное", 15),
+			Artists: []model.Artist{{Name: strings.Repeat("Artist", 12)}},
+		},
+		trackListStatus: &trackListStatus{status: TrackStatusQueued},
+	}
+	narrow := renderRow(item, 36)
+	assert.Contains(t, narrow, "… Queued")
+	assert.Equal(t, 36, ansi.StringWidth(narrow))
+	wide := renderRow(item, 116)
+	assert.Contains(t, wide, "… Artist")
+	assert.Contains(t, wide, "… Queued")
+	assert.Equal(t, 116, ansi.StringWidth(wide))
+}
+
+func TestTrackColumnsKeepKeycapsAndStatusAligned(t *testing.T) {
+	const name = "1️⃣2️⃣abcdefghijklm"
+	for _, tc := range []struct{ field, title, artist string }{
+		{"title", name, ""},
+		{"artist", "X", name},
+	} {
+		for _, filter := range []struct{ query, highlight string }{
+			{"", ""}, {"a", "a"}, {"m", "m"}, {"2", "2️⃣"},
+		} {
+			t.Run(tc.field+"/"+filter.query, func(t *testing.T) {
+				m := NewDownloadModel(nil)
+				m.AddTracks([]model.Track{{
+					ID: "1", Title: tc.title, Available: true,
+					Artists: []model.Artist{{Name: tc.artist}},
+				}})
+				m.Resize(36, 12)
+				if filter.query != "" {
+					m.trackList.SetFilterText(filter.query)
+				}
+				var row bytes.Buffer
+				trackDelegate{theme: &theme{}}.Render(&row, m.trackList, 0, m.trackList.SelectedItem())
+				plain := ansi.Strip(row.String())
+				prefix, _, found := strings.Cut(plain, "Ready")
+				require.True(t, found)
+				require.Equal(t, m.trackList.Width(), ansi.StringWidth(plain))
+				require.Equal(t, m.trackList.Width()-trackStatusColumnWidth, ansi.StringWidth(prefix))
+				require.True(t, strings.HasSuffix(prefix, " "))
+				if filter.query != "m" {
+					require.Contains(t, prefix, "1️⃣2️⃣")
+				}
+				if filter.highlight != "" {
+					require.Contains(t, row.String(), lipgloss.NewStyle().Bold(true).Underline(true).Render(filter.highlight))
+				}
+			})
+		}
+	}
+}
+
+func TestTrackFilterHighlightsUnicodeAndKeepsStatus(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{{
+		ID: "1", Title: "ab🎸1234567Яz 👩‍💻   Дом Mix", Version: "Live", Available: true,
+		Artists: []model.Artist{{Name: "First"}, {Name: "🎸  Весна и лето 🌊 " + strings.Repeat("風", 100) + "Зной"}},
+	}})
+	for _, tc := range []struct{ query, highlight string }{
+		{"я", "Я"}, {"дом", "Дом"}, {"м mi", "м Mi"}, {"live", "Live"}, {"вес", "Вес"}, {"👩", "👩‍💻"}, {"зной", "Зной"},
+	} {
+		m.trackList.SetFilterText(tc.query)
+		require.Len(t, m.trackList.VisibleItems(), 1, tc.query)
+		for _, width := range []int{31, 36, 120, 200} {
+			m.trackList.SetWidth(width)
+			var row bytes.Buffer
+			trackDelegate{theme: &theme{}}.Render(&row, m.trackList, 0, m.trackList.SelectedItem())
+			plain := ansi.Strip(row.String())
+			require.True(t, utf8.ValidString(plain))
+			prefix, _, found := strings.Cut(plain, "Ready")
+			require.True(t, found)
+			require.Equal(t, width-trackStatusColumnWidth, ansi.StringWidth(prefix))
+			require.Contains(t, row.String(), lipgloss.NewStyle().Bold(true).Underline(true).Render(tc.highlight))
+		}
+	}
 }

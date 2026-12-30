@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -31,7 +32,7 @@ func TestPagePastFailedTrack(t *testing.T) {
 		{ID: "1", Title: "Alpha", Available: true},
 		{ID: "2", Title: "Bravo", Available: true},
 	})
-	m.trackList.SetHeight(2)
+	m.trackList.SetHeight(1)
 	m.tracksProgress[0].status = TrackStatusError
 	m.tracksProgress[0].errMsg = "Network failure"
 	m.recountQueue()
@@ -57,7 +58,7 @@ func TestRetryFailed(t *testing.T) {
 		{ID: "6", Title: "Green", Available: true},
 	})
 	m, _ = m.Update(keyCode(tea.KeySpace))
-	m.trackList.SetHeight(2)
+	m.trackList.SetHeight(1)
 	m, _ = m.Update(keyText("f"))
 	require.Equal(t, 1, m.trackList.Paginator.Page)
 	rows := m.tracksProgress
@@ -78,10 +79,10 @@ func TestRetryFailed(t *testing.T) {
 	m, _ = m.Update(keyCode(tea.KeyEnter))
 	assert.Contains(t, ansi.Strip(m.headerBlock()), "old error")
 	m, _ = m.Update(keyText("2"))
-	for range 2 {
-		view := ansi.Strip(renderActionBar(m))
+	for _, hint := range []string{"r retry failed (2)", "r retry failed tracks"} {
+		view := ansi.Strip(m.render())
 		assert.LessOrEqual(t, lipgloss.Width(view), 45)
-		assert.Contains(t, strings.Join(strings.Fields(view), " "), "r retry failed (2)")
+		assert.Contains(t, strings.Join(strings.Fields(view), " "), hint)
 		m, _ = m.Update(keyText("?"))
 	}
 
@@ -205,4 +206,90 @@ func TestCancelRetryFailed(t *testing.T) {
 		assert.Equal(t, 2, m.downloadableCount)
 		assert.Zero(t, m.errorCount)
 	})
+}
+
+func TestNextErrorAcrossFilteredPages(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Live C", Available: true},
+		{ID: "2", Title: "Live A", Available: true},
+		{ID: "3", Title: "Live B", Available: true},
+		{ID: "4", Title: "Other", Available: true},
+		{ID: "5", Title: "Live D", Available: true},
+	})
+	rows := m.tracksProgress
+	a, b, c, d, hidden := rows[0], rows[1], rows[2], rows[3], rows[4]
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	for _, row := range []*TrackProgress{b, c, d, hidden} {
+		row.status, row.errMsg = TrackStatusError, "Failed "+row.track.Title
+	}
+	m.recountQueue()
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(keyText("Live"))
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	m.trackList.SetHeight(1)
+	jump := func(want *TrackProgress, page int) {
+		t.Helper()
+		var cmd tea.Cmd
+		m, cmd = m.Update(keyText("]"))
+		require.Nil(t, cmd)
+		require.Equal(t, page, m.trackList.Paginator.Page)
+		require.Equal(t, want.uid, m.trackList.SelectedItem().(TrackListItem).uid)
+		require.Contains(t, ansi.Strip(m.headerBlock()), want.errMsg)
+		require.Equal(t, "Live", m.trackList.FilterValue())
+		require.Equal(t, map[string]bool{a.uid: true}, m.marked)
+	}
+	jump(b, 1)
+	jump(c, 2)
+	jump(d, 3)
+	jump(b, 1)
+	require.False(t, m.isDownloading)
+	m, _ = m.Update(keyText("o"))
+	jump(d, 3)
+	jump(c, 0)
+	m.isDownloading = true
+	m.sessionSelection = map[string]bool{b.uid: true}
+	m.sessionTotal = 1
+	fixed := *b
+	fixed.status, fixed.errMsg, fixed.filename = TrackStatusDownloaded, "", "B.mp3"
+	m, _ = m.Update(DownloadProgressUpdateMsg{progress: fixed, completed: true})
+	jump(d, 3)
+	require.True(t, m.isDownloading)
+	require.Equal(t, map[string]bool{b.uid: true}, m.sessionSelection)
+
+	m.Resize(45, 16)
+	m, _ = m.Update(keyText("i"))
+	m, _ = m.Update(keyText("]"))
+	require.Contains(t, ansi.Strip(m.renderDetails()), c.errMsg)
+}
+
+func TestNextErrorHiddenOrAbsent(t *testing.T) {
+	m := NewDownloadModel(nil)
+	tracks := nTracks(19)
+	for i := range tracks {
+		tracks[i].ID = model.FlexibleID(fmt.Sprint(i + 1))
+		tracks[i].Title = fmt.Sprintf("Track %02d ]", i)
+	}
+	tracks[1].Title = "Track 01"
+	m.AddTracks(tracks)
+	m.Resize(36, 12)
+	m, _ = m.Update(keyText("]"))
+	require.Zero(t, m.trackList.Index())
+	require.NotContains(t, ansi.Strip(m.render()), "Errors hidden")
+	m.tracksProgress[1].status = TrackStatusError
+	m.recountQueue()
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(keyText("]"))
+	require.Equal(t, "]", m.trackList.FilterValue())
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	m, _ = m.Update(keyText("]"))
+	require.Equal(t, m.tracksProgress[0].uid, m.trackList.SelectedItem().(TrackListItem).uid)
+	require.Greater(t, m.trackList.Paginator.TotalPages, 1)
+	require.Contains(t, ansi.Strip(m.render()), "Errors hidden · Esc to clear")
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	for range 2 {
+		m, _ = m.Update(keyText("]"))
+		require.Equal(t, 1, m.trackList.Index())
+		require.NotContains(t, ansi.Strip(m.render()), "Errors hidden")
+	}
 }

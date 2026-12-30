@@ -1,15 +1,18 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"ya-music/source"
-	"ya-music/ya"
 	"ya-music/ya/model"
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type (
@@ -19,36 +22,50 @@ type (
 	}
 
 	URLHandleErrorMsg string
+	sourceDNSErrorMsg struct{}
 )
 
 type SourceModel struct {
-	client       *ya.Client
+	theme        *theme
+	client       source.Client
 	urlInput     textinput.Model
 	errorMsg     string
 	spinner      spinner.Model
 	isProcessing bool
+	showExamples bool
+	width        int
+	height       int
 }
 
-func NewSourceModel(client *ya.Client) SourceModel {
+func NewSourceModel(client source.Client) SourceModel {
 	urlInput := textinput.New()
 	urlInput.Placeholder = "Enter URL"
 	urlInput.CharLimit = 256
-	urlInput.SetWidth(minInputWidth)
 	urlInput.Focus()
 
 	s := spinner.New()
 	s.Spinner = spinner.Dot
-	s.Style = spinnerStyle
 
-	return SourceModel{
+	m := SourceModel{
 		client:   client,
 		urlInput: urlInput,
 		spinner:  s,
 	}
+	m.Resize(80, 24)
+	m.setTheme(darkTheme)
+	return m
+}
+
+func (m *SourceModel) setTheme(t *theme) {
+	m.theme = t
+	m.urlInput.SetStyles(t.input)
+	m.spinner.Style = t.accent
 }
 
 func (m *SourceModel) Resize(width, height int) {
-	m.urlInput.SetWidth(responsiveWidth(width, inputHorizontalChrome, minInputWidth))
+	m.height = height
+	m.width = max(minInputWidth, width-marginLeftStyle.GetHorizontalMargins())
+	resizeInput(&m.urlInput, m.width)
 }
 
 func (m SourceModel) Init() tea.Cmd {
@@ -57,6 +74,7 @@ func (m SourceModel) Init() tea.Cmd {
 
 // Reset clears the URL field and errors so the source screen is ready for a new link (e.g. after Back to URL).
 func (m *SourceModel) Reset() tea.Cmd {
+	m.showExamples = false
 	m.urlInput.SetValue("")
 	m.errorMsg = ""
 	m.isProcessing = false
@@ -64,88 +82,148 @@ func (m *SourceModel) Reset() tea.Cmd {
 }
 
 func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
-	var cmd tea.Cmd
-	var cmds []tea.Cmd
-
-	m.urlInput, cmd = m.urlInput.Update(msg)
-	cmds = append(cmds, cmd)
-
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		if msg.String() == "enter" && !m.isProcessing {
+	key, pressed := msg.(tea.KeyPressMsg)
+	if pressed && !m.isProcessing {
+		switch key.String() {
+		case "tab":
+			m.showExamples = !m.showExamples
+			return m, nil
+		case "esc":
+			m.showExamples = false
+			return m, nil
+		case "enter":
 			return m.handleEnterKey()
-		}
-
-	case source.Ref:
-		m.isProcessing = true
-		cmds = append(cmds, m.handleURL(&msg))
-
-	case SourceSubmitMsg:
-		m.isProcessing = false
-		cmds = append(cmds, m.urlInput.Focus())
-
-	case URLHandleErrorMsg:
-		m.isProcessing = false
-		m.errorMsg = fmt.Sprintf("Failed to get info: %s", string(msg))
-		cmds = append(cmds, m.urlInput.Focus())
-
-	case spinner.TickMsg:
-		if m.isProcessing {
-			m.spinner, cmd = m.spinner.Update(msg)
-			cmds = append(cmds, cmd)
 		}
 	}
 
-	return m, tea.Batch(cmds...)
+	var cmd tea.Cmd
+	switch msg := msg.(type) {
+	case SourceSubmitMsg:
+		m.isProcessing = false
+		cmd = m.urlInput.Focus()
+	case sourceDNSErrorMsg:
+		m.isProcessing = false
+		m.errorMsg = "DNS lookup failed. Check your connection."
+		cmd = m.urlInput.Focus()
+	case URLHandleErrorMsg:
+		m.isProcessing = false
+		detail := string(msg)
+		if strings.Contains(detail, "://") || strings.Contains(detail, "?") || strings.Contains(detail, "music.yandex.") {
+			detail = "Check the link and try again."
+		} else {
+			detail = strings.ReplaceAll(queueDiagnostic(detail), "\n", " ")
+		}
+		m.errorMsg = fmt.Sprintf("Failed to get info: %s", detail)
+		cmd = m.urlInput.Focus()
+	case spinner.TickMsg:
+		if m.isProcessing {
+			m.spinner, cmd = m.spinner.Update(msg)
+		}
+	default:
+		before := m.urlInput.Value()
+		m.urlInput, cmd = m.urlInput.Update(msg)
+		if before != m.urlInput.Value() {
+			m.errorMsg = ""
+		}
+	}
+	return m, cmd
 }
 
 func (m SourceModel) handleEnterKey() (SourceModel, tea.Cmd) {
 	input := strings.TrimSpace(m.urlInput.Value())
 	ref, err := source.Parse(input)
 	if err != nil {
-		m.errorMsg = "Invalid URL"
+		m.errorMsg = "Invalid URL. Check the link."
 		return m, nil
 	}
+	m.errorMsg = ""
 	m.isProcessing = true
 	m.urlInput.Blur()
-	return m, tea.Batch(
-		func() tea.Msg { return *ref },
-		m.spinner.Tick,
-	)
+	return m, tea.Batch(m.handleURL(ref), m.spinner.Tick)
 }
 
 func (m *SourceModel) handleURL(ref *source.Ref) tea.Cmd {
 	return func() tea.Msg {
 		result, err := source.ResolveRef(m.client, ref)
 		if err != nil {
+			var dnsErr *net.DNSError
+			if errors.As(err, &dnsErr) {
+				return sourceDNSErrorMsg{}
+			}
 			return URLHandleErrorMsg(err.Error())
 		}
 		return SourceSubmitMsg{Tracks: result.Tracks, SkippedAlbums: result.SkippedAlbums}
 	}
 }
 
+var sourceExamples = []struct {
+	kind       source.Kind
+	name, path string
+}{
+	{source.KindTrack, "Track", "/album/1231231/track/12312345"},
+	{source.KindAlbum, "Album", "/album/1231231"},
+	{source.KindArtist, "Artist", "/artist/170660"},
+	{source.KindPlaylistUUID, "Playlist", "/playlists/4dc94b2f-e96b-2daf-a53c-ce71846901b3"},
+	{source.KindLegacyPlaylist, "Legacy playlist", "/users/user/playlists/123"},
+	{source.KindChart, "Chart", "/chart/world"},
+}
+
+func (m SourceModel) renderExamples() string {
+	const host = "https://music.yandex.ru"
+	var lines []string
+	if m.width < 84 {
+		intro := "Start with " + host
+		if ansi.StringWidth(intro) > m.width {
+			intro = host
+		}
+		lines = append(lines, m.theme.primary.Render(intro))
+		for _, example := range sourceExamples {
+			lines = append(lines, m.theme.primary.Render(ansi.Hardwrap(example.path, m.width, false)))
+		}
+	} else {
+		for _, example := range sourceExamples {
+			lines = append(lines, m.theme.muted.Render(example.name+": ")+m.theme.primary.Render(host+example.path))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (m SourceModel) render() string {
-	s := renderScreenHeader("SOURCE", "Paste a Yandex Music link") + "\n\n"
-	s += sectionLabelStyle.Render("SUPPORTED SOURCES") + "\n"
-	s += dimGrayForeground.Render("Track  ·  Album  ·  Artist  ·  Playlist  ·  Chart") + "\n\n"
-	s += sectionLabelStyle.Render("URL EXAMPLES") + "\n"
-	s += dimGrayForeground.Render(strings.Join([]string{
-		"· Track: https://music.yandex.ru/album/1231231/track/12312345",
-		"· Album: https://music.yandex.ru/album/1231231",
-		"· Artist: https://music.yandex.ru/artist/170660",
-		"· Playlist: https://music.yandex.ru/playlists/4dc94b2f-e96b-2daf-a53c-ce71846901b3",
-		"· Legacy playlist: https://music.yandex.ru/users/username/playlists/12312311",
-		"· Chart: https://music.yandex.ru/chart (or /chart/world)",
-	}, "\n")) + "\n\n"
-	s += m.urlInput.View()
-
+	header := m.theme.renderScreenHeader("Paste a Yandex Music link")
+	input := m.urlInput.View()
 	if m.isProcessing {
-		s += "\n\n" + m.spinner.View() + " Loading..."
+		return header + "\n\n" + input + "\n\n" + m.spinner.View() + " Loading..."
 	}
 
+	status := m.theme.muted.Render(ansi.Wrap("Track · Album · Artist · Playlist · Chart", m.width, ""))
 	if m.errorMsg != "" {
-		s += "\n\n" + redForeground.Render(m.errorMsg)
+		status = m.theme.failure.Render(ansi.Truncate(m.errorMsg, m.width, "…"))
+	} else if ref, err := source.Parse(strings.TrimSpace(m.urlInput.Value())); err == nil {
+		for _, example := range sourceExamples {
+			if ref.Kind == example.kind {
+				status = m.theme.success.Render("Detected: " + example.name)
+				break
+			}
+		}
 	}
-
-	return s
+	load := m.theme.key.Render("Enter") + "  " + m.theme.primary.Render("Load")
+	keys := load + "   " + m.theme.key.Render("Tab")
+	form := header + "\n\n" + input + "\n" + status + "\n\n" + keys
+	if !m.showExamples {
+		return form + "  " + m.theme.primary.Render("Examples")
+	}
+	hide := "/" + m.theme.key.Render("Esc") + "  " + m.theme.primary.Render("Hide")
+	list := m.renderExamples()
+	height := lipgloss.Height(form) + lipgloss.Height(list)
+	if height < m.height {
+		return form + hide + "\n\n" + list
+	}
+	// The root can reclaim its top padding before we drop the header.
+	if height > m.height+rootTopPadding {
+		if strings.Contains(status, "\n") {
+			status = m.theme.muted.Render("Paste a Yandex Music link")
+		}
+		form = input + "\n" + status + "\n" + keys
+	}
+	return form + hide + "\n" + list
 }

@@ -25,6 +25,17 @@ func keyCode(code rune) tea.KeyPressMsg {
 	return tea.KeyPressMsg(tea.Key{Code: code})
 }
 
+func TestHeaderKeepsKeycapsWithinWidth(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.AddTracks([]model.Track{{ID: "1", Title: "1️⃣2️⃣" + strings.Repeat("abcdefghijklmnopqrstuvwxyz ", 3), Available: true}})
+	m.Resize(36, 12)
+
+	header := m.headerBlock()
+	assert.Equal(t, m.trackList.Width(), lipgloss.Width(header))
+	assert.Contains(t, ansi.Strip(header), "1️⃣2️⃣")
+	assert.Equal(t, 2, lipgloss.Height(header))
+}
+
 func addReadyTracks(m *DownloadModel, count int) {
 	tracks := make([]model.Track, count)
 	for i := range tracks {
@@ -116,7 +127,7 @@ func TestActionFocusWithTabAndShiftTab(t *testing.T) {
 	assert.Equal(t, viewFormatMP3, m.focusedView)
 	m, _ = m.Update(tab)
 	assert.Equal(t, viewList, m.focusedView)
-	for _, want := range []focusable{viewQuitButton, viewBackButton, viewDownloadButton, viewFormatFLAC, viewFormatMP3, viewList} {
+	for _, want := range []focusable{viewQuitButton, viewBackButton, viewRefreshButton, viewDownloadButton, viewFormatFLAC, viewFormatMP3, viewList} {
 		m, _ = m.Update(prev)
 		assert.Equal(t, want, m.focusedView)
 	}
@@ -183,7 +194,7 @@ func TestFocusedFormatDoesNotLeakNestedANSI(t *testing.T) {
 }
 
 func TestFocusedControlUsesHighlightWithoutUnderline(t *testing.T) {
-	rendered := renderControl("q Quit", true, false, true)
+	rendered := darkTheme.renderControl("q Quit", true, false, true)
 
 	assert.Contains(t, ansi.Strip(rendered), "q Quit")
 	assert.NotContains(t, rendered, "\x1b[4m")
@@ -280,11 +291,16 @@ func TestEnterWhileFilteringOnlyAppliesTheFilter(t *testing.T) {
 
 func TestDisabledPrimaryShortcutsKeepFocusOnTrackList(t *testing.T) {
 	m := NewDownloadModel(nil)
+	addReadyTracks(&m, 20)
+	m.Resize(64, 12)
 	m.isDownloading = true
+	m, _ = m.Update(keyCode(tea.KeyPgDown))
+	assert.Equal(t, 1, m.trackList.Paginator.Page)
 
 	for _, shortcut := range []string{"D", "b"} {
 		updated, _ := m.Update(keyText(shortcut))
 		assert.Equal(t, viewList, updated.focusedView)
+		assert.Equal(t, 1, updated.trackList.Paginator.Page, shortcut)
 	}
 
 	updated, _ := m.Update(keyCode(tea.KeyEnter))
@@ -298,8 +314,8 @@ func TestWindowResizeSetsTrackListDimensions(t *testing.T) {
 		wantWidth     int
 		wantHeight    int
 	}{
-		{"shrinks to available height", 100, 30, 95, 19},
-		{"keeps minimum height", 30, 12, 40, minTrackListHeight},
+		{"shrinks to available height", 100, 30, 96, 24},
+		{"keeps minimum height", 30, 12, 30, 5},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -404,11 +420,11 @@ func TestActionBarRendersCommandHelp(t *testing.T) {
 	actionBar := renderActionBar(m)
 	plain := ansi.Strip(actionBar)
 
-	assert.Contains(t, plain, "tab tracks")
+	assert.NotContains(t, plain, "space mark")
 	assert.Contains(t, plain, "esc tracks")
 	assert.Contains(t, plain, "select action")
 	assert.Contains(t, plain, "D Download all")
-	assert.Contains(t, plain, "more help")
+	assert.Contains(t, plain, "? help")
 	assert.NotContains(t, plain, "select/download")
 	assert.NotContains(t, plain, "[ Download all ]")
 
@@ -434,14 +450,15 @@ func TestDownloadAllShortcutUsesUppercaseD(t *testing.T) {
 
 func TestHelpToggleExpandsAndCollapsesCommandHelp(t *testing.T) {
 	m := NewDownloadModel(nil)
-	compactHeight := lipgloss.Height(renderActionBar(m))
+	before := m.render()
 
 	updated, _ := m.Update(keyText("?"))
 	assert.True(t, updated.help.ShowAll)
-	assert.Greater(t, lipgloss.Height(renderActionBar(updated)), compactHeight)
+	assert.Contains(t, ansi.Strip(updated.render()), "Keyboard shortcuts")
 
 	updated, _ = updated.Update(keyText("?"))
 	assert.False(t, updated.help.ShowAll)
+	assert.Equal(t, before, updated.render())
 }
 
 func TestActionBarFitsNarrowTerminalWidth(t *testing.T) {
@@ -471,16 +488,8 @@ func TestActionBarMatchesQueueFrameAndKeepsQuitTogether(t *testing.T) {
 		}
 	}
 
-	for _, edge := range []string{
-		borderStyle.TopLeft,
-		borderStyle.TopRight,
-		borderStyle.BottomLeft,
-		borderStyle.BottomRight,
-		borderStyle.Left,
-		borderStyle.Right,
-	} {
-		assert.Contains(t, plainActionBar, edge)
-	}
+	assert.NotContains(t, plainActionBar, "┌")
+	assert.NotContains(t, plainActionBar, "╭")
 }
 
 func TestTabFocusDoesNotChangeTrackListHeight(t *testing.T) {
@@ -648,6 +657,7 @@ func TestGetTrackInfo(t *testing.T) {
 					uid:      uid,
 					track:    &model.Track{Title: "Test Track"},
 					filename: tt.filename,
+					status:   TrackStatusDownloaded,
 					errMsg:   tt.errMsg,
 				},
 			}
@@ -692,9 +702,9 @@ func TestQueueHeaderAdaptsStatsToWidth(t *testing.T) {
 		contains []string
 	}{
 		{"verbose stats", ya.DownloadOptions{AudioFormat: ya.AudioFormatFLAC}, 100, 10, 8, 5, 2,
-			[]string{"yamdl", "DOWNLOAD QUEUE", "10 total", "8 ready", "5 done", "2 errors", "[ FLAC ]"}},
+			[]string{"yamdl", "DOWNLOAD QUEUE", "10 total", "8 ready", "5 files", "2 errors", "[ FLAC ]"}},
 		{"compact stats", ya.DownloadOptions{}, 40, 120, 80, 35, 5,
-			[]string{"Q", "120t/80r/35d/5e"}},
+			[]string{"Q", "120t/80r/35f/5e"}},
 		{"truncated stats", ya.DownloadOptions{}, 40, 1000, 1000, 1000, 1000,
 			[]string{"yamdl"}},
 	}

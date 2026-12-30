@@ -10,11 +10,11 @@ func TestRunDispatchesHelpToTheSelectedCommand(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
-		want string
+		want []string
 	}{
-		{name: "tui", args: []string{"--help"}, want: "Usage of yamdl:"},
-		{name: "download", args: []string{"download", "--help"}, want: "Usage: yamdl download --token TOKEN (--link URL [--link URL ...] | --file PATH) [options]"},
-		{name: "config", args: []string{"config", "--help"}, want: "Usage: yamdl config [options]"},
+		{name: "tui", args: []string{"--help"}, want: []string{"Usage of yamdl:", "yamdl [options]", "TUI", "yamdl download", "yamdl config", "yamdl --version"}},
+		{name: "download", args: []string{"download", "--help"}, want: []string{"Usage: yamdl download --token TOKEN (--link URL [--link URL ...] | --file PATH) [options]"}},
+		{name: "config", args: []string{"config", "--help"}, want: []string{"Usage: yamdl config [options]"}},
 	}
 
 	for _, tt := range tests {
@@ -23,11 +23,13 @@ func TestRunDispatchesHelpToTheSelectedCommand(t *testing.T) {
 			if got := Run(tt.args, &stdout, &stderr); got != 0 {
 				t.Fatalf("Run(%q) exit code = %d, want 0; stderr = %q", tt.args, got, stderr.String())
 			}
-			if !strings.Contains(stderr.String(), "YAMDL_CONCURRENCY") {
-				t.Errorf("missing concurrency in help: %q", stderr.String())
+			if stdout.Len() != 0 {
+				t.Errorf("stdout = %q, want empty", stdout.String())
 			}
-			if !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("stderr = %q, want %q", stderr.String(), tt.want)
+			for _, want := range append(tt.want, "YAMDL_CONCURRENCY") {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr = %q, want %q", stderr.String(), want)
+				}
 			}
 		})
 	}

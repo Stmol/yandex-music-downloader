@@ -1,23 +1,31 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"ya-music/utils"
 	"ya-music/ya"
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
+const tokenCheckError = "Network or service error"
+
 type TokenModel struct {
+	theme           *theme
+	width           int
 	client          *ya.Client      // Yandex client for token validation
 	inputField      textinput.Model // Text input field for token entry
 	loadingSpinner  spinner.Model   // Spinner for loading indication
-	errorMessage    string          // Error message for invalid token
+	errorMessage    string          // Safe validation or save feedback
 	currentToken    string          // Currently entered or read token
 	isCheckingToken bool            // Flag indicating token validation in progress
 	confirmSave     bool            // Flag to confirm token saving
+	finishing       bool            // Waiting for TokenOkMsg or a save failure
 	tokenFromFile   bool            // Flag indicating token was read from file
 	displayInput    bool            // Flag to display the input field
 }
@@ -25,6 +33,7 @@ type TokenModel struct {
 type (
 	TokenCorrectMsg      string
 	TokenIncorrectMsg    string
+	tokenCheckFailedMsg  struct{}
 	TokenOkMsg           struct{}
 	TokenReadFromFileMsg struct {
 		Token string
@@ -35,25 +44,36 @@ type (
 func NewTokenModel(client *ya.Client) TokenModel {
 	input := textinput.New()
 	input.EchoMode = textinput.EchoPassword
-	input.Placeholder = "Enter your token..."
-	input.SetWidth(minInputWidth)
-	input.Focus()
+	input.Placeholder = "Paste OAuth token"
 
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
-	sp.Style = spinnerStyle
 
-	return TokenModel{
+	m := TokenModel{
 		client:          client,
 		inputField:      input,
 		loadingSpinner:  sp,
 		displayInput:    false,
 		isCheckingToken: true,
 	}
+	m.setTheme(darkTheme)
+	m.Resize(80, 24)
+	return m
+}
+
+func (m *TokenModel) setTheme(t *theme) {
+	m.theme = t
+	m.inputField.SetStyles(t.input)
+	m.loadingSpinner.Style = t.accent
+}
+
+func (m TokenModel) inputFrame() lipgloss.Style {
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(m.theme.accent.GetForeground())
 }
 
 func (m *TokenModel) Resize(width, height int) {
-	m.inputField.SetWidth(responsiveWidth(width, inputHorizontalChrome, minInputWidth))
+	m.width = width - marginLeftStyle.GetHorizontalMargins()
+	resizeInput(&m.inputField, m.width-m.inputFrame().GetHorizontalFrameSize())
 }
 
 func (m TokenModel) Init() tea.Cmd {
@@ -65,19 +85,38 @@ func (m TokenModel) Init() tea.Cmd {
 
 func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 	var cmd, fieldCmd tea.Cmd
-	m.inputField, fieldCmd = m.inputField.Update(msg)
+	if m.inputField.Focused() {
+		before := m.inputField.Value()
+		m.inputField, fieldCmd = m.inputField.Update(msg)
+		if before != m.inputField.Value() {
+			m.errorMessage = ""
+			m.tokenFromFile = false
+		}
+	}
 
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		cmd = m.handleKey(msg)
+	case tokenCheckFailedMsg:
+		m.isCheckingToken = false
+		m.errorMessage = tokenCheckError
+		if m.tokenFromFile {
+			m.inputField.SetValue(m.currentToken)
+		}
+		m.displayInput = true
+		cmd = m.inputField.Focus()
 	case TokenIncorrectMsg:
 		m.isCheckingToken = false
-		m.errorMessage = string(msg)
 		if m.confirmSave {
+			m.finishing = false
+			m.errorMessage = "Failed to save token"
 			break
 		}
+		m.errorMessage = "Invalid token"
 		if m.tokenFromFile {
 			m.errorMessage = "Token from file is invalid"
+			m.inputField.Reset()
+			m.tokenFromFile = false
 		}
 		m.displayInput = true
 		cmd = m.inputField.Focus()
@@ -86,6 +125,7 @@ func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 		m.isCheckingToken = false
 		m.currentToken = string(msg)
 		if m.tokenFromFile || m.currentToken == "" {
+			m.finishing = true
 			cmd = func() tea.Msg { return TokenOkMsg{} }
 		} else {
 			m.confirmSave = true
@@ -102,11 +142,16 @@ func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 }
 
 func (m *TokenModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+	if m.finishing {
+		return nil
+	}
 	if m.confirmSave {
 		switch msg.String() {
 		case "y", "Y":
+			m.finishing = true
 			return m.saveTokenToFile(m.currentToken)
 		case "n", "N":
+			m.finishing = true
 			m.confirmSave = false
 			return func() tea.Msg { return TokenOkMsg{} }
 		}
@@ -117,7 +162,6 @@ func (m *TokenModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 
 	m.isCheckingToken = true
-	m.tokenFromFile = false
 	m.inputField.Blur()
 	token := m.inputField.Value()
 	if token == "" {
@@ -127,7 +171,7 @@ func (m *TokenModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *TokenModel) handleTokenFile(msg TokenReadFromFileMsg) tea.Cmd {
-	if msg.Err != nil {
+	if msg.Err != nil || msg.Token == "" {
 		m.isCheckingToken = false
 		m.displayInput = true
 		return m.inputField.Focus()
@@ -139,11 +183,14 @@ func (m *TokenModel) handleTokenFile(msg TokenReadFromFileMsg) tea.Cmd {
 }
 
 func (m TokenModel) render() string {
-	header := renderScreenHeader("AUTH", "Connect to Yandex Music")
+	header := m.theme.renderScreenHeader("Connect to Yandex Music")
 
 	switch {
 	case m.isCheckingToken:
-		return header + "\n\n" + fmt.Sprintf("%s Checking token...", m.loadingSpinner.View())
+		if m.displayInput && m.inputField.Value() != "" {
+			header += "\n\n" + m.inputFrame().Render(m.inputField.View())
+		}
+		return header + "\n\n" + m.loadingSpinner.View() + " Checking token..."
 	case m.confirmSave:
 		return header + "\n\n" + m.renderSaveConfirmation()
 	case m.displayInput:
@@ -157,11 +204,15 @@ func (m TokenModel) checkToken(token string) tea.Cmd {
 	return func() tea.Msg {
 		m.client.SetToken(token)
 		acc, err := m.client.AccountStatus()
-		if err != nil || acc.Uid == 0 {
-			m.client.SetToken("")
+		if err == nil && acc.Uid != 0 {
+			return TokenCorrectMsg(token)
+		}
+		m.client.SetToken("")
+		status, ok := errors.AsType[*utils.HTTPStatusError](err)
+		if err == nil || (ok && (status.StatusCode == http.StatusUnauthorized || status.StatusCode == http.StatusForbidden)) {
 			return TokenIncorrectMsg("Invalid token")
 		}
-		return TokenCorrectMsg(token)
+		return tokenCheckFailedMsg{}
 	}
 }
 
@@ -185,27 +236,35 @@ func (m TokenModel) readTokenFromFile() tea.Cmd {
 }
 
 func (m TokenModel) renderSaveConfirmation() string {
-	fileName := boldStyle.Render(utils.TokenFileName)
-	yesOption := boldRedStyle.Render("Y")
-	noOption := boldRedStyle.Render("N")
+	fileName := m.theme.primary.Bold(true).Render(utils.TokenFileName)
+	yesOption := m.theme.accent.Bold(true).Render("Y")
+	noOption := m.theme.accent.Bold(true).Render("N")
 
 	status := "Valid token."
 	if m.errorMessage != "" {
-		status = redForeground.Render(m.errorMessage)
+		status = m.theme.failure.Render(m.errorMessage)
 	}
-	return fmt.Sprintf("%s\n\nSave token to %s for future use? (%s)es/(%s)o",
-		status, fileName, yesOption, noOption)
+	if m.width < len("Y  Save in plain text to "+utils.TokenFileName) {
+		return fmt.Sprintf("%s\n\n%s  Plain text in %s\n%s  This session only", status, yesOption, fileName, noOption)
+	}
+	return fmt.Sprintf("%s\n\n%s  Save in plain text to %s\n%s  Use for this session only",
+		status, yesOption, fileName, noOption)
 }
 
 func (m TokenModel) renderInputField() string {
-	s := sectionLabelStyle.Render("YANDEX MUSIC OAUTH TOKEN") + "\n\n"
-	s += m.inputField.View()
+	s := m.inputFrame().Render(m.inputField.View())
 
 	if m.errorMessage != "" {
-		s += "\n\n" + redForeground.Render(m.errorMessage)
+		s += "\n" + m.theme.failure.Render(m.errorMessage)
 	}
 
-	s += "\n\n" + dimGrayForeground.Render("You can leave it empty, but some features may not work")
-
-	return s
+	hint := "A blank token may limit downloads."
+	if m.width < len(hint) {
+		hint = "Blank may limit downloads."
+	}
+	s += "\n" + m.theme.muted.Render(hint)
+	if m.errorMessage == tokenCheckError {
+		return s + "\n\n" + m.theme.key.Render("Enter  Retry")
+	}
+	return s + "\n\n" + m.theme.key.Render("Enter  Continue")
 }
