@@ -13,7 +13,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 	"ya-music/utils"
 	"ya-music/ya/lossless"
 	"ya-music/ya/model"
@@ -66,7 +69,7 @@ func newFLACMP4TestClient(t *testing.T, httpClient *utils.HttpClient, data []byt
 	t.Helper()
 
 	client := NewClient(httpClient)
-	client.userUID = 77
+	client.userUID.Store(77)
 	client.losslessDownloader = &fakeLosslessDownloader{
 		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac-mp4", Bitrate: 0},
 		data: data,
@@ -112,7 +115,7 @@ func TestDownloadTrackReturnsAlreadyExistsSentinelForFLACFormat(t *testing.T) {
 	require.NoError(t, os.WriteFile(filename, []byte("existing"), 0644))
 
 	client := NewClient(nil)
-	client.userUID = 1
+	client.userUID.Store(1)
 	fakeLossless := &fakeLosslessDownloader{
 		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac", Bitrate: 1411},
 	}
@@ -144,7 +147,7 @@ func TestDownloadTrackWithOptionsUsesMP3ByDefault(t *testing.T) {
 func TestDownloadTrackWithOptionsFallsBackToMP3WhenFLACFails(t *testing.T) {
 	client := NewClient(nil)
 	client.losslessDownloader = &fakeLosslessDownloader{infoErr: errors.New("no flac")}
-	client.userUID = 1
+	client.userUID.Store(1)
 	client.mp3Downloader = func(_ model.Track, _ string, options DownloadOptions) (string, error) {
 		assert.Equal(t, AudioFormatFLAC, options.FormatOrDefault())
 		return "fallback.mp3", nil
@@ -174,7 +177,7 @@ func TestDownloadTrackWithOptionsWritesFLACWhenLosslessSucceeds(t *testing.T) {
 		}},
 	}
 	client := NewClient(nil)
-	client.userUID = 99
+	client.userUID.Store(99)
 	client.losslessDownloader = &fakeLosslessDownloader{
 		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac", Bitrate: 1411},
 		data: minimalFLACBytes(),
@@ -419,7 +422,7 @@ func TestDownloadTrackWithOptionsRejectsInvalidLosslessPayload(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			outputDir := t.TempDir()
 			client := NewClient(nil)
-			client.userUID = 1
+			client.userUID.Store(1)
 			client.losslessDownloader = &fakeLosslessDownloader{
 				info: lossless.DownloadInfo{Quality: "lossless", Codec: tt.codec, Bitrate: 1411},
 				data: tt.data,
@@ -456,7 +459,7 @@ func TestDownloadTrackWithOptionsFallsBackToMP3WhenFLACTaggingFails(t *testing.T
 		Available: true,
 	}
 	client := NewClient(nil)
-	client.userUID = 1
+	client.userUID.Store(1)
 	client.losslessDownloader = &fakeLosslessDownloader{
 		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac", Bitrate: 1411},
 		data: []byte("fLaCinvalid"),
@@ -483,7 +486,7 @@ func TestDownloadTrackWithOptionsDoesNotDownloadLosslessWhenTargetExists(t *test
 	require.NoError(t, os.WriteFile(filename, []byte("existing"), 0644))
 
 	client := NewClient(nil)
-	client.userUID = 15
+	client.userUID.Store(15)
 	fakeLossless := &fakeLosslessDownloader{
 		info: lossless.DownloadInfo{Quality: "lossless", Codec: "flac-mp4", Bitrate: 0},
 		data: []byte("should not be downloaded"),
@@ -790,4 +793,43 @@ func newAPIClient(t *testing.T, handler http.Handler) *Client {
 	httpClient := utils.NewHttpClient()
 	httpClient.SetTransport(&hostRewriteTransport{targetHost: server.Listener.Addr().String()})
 	return NewClient(httpClient)
+}
+
+func TestConcurrentLosslessAccountLookup(t *testing.T) {
+	var started atomic.Int32
+	release := make(chan struct{})
+	client := newAPIClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/account/status":
+			if started.Add(1) == 1 {
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
+			} else {
+				close(release)
+			}
+			_, _ = w.Write([]byte(`{"result":{"account":{"uid":42}}}`))
+		case "/get-file-info":
+			assert.Equal(t, "42", r.Header.Get("x-yandex-music-multi-auth-user-id"))
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer client.Cancel()
+	client.SetToken("TOKEN")
+	var workers sync.WaitGroup
+	for range 2 {
+		workers.Go(func() {
+			_, err := client.downloadTrackLossless(model.Track{ID: "4"}, "", DownloadOptions{})
+			assert.ErrorContains(t, err, "HTTP 403")
+			assert.Equal(t, int64(42), client.WithContext(t.Context()).userUID.Load())
+		})
+	}
+	workers.Wait()
+	client.SetToken("OTHER")
+	assert.Zero(t, client.WithContext(t.Context()).userUID.Load())
 }

@@ -50,8 +50,8 @@ type collectionFailure struct {
 	resume *likesOpen
 }
 
-func (m *SourceModel) expireCollectionIfUnauthorized(err error) bool {
-	if status, ok := errors.AsType[*utils.HTTPStatusError](err); ok && status.StatusCode == http.StatusUnauthorized {
+func (m *SourceModel) expireCollectionIfUnauthorized(unauthorized bool) bool {
+	if unauthorized {
 		m.cancelOpen()
 		m.collection.cancelReads()
 		m.collection = collectionModel{expired: true}
@@ -130,9 +130,10 @@ type collectionRead struct {
 }
 
 type likesMsg struct {
-	read   *collectionRead
-	tracks []model.LikedTrack
-	err    error
+	unauthorized bool
+	read         *collectionRead
+	tracks       []model.LikedTrack
+	err          error
 }
 
 func (m *SourceModel) resumeCollection() tea.Cmd {
@@ -157,12 +158,13 @@ func (m *SourceModel) loadLikes() tea.Cmd {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	read := &collectionRead{uid: c.uid, cancel: cancel}
-	c.likesRead, c.likesFailure = read, collectionFailure{}
 	client := m.client
+	c.likesRead, c.likesFailure = read, collectionFailure{}
 	return func() tea.Msg {
 		defer cancel()
-		tracks, err := client.WithContext(ctx).LikedTracks(read.uid)
-		return likesMsg{read, tracks, err}
+		scoped := client.WithContext(ctx)
+		tracks, err := scoped.LikedTracks(read.uid)
+		return likesMsg{read: read, tracks: tracks, err: err, unauthorized: scoped.APIUnauthorized()}
 	}
 }
 
@@ -180,9 +182,10 @@ func (c *collectionModel) cancelReads() {
 }
 
 type playlistListMsg struct {
-	read *collectionRead
-	rows []collectionPlaylist
-	err  error
+	unauthorized bool
+	read         *collectionRead
+	rows         []collectionPlaylist
+	err          error
 }
 
 func (c collectionModel) canReloadPlaylists() bool {
@@ -196,13 +199,14 @@ func (m *SourceModel) loadPlaylists() tea.Cmd {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	read := &collectionRead{uid: c.uid, cancel: cancel}
-	c.listRead, c.listFailure = read, collectionFailure{}
 	client := m.client
+	c.listRead, c.listFailure = read, collectionFailure{}
 	return func() tea.Msg {
 		defer cancel()
-		list, err := client.WithContext(ctx).UserPlaylists(read.uid)
+		scoped := client.WithContext(ctx)
+		list, err := scoped.UserPlaylists(read.uid)
 		if err != nil {
-			return playlistListMsg{read: read, err: err}
+			return playlistListMsg{read: read, err: err, unauthorized: scoped.APIUnauthorized()}
 		}
 		return playlistListMsg{read: read, rows: playlistRows(read.uid, list)}
 	}

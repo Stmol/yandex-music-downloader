@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"ya-music/utils"
 	"ya-music/ya/lossless"
 	"ya-music/ya/model"
@@ -54,7 +55,7 @@ type Client struct {
 	mp3Downloader      trackDownloadFunc
 	mp3Tagger          artifactTagger
 	m4aTagger          m4aTagger
-	userUID            int
+	userUID            atomic.Int64
 }
 
 func NewClient(httpClient *utils.HttpClient) *Client {
@@ -72,11 +73,16 @@ func NewClient(httpClient *utils.HttpClient) *Client {
 // WithContext scopes requests to ctx without canceling other operations.
 func (c *Client) WithContext(ctx context.Context) *Client {
 	scoped := NewClient(c.httpClient.WithContext(ctx))
-	scoped.userUID = c.userUID
+	scoped.userUID.Store(c.userUID.Load())
 	return scoped
 }
 
+func (c *Client) APIUnauthorized() bool {
+	return c != nil && c.httpClient != nil && c.httpClient.APIUnauthorized()
+}
+
 func (c *Client) SetToken(token string) {
+	c.userUID.Store(0)
 	c.httpClient.SetToken(token)
 }
 
@@ -128,7 +134,7 @@ func (c *Client) AccountStatus() (*model.Account, error) {
 	}
 
 	if uid := data.Result.Account.Uid; uid != 0 {
-		c.userUID = uid
+		c.userUID.Store(int64(uid))
 	}
 
 	return &data.Result.Account, nil
@@ -441,14 +447,14 @@ func (c *Client) downloadTrackLossless(track model.Track, outputDir string, opti
 		"format", AudioFormatFLAC,
 	)
 
-	if c.userUID == 0 {
+	if c.userUID.Load() == 0 {
 		if _, err := c.AccountStatus(); err != nil {
 			c.logTrackFailure(trackCtx, "account_status", err)
 			return "", fmt.Errorf("failed to verify account status: %w", err)
 		}
 	}
 
-	info, err := c.losslessDownloader.GetDownloadInfo(c.requestContext(trackCtx, "lossless_info", "fetch_lossless_download_info"), track.ID.String(), c.userUID)
+	info, err := c.losslessDownloader.GetDownloadInfo(c.requestContext(trackCtx, "lossless_info", "fetch_lossless_download_info"), track.ID.String(), int(c.userUID.Load()))
 	if err != nil {
 		c.logTrackFailure(trackCtx, "lossless_info", err)
 		return "", fmt.Errorf("failed to get lossless download info: %w", err)

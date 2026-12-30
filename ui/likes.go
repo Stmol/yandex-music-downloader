@@ -46,6 +46,6 @@ func (m *SourceModel) nextLikesBatch() tea.Cmd {
 	load := read.likes.client.Tracks
 	return func() tea.Msg {
 		tracks, err := source.ResolveLikedBatch(batch, load)
-		return sourceOpenMsg{read: read, result: source.Result{Tracks: tracks}, err: err, likesEnd: end}
+		return sourceOpenMsg{read: read, result: source.Result{Tracks: tracks}, err: err, likesEnd: end, unauthorized: read.likes.client.APIUnauthorized()}
 	}
 }

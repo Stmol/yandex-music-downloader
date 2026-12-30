@@ -23,10 +23,11 @@ type sourceRead struct {
 }
 
 type sourceOpenMsg struct {
-	read     *sourceRead
-	result   source.Result
-	err      error
-	likesEnd int
+	unauthorized bool
+	read         *sourceRead
+	result       source.Result
+	err          error
+	likesEnd     int
 }
 
 type SourceModel struct {
@@ -105,7 +106,7 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 					cmd := m.openLikes()
 					return m, cmd
 				}
-			} else if !m.expireCollectionIfUnauthorized(result.err) {
+			} else if !m.expireCollectionIfUnauthorized(result.unauthorized) {
 				c.likesFailure = collectionError(result.err, "Liked tracks unavailable")
 			}
 		}
@@ -117,7 +118,7 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 			c.cancelList()
 			if result.err == nil {
 				c.playlists = result.rows
-			} else if !m.expireCollectionIfUnauthorized(result.err) {
+			} else if !m.expireCollectionIfUnauthorized(result.unauthorized) {
 				c.listFailure = collectionError(result.err, "Playlist unavailable")
 			}
 		}
@@ -206,8 +207,9 @@ func (m *SourceModel) openRef(ref *source.Ref) tea.Cmd {
 	client := m.client
 	return tea.Batch(func() tea.Msg {
 		defer cancel()
-		result, err := source.ResolveRefContext(ctx, client.WithContext(ctx), ref)
-		return sourceOpenMsg{read: read, result: result, err: err}
+		scoped := client.WithContext(ctx)
+		result, err := source.ResolveRefContext(ctx, scoped, ref)
+		return sourceOpenMsg{read: read, result: result, err: err, unauthorized: scoped.APIUnauthorized()}
 	}, m.spinner.Tick)
 }
 

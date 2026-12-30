@@ -211,6 +211,7 @@ func TestCollectionEscCancelsOneReadBeforeClearingFilter(t *testing.T) {
 func TestQueueRestartsOnlyCanceledLikes(t *testing.T) {
 	client := utils.NewHttpClient()
 	defer client.Cancel()
+	client.SetToken("TOKEN")
 	calls := 0
 	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.RequestURI() {

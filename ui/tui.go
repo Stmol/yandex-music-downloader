@@ -177,7 +177,7 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 			msg.result.Tracks = likes.tracks
 		}
 		m.sourceModel.cancelOpen()
-		if m.sourceModel.expireCollectionIfUnauthorized(msg.err) && msg.read.collection {
+		if m.sourceModel.expireCollectionIfUnauthorized(msg.unauthorized) && msg.read.collection {
 			return m, nil
 		}
 		if msg.read.collection {
@@ -214,9 +214,14 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, newCmd)
 
 	case UiStateDownloading:
-		if event, ok := msg.(DownloadProgressUpdateMsg); ok && event.progress.errMsg != "" {
-			event.progress.errMsg = redactToken(event.progress.errMsg, m.tokenModel.currentToken)
-			msg = event
+		if event, ok := msg.(DownloadProgressUpdateMsg); ok {
+			if event.completed && event.events == m.downloadModel.sessionEvents {
+				m.sourceModel.expireCollectionIfUnauthorized(m.sourceModel.client.APIUnauthorized())
+			}
+			if event.progress.errMsg != "" {
+				event.progress.errMsg = redactToken(event.progress.errMsg, m.tokenModel.currentToken)
+				msg = event
+			}
 		}
 		newDownloadModel, newCmd := m.downloadModel.Update(msg)
 		m.downloadModel = newDownloadModel
