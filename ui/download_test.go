@@ -291,11 +291,16 @@ func TestEnterWhileFilteringOnlyAppliesTheFilter(t *testing.T) {
 
 func TestDisabledPrimaryShortcutsKeepFocusOnTrackList(t *testing.T) {
 	m := NewDownloadModel(nil)
+	addReadyTracks(&m, 20)
+	m.Resize(64, 12)
 	m.isDownloading = true
+	m, _ = m.Update(keyCode(tea.KeyPgDown))
+	assert.Equal(t, 1, m.trackList.Paginator.Page)
 
 	for _, shortcut := range []string{"D", "b"} {
 		updated, _ := m.Update(keyText(shortcut))
 		assert.Equal(t, viewList, updated.focusedView)
+		assert.Equal(t, 1, updated.trackList.Paginator.Page, shortcut)
 	}
 
 	updated, _ := m.Update(keyCode(tea.KeyEnter))

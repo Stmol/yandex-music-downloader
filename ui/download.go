@@ -583,6 +583,15 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		m.helpPage.GotoTop()
 		return *m, nil
 	}
+	if isKey && key.Matches(keyMsg, downloadKeys.Back) {
+		// Reserve b even when Back is disabled. Bubbles also uses it for PrevPage.
+		if m.isDownloading {
+			return *m, nil
+		}
+		m.focusedView = viewBackButton
+		m.resizeToWindow()
+		return m.activateFocusedControl()
+	}
 	if isKey && key.Matches(keyMsg, downloadKeys.Refresh) && !m.isDownloading {
 		cmd = m.refreshFiles()
 		return *m, cmd
@@ -618,10 +627,6 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			m.toggleVisibleMarks()
 			m.resizeToWindow()
 			return *m, nil
-		case key.Matches(keyMsg, downloadKeys.Back):
-			m.focusedView = viewBackButton
-			m.resizeToWindow()
-			return m.activateFocusedControl()
 		}
 	}
 
@@ -650,10 +655,6 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 
 		case key.Matches(msg, downloadKeys.Quit):
 			*m, cmd = m.quitOrCancel("quit_shortcut")
-
-		case key.Matches(msg, downloadKeys.Back) && m.focusedView != viewList && !m.isDownloading:
-			m.focusedView = viewBackButton
-			*m, cmd = m.activateFocusedControl()
 
 		case key.Matches(msg, downloadKeys.Activate):
 			*m, cmd = m.activateFocusedControl()
@@ -1739,13 +1740,14 @@ func downloadFormatFromFilename(filename string) string {
 }
 
 func (m *DownloadModel) requestShutdown(reason string, quitAfterCancel bool) {
+	// Ctrl+C or a signal can arrive while a user-initiated cancel is draining.
+	m.quitAfterCancel = m.quitAfterCancel || quitAfterCancel
 	if m.shutdownRequested {
 		return
 	}
 
 	m.shutdownRequested = true
 	m.downloadTicks = nil
-	m.quitAfterCancel = quitAfterCancel
 	downloadLogger(m.client).Info("application quit requested",
 		"reason", reason,
 		"is_downloading", m.isDownloading,
