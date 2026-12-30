@@ -141,7 +141,7 @@ func TestProgressReusesTrackMatches(t *testing.T) {
 	row.status, row.format = TrackStatusDownloaded, "FLAC"
 	m, _ = m.Update(DownloadProgressUpdateMsg{progress: row, completed: true})
 	require.Len(t, m.trackList.VisibleItems(), 2)
-	assert.Equal(t, "✓ FLAC", m.trackList.VisibleItems()[0].(TrackListItem).statusLabel())
+	assert.Equal(t, "✓ FLAC", m.trackList.VisibleItems()[0].(TrackListItem).statusLabel(0))
 	selected := m.trackList.SelectedItem().(TrackListItem)
 	assert.Equal(t, m.tracksProgress[2].uid, selected.uid)
 	assert.Equal(t, TrackStatusDuplicate, selected.status)
@@ -176,7 +176,7 @@ func TestLateFilterMatchesKeepCurrentQueueStatus(t *testing.T) {
 	view := ansi.Strip(m.renderTrackList())
 	assert.Contains(t, view, ">   01. Beta")
 	assert.NotContains(t, view, ">   02. Blue")
-	assert.Contains(t, view, "● Downloading...")
+	assert.Contains(t, view, "◐ Downloading")
 	assert.NotContains(t, view, "Queued")
 }
 
@@ -449,8 +449,17 @@ func TestSessionCountsAcrossFilterAndOrder(t *testing.T) {
 	}
 	m, cmd := m.Update(keyText("D"))
 	// Receive the session and both starts before releasing any worker.
+	nextEvent := func() {
+		for {
+			msg := cmd()
+			m, cmd = m.Update(msg)
+			if _, tick := msg.(downloadTickMsg); !tick {
+				return
+			}
+		}
+	}
 	for range 3 {
-		m, cmd = m.Update(cmd())
+		nextEvent()
 	}
 	view := ansi.Strip(m.renderTrackList())
 	assert.Equal(t, 8, strings.Count(view, "Queued"))
@@ -458,8 +467,8 @@ func TestSessionCountsAcrossFilterAndOrder(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(view, "Downloading"))
 	for _, result := range []error{nil, ya.ErrTrackAlreadyExists, errors.New("failed"), nil} {
 		results <- result
-		m, cmd = m.Update(cmd()) // completion
-		m, cmd = m.Update(cmd()) // next start
+		nextEvent() // completion
+		nextEvent() // next start
 	}
 	assert.Equal(t, 4, strings.Count(ansi.Strip(m.renderTrackList()), "Queued"))
 	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "3 files")

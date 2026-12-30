@@ -32,7 +32,7 @@ func (t TrackStatus) String() string {
 	case TrackStatusDuplicate:
 		return "Duplicate"
 	case TrackStatusDownloading:
-		return "● Downloading..."
+		return "Downloading"
 	case TrackStatusDownloaded:
 		return "✓"
 	case TrackStatusError:
@@ -124,7 +124,10 @@ func (t TrackListItem) matchedArtist(matches []int) (string, []int) {
 	return "", nil
 }
 
-type trackDelegate struct{ *theme }
+type trackDelegate struct {
+	*theme
+	frame int
+}
 
 func (t trackDelegate) Height() int                         { return 1 }
 func (t trackDelegate) Spacing() int                        { return 0 }
@@ -151,7 +154,7 @@ func (t trackDelegate) Render(w io.Writer, m list.Model, index int, listItem lis
 	title := trackText(item.track.FullTitle())
 	desc := trackText(item.track.ArtistsString())
 
-	statusPlain := lipgloss.NewStyle().Width(trackStatusColumnWidth).Render(ansi.Truncate(item.statusLabel(), trackStatusColumnWidth, "…"))
+	statusPlain := lipgloss.NewStyle().Width(trackStatusColumnWidth).Render(ansi.Truncate(item.statusLabel(t.frame), trackStatusColumnWidth, "…"))
 	statusStr := statusPlain
 
 	switch item.status {
@@ -211,7 +214,7 @@ func (t trackDelegate) Render(w io.Writer, m list.Model, index int, listItem lis
 		trackColumn(desc, textWidth-titleWidth, artistMatches, descStyleToUse), statusStr)
 }
 
-const trackStatusColumnWidth = 16
+const trackStatusColumnWidth = 14
 
 func trackColumn(text string, width int, matches []int, style lipgloss.Style) string {
 	if width <= 1 {
@@ -293,7 +296,12 @@ func trackMatchWindow(text string, width int, matches []int) (string, []int, str
 	return prefix + text, indices, tail
 }
 
-func (t TrackListItem) statusLabel() string {
+var downloadFrames = [...]string{"◐", "◓", "◑", "◒"}
+
+func (t TrackListItem) statusLabel(frame int) string {
+	if t.status == TrackStatusDownloading {
+		return downloadFrames[frame] + " " + t.status.String()
+	}
 	if t.status != TrackStatusDownloaded {
 		return t.status.String()
 	}

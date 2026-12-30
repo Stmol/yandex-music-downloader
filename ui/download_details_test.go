@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"unicode/utf8"
 	"ya-music/source"
 	"ya-music/ya/model"
@@ -375,4 +376,58 @@ func TestDetailsKeepQueueActions(t *testing.T) {
 	require.Contains(t, ansi.Strip(m.render()), "Status: Queued")
 	m, _ = m.Update(keyText("q"))
 	require.True(t, m.shutdownRequested)
+}
+
+func TestDownloadSpinnerFollowsSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewDownloadModel(nil)
+		m.downloadDir = t.TempDir()
+		m.Resize(120, 34)
+		client := gatedClient{started: make(chan string, 2), release: make(chan struct{})}
+		m.client = client
+		m.AddTracks([]model.Track{
+			{ID: "1", Title: "Alpha", Available: true},
+			{ID: "2", Title: "Beta", Available: true},
+		})
+		m, cmd := m.Update(keyText("D"))
+		m, _ = m.Update(keyText("i"))
+		for range 3 { // Session and two active tracks.
+			m, cmd = m.Update(cmd())
+		}
+		for _, frame := range []string{"◐", "◓", "◑", "◒", "◐"} {
+			view := ansi.Strip(m.render())
+			label := frame + " Downloading"
+			require.Equal(t, 3, strings.Count(view, label), view)
+			require.Contains(t, view, "Status: "+label)
+			require.NotContains(t, view, "Downloading...")
+			tick := cmd()
+			require.IsType(t, downloadTickMsg{}, tick)
+			m, cmd = m.Update(tick)
+		}
+
+		// A tick in flight during cancellation must still drain the event stream.
+		late := cmd()
+		m, _ = m.Update(keyText("q"))
+		close(client.release)
+		m, cmd = m.Update(late)
+		require.NotNil(t, cmd)
+		for cmd != nil {
+			m, cmd = m.Update(cmd())
+		}
+		require.False(t, m.isDownloading)
+		require.NotContains(t, ansi.Strip(m.render()), "Downloading")
+		m, cmd = m.Update(late)
+		require.Nil(t, cmd)
+
+		m.client = selectionClient{}
+		m, cmd = m.Update(keyText("D"))
+		m, cmd = m.Update(cmd())
+		m, stale := m.Update(late)
+		require.Nil(t, stale)
+		require.Zero(t, m.downloadFrame)
+		for cmd != nil {
+			m, cmd = m.Update(cmd())
+		}
+		require.Equal(t, 2, m.sessionSavedCount)
+	})
 }

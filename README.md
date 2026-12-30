@@ -131,7 +131,7 @@ Status | Meaning
 --- | ---
 `Ready` | Selectable
 `Queued` | Waiting for a slot
-`● Downloading...` | In progress
+`◐ Downloading` | In progress (rotates through ◐ ◓ ◑ ◒)
 `✓ MP3`, `✓ FLAC`, `✓ M4A` | Saved in this format
 `Already Exists` | Target file present
 `Duplicate`, `Not Available` | Repeated or unavailable track skipped
