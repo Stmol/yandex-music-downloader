@@ -65,7 +65,7 @@ func (m DownloadModel) detailLines(width int) []string {
 		}
 		field("Title", track.FullTitle())
 		field("Artist", track.ArtistsString())
-		appendField("Status:", item.statusLabel(m.downloadFrame))
+		appendField("Status:", item.detailsStatusLabel(m.downloadFrame))
 		year := track.MetaData.Year
 		if len(track.Albums) > 0 {
 			album := track.Albums[0]

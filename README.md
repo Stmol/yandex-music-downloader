@@ -131,10 +131,11 @@ Status | Meaning
 --- | ---
 `Ready` | Selectable
 `Queued` | Waiting for a slot
-`◐ Downloading` | In progress (rotates through ◐ ◓ ◑ ◒)
+`◐ Active` | In progress. Details (`i`) show `◐ Downloading`. Both indicators rotate together through ◐ ◓ ◑ ◒.
 `✓ MP3`, `✓ FLAC`, `✓ M4A` | Saved in this format
-`Already Exists` | Target file present
-`Duplicate`, `Not Available` | Repeated or unavailable track skipped
+`On disk` | Target file present. Details show `Already exists`.
+`Duplicate` | Repeated track
+`Skipped` | Unavailable track. Details show `Not available`.
 `Error` | Select the row and press `i` to read the error
 
 In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
@@ -152,7 +153,7 @@ For artists, a red warning above the list identifies albums that failed to load.
 Wait for the queue to stop.
 
 - **Failed tracks** — press `r` when you see `retry failed (N)` to retry all failed tracks, including those hidden by the filter. Retries use the current format and directory, preserving other marks and results.
-- **Moved or deleted files** — press `Shift+R` or select `R Refresh` in Actions to check completed and `Already Exists` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `D` to download again.
+- **Moved or deleted files** — press `Shift+R` or select `R Refresh` in Actions to check completed and `On disk` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `D` to download again.
 - **Cancelled downloads** — select unfinished tracks again once they return to `Ready`.
 
 <details>
@@ -405,7 +406,7 @@ Symptom | What to check
 UI rejects `TERM=xterm` | Run `export TERM=xterm-256color` in a compatible terminal and restart YAMDL.
 `--token is required` | Only the UI reads `token.txt`. Pass `--token "$TOKEN"` to `download`.
 The button says `Download all` | Filtering alone does not limit downloads. Apply the filter with `Enter` and press `a` to mark all matching `Ready` tracks.
-Deleted file shows `Already Exists` | Once idle, press `Shift+R`, mark the track and press `D`.
+Deleted file shows `On disk` | Once idle, press `Shift+R`, mark the track and press `D`.
 Exit 0 with missing files | Check `failed`, `albums_not_loaded` and `skipped` reasons in [JSON Lines](#json-lines).
 
 ## Development
