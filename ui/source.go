@@ -19,12 +19,14 @@ import (
 type sourceRead struct {
 	cancel     context.CancelFunc
 	collection bool
+	likes      *likesOpen
 }
 
 type sourceOpenMsg struct {
-	read   *sourceRead
-	result source.Result
-	err    error
+	read     *sourceRead
+	result   source.Result
+	err      error
+	likesEnd int
 }
 
 type SourceModel struct {
@@ -55,9 +57,7 @@ func NewSourceModel(client *ya.Client) SourceModel {
 		urlInput: urlInput,
 		spinner:  s,
 	}
-	m.collection.filter = textinput.New()
-	m.collection.filter.Prompt = "/ "
-	m.collection.filter.Placeholder = "Filter playlists"
+	m.collection = newCollection(0)
 	m.Resize(80, 24)
 	m.setTheme(darkTheme)
 	return m
@@ -94,6 +94,23 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 		m.cancelOpen()
 		return m.switchTab()
 	}
+	if result, ok := msg.(likesMsg); ok {
+		c := &m.collection
+		if m.collectionOpen && result.read != nil && result.read == c.likesRead && result.read.uid == c.uid {
+			pending := c.pendingLikes
+			c.cancelLikes()
+			if result.err == nil {
+				c.likes = result.tracks
+				if pending {
+					cmd := m.openLikes()
+					return m, cmd
+				}
+			} else if !m.expireCollectionIfUnauthorized(result.err) {
+				c.likesFailure = collectionError(result.err, "Liked tracks unavailable")
+			}
+		}
+		return m, nil
+	}
 	if result, ok := msg.(playlistListMsg); ok {
 		c := &m.collection
 		if m.collectionOpen && result.read != nil && result.read == c.listRead && result.read.uid == c.uid {
@@ -101,7 +118,7 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 			if result.err == nil {
 				c.playlists = result.rows
 			} else if !m.expireCollectionIfUnauthorized(result.err) {
-				c.listFailure = collectionError(result.err)
+				c.listFailure = collectionError(result.err, "Playlist unavailable")
 			}
 		}
 		return m, nil
@@ -293,18 +310,11 @@ func (m SourceModel) switchTab() (SourceModel, tea.Cmd) {
 	m.collectionOpen = !m.collectionOpen
 	if m.collectionOpen {
 		m.urlInput.Blur()
-		if m.collection.filter.Focused() {
-			cmd := m.collection.filter.Focus()
-			return m, cmd
-		}
-		if m.collection.listFailure.label != "" {
-			return m, nil
-		}
-		cmd := m.loadPlaylists()
+		cmd := m.resumeCollection()
 		return m, cmd
 	}
 	m.collection.help = false
-	m.collection.cancelList()
+	m.collection.cancelReads()
 	cmd := m.urlInput.Focus()
 	return m, cmd
 }

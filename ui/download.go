@@ -208,6 +208,7 @@ type DownloadModel struct {
 	errorMsg string
 	// Warning about albums of an artist discography that could not be loaded.
 	skippedAlbumsMsg string
+	skippedLikes     int
 
 	// UI components.
 	theme          *theme
@@ -373,6 +374,7 @@ func (m *DownloadModel) Reset() {
 	m.errorsHiddenHint = false
 	m.errorMsg = ""
 	m.skippedAlbumsMsg = ""
+	m.skippedLikes = 0
 	m.hideDuplicates = false
 	m.trackList.ResetFilter()
 	m.trackList.ResetSelected()
@@ -890,6 +892,10 @@ func (m DownloadModel) queueWidth() int {
 func (m DownloadModel) headerBlock() string {
 	width := m.queueWidth()
 	header := m.renderQueueHeader()
+	if m.skippedLikes > 0 {
+		warning := fmt.Sprintf("%d skipped: missing metadata", m.skippedLikes)
+		header += "\n" + m.theme.failure.Render(ansi.Truncate(warning, width, "…"))
+	}
 	if m.skippedAlbumsMsg != "" {
 		lines := maxSkippedAlbumsLines
 		if m.windowHeight > 0 && m.windowHeight < 18 {

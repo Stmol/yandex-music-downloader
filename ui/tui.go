@@ -142,7 +142,8 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 		m.downloadModel.Reset()
 		m.resizeToWindow()
 		if m.sourceModel.collectionOpen {
-			return m, nil
+			cmd := m.sourceModel.resumeCollection()
+			return m, cmd
 		}
 		cmd := m.sourceModel.Reset()
 		return m, cmd
@@ -153,12 +154,27 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 		}
 		m.initState = UiStateSelectSource
 		m.resizeToWindow()
-		m.sourceModel.collection.uid = m.tokenModel.uid
+		m.sourceModel.cancelOpen()
+		m.sourceModel.collection.cancelReads()
+		m.sourceModel.collection = newCollection(m.tokenModel.uid)
+		m.sourceModel.collection.filter.SetStyles(m.sourceModel.theme.input)
 		cmds = append(cmds, m.sourceModel.Init())
 
 	case sourceOpenMsg:
 		if m.initState != UiStateSelectSource || msg.read == nil || msg.read != m.sourceModel.opening || msg.read.collection != m.sourceModel.collectionOpen {
 			return m, nil
+		}
+		if likes := msg.read.likes; likes != nil && msg.err == nil {
+			if msg.likesEnd <= likes.done {
+				return m, nil
+			}
+			likes.done = msg.likesEnd
+			likes.tracks = append(likes.tracks, msg.result.Tracks...)
+			if likes.done < len(m.sourceModel.collection.likes) {
+				cmd := m.sourceModel.nextLikesBatch()
+				return m, cmd
+			}
+			msg.result.Tracks = likes.tracks
 		}
 		m.sourceModel.cancelOpen()
 		if m.sourceModel.expireCollectionIfUnauthorized(msg.err) && msg.read.collection {
@@ -175,9 +191,14 @@ func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 
+		m.sourceModel.collection.cancelReads()
 		m.initState = UiStateDownloading
 		m.downloadModel.AddTracks(msg.result.Tracks)
-		m.downloadModel.SetSkippedAlbums(msg.result.SkippedAlbums)
+		if likes := msg.read.likes; likes != nil {
+			m.downloadModel.skippedLikes = likes.done - len(likes.tracks)
+		} else {
+			m.downloadModel.SetSkippedAlbums(msg.result.SkippedAlbums)
+		}
 		m.resizeToWindow()
 
 		cmds = append(cmds, m.downloadModel.Init())
@@ -302,7 +323,8 @@ func refreshInputViewport(field *textinput.Model) {
 
 func (m Model) handleShutdown(reason string) (tea.Model, tea.Cmd) {
 	m.sourceModel.cancelOpen()
-	m.sourceModel.collection.cancelList()
+	m.sourceModel.collection.cancelReads()
+	m.sourceModel.collection = collectionModel{}
 	downloadModel, cmd := m.downloadModel.quitOrCancelAfter(reason, true)
 	m.downloadModel = downloadModel
 	return m, cmd

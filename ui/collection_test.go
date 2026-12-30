@@ -64,6 +64,7 @@ func TestOpenOwnPlaylists(t *testing.T) {
 		return cmd
 	}
 	update(TokenOkMsg{})
+	root.sourceModel.collection.likes = []model.LikedTrack{}
 	update(tea.WindowSizeMsg{Width: 40, Height: 20})
 	update(tea.PasteMsg{Content: "draft"})
 	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
@@ -132,6 +133,7 @@ func TestCollectionFilterAndPaging(t *testing.T) {
 	root.sourceModel.collectionOpen = true
 	c := &root.sourceModel.collection
 	c.uid = 42
+	c.likes = []model.LikedTrack{}
 	c.playlists = []collectionPlaylist{{title: "Other"}}
 	for i := 1; i <= 16; i++ {
 		c.playlists = append(c.playlists, collectionPlaylist{

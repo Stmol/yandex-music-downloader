@@ -8,6 +8,7 @@ import (
 
 	"ya-music/utils"
 	"ya-music/ya"
+	"ya-music/ya/model"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -47,6 +48,7 @@ func TestPlaylistListFailures(t *testing.T) {
 			}))
 			m := NewSourceModel(ya.NewClient(client))
 			m.collection.uid = 42
+			m.collection.likes = []model.LikedTrack{}
 			m.Resize(29, 10)
 			send := func(msg tea.Msg) tea.Cmd {
 				var cmd tea.Cmd
@@ -55,7 +57,7 @@ func TestPlaylistListFailures(t *testing.T) {
 			}
 			toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 			load := send(toggle)
-			// Stand in for a concurrent read of Liked Tracks.
+			// Stand in for a concurrent source opening.
 			canceled := false
 			m.opening = &sourceRead{collection: true, cancel: func() { canceled = true }}
 			require.Nil(t, send(load()))
@@ -109,6 +111,7 @@ func TestURLUnauthorizedExpiresCollection(t *testing.T) {
 		return cmd
 	}
 	send(TokenOkMsg{})
+	root.sourceModel.collection.likes = []model.LikedTrack{}
 	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	send(send(toggle)())
 	require.Contains(t, root.View().Content, "Private mix")
@@ -153,6 +156,7 @@ func TestPlaylistRetrySelection(t *testing.T) {
 		return cmd
 	}
 	send(TokenOkMsg{})
+	root.sourceModel.collection.likes = []model.LikedTrack{}
 	send(tea.WindowSizeMsg{Width: 29, Height: 12})
 	send(send(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})())
 	send(keyText("/"))

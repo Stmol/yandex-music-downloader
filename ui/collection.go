@@ -27,21 +27,33 @@ type collectionModel struct {
 	matches      []collectionPlaylist // Nil when unfiltered. Keep the original refs even for identical titles.
 	beforeFilter int
 	help         bool
-	listRead     *playlistListRead
+	likes        []model.LikedTrack
+	likesRead    *collectionRead
+	likesFailure collectionFailure
+	pendingLikes bool
+	listRead     *collectionRead
 	listFailure  collectionFailure
 	expired      bool
 	notice       collectionFailure
 }
 
+func newCollection(uid int) collectionModel {
+	filter := textinput.New()
+	filter.Prompt = "/ "
+	filter.Placeholder = "Filter playlists"
+	return collectionModel{uid: uid, filter: filter}
+}
+
 type collectionFailure struct {
-	label string
-	retry bool
+	label  string
+	retry  bool
+	resume *likesOpen
 }
 
 func (m *SourceModel) expireCollectionIfUnauthorized(err error) bool {
 	if status, ok := errors.AsType[*utils.HTTPStatusError](err); ok && status.StatusCode == http.StatusUnauthorized {
 		m.cancelOpen()
-		m.collection.cancelList()
+		m.collection.cancelReads()
 		m.collection = collectionModel{expired: true}
 		return true
 	}
@@ -49,36 +61,48 @@ func (m *SourceModel) expireCollectionIfUnauthorized(err error) bool {
 }
 
 // Use fixed labels only. Both response bodies and transport errors can contain credentials.
-func collectionError(err error) collectionFailure {
+func collectionError(err error, unavailable string) collectionFailure {
 	if status, ok := errors.AsType[*utils.HTTPStatusError](err); ok {
 		switch status.StatusCode {
 		case http.StatusForbidden:
 			return collectionFailure{label: "Access denied"}
 		case http.StatusNotFound, http.StatusGone:
-			return collectionFailure{label: "Playlist unavailable"}
+			return collectionFailure{label: unavailable}
 		case http.StatusTooManyRequests:
-			return collectionFailure{"Rate limited", true}
+			return collectionFailure{label: "Rate limited", retry: true}
 		}
 		if status.StatusCode >= 500 {
-			return collectionFailure{"Server error", true}
+			return collectionFailure{label: "Server error", retry: true}
 		}
 	}
 	if _, ok := errors.AsType[*utils.TransportError](err); ok {
-		return collectionFailure{"Network error", true}
+		return collectionFailure{label: "Network error", retry: true}
 	}
-	return collectionFailure{"Invalid response", true}
+	return collectionFailure{label: "Invalid response", retry: true}
 }
 
 func collectionOpenFailure(msg sourceOpenMsg) collectionFailure {
+	if msg.read.likes != nil {
+		if msg.err != nil {
+			failure := collectionError(msg.err, "Liked tracks unavailable")
+			failure.retry = true
+			failure.resume = msg.read.likes
+			return failure
+		}
+		if len(msg.result.Tracks) == 0 {
+			return collectionFailure{label: "No track metadata"}
+		}
+		return collectionFailure{}
+	}
 	if msg.err != nil || msg.result.Tracks == nil {
-		return collectionError(msg.err)
+		return collectionError(msg.err, "Playlist unavailable")
 	}
 	if len(msg.result.Tracks) == 0 {
 		return collectionFailure{label: "Empty playlist"}
 	}
 	for i := range msg.result.Tracks {
 		if strings.TrimSpace(msg.result.Tracks[i].ID.String()) == "" {
-			return collectionFailure{"Invalid response", true}
+			return collectionFailure{label: "Invalid response", retry: true}
 		}
 	}
 	return collectionFailure{}
@@ -100,15 +124,69 @@ type collectionPlaylist struct {
 	count *int
 }
 
-type playlistListRead struct {
+type collectionRead struct {
 	uid    int
 	cancel context.CancelFunc
 }
 
+type likesMsg struct {
+	read   *collectionRead
+	tracks []model.LikedTrack
+	err    error
+}
+
+func (m *SourceModel) resumeCollection() tea.Cmd {
+	c := &m.collection
+	var playlists, likes, focus tea.Cmd
+	if c.listFailure.label == "" {
+		playlists = m.loadPlaylists()
+	}
+	if c.likesFailure.label == "" {
+		likes = m.loadLikes()
+	}
+	if c.filter.Focused() {
+		focus = c.filter.Focus()
+	}
+	return tea.Batch(playlists, likes, focus)
+}
+
+func (m *SourceModel) loadLikes() tea.Cmd {
+	c := &m.collection
+	if c.uid <= 0 || c.likes != nil || c.likesRead != nil {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	read := &collectionRead{uid: c.uid, cancel: cancel}
+	c.likesRead, c.likesFailure = read, collectionFailure{}
+	client := m.client
+	return func() tea.Msg {
+		defer cancel()
+		tracks, err := client.WithContext(ctx).LikedTracks(read.uid)
+		return likesMsg{read, tracks, err}
+	}
+}
+
+func (c *collectionModel) cancelLikes() {
+	c.pendingLikes = false
+	if c.likesRead != nil {
+		c.likesRead.cancel()
+		c.likesRead = nil
+	}
+}
+
+func (c *collectionModel) cancelReads() {
+	c.cancelLikes()
+	c.cancelList()
+}
+
 type playlistListMsg struct {
-	read *playlistListRead
+	read *collectionRead
 	rows []collectionPlaylist
 	err  error
+}
+
+func (c collectionModel) canReloadPlaylists() bool {
+	return c.playlists == nil && c.listRead == nil && (c.listFailure.label == "" || c.listFailure.retry)
 }
 
 func (m *SourceModel) loadPlaylists() tea.Cmd {
@@ -117,7 +195,7 @@ func (m *SourceModel) loadPlaylists() tea.Cmd {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	read := &playlistListRead{uid: c.uid, cancel: cancel}
+	read := &collectionRead{uid: c.uid, cancel: cancel}
 	c.listRead, c.listFailure = read, collectionFailure{}
 	client := m.client
 	return func() tea.Msg {
@@ -245,6 +323,7 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 		c.help = true
 	case "/":
 		if len(rows) > 0 {
+			c.pendingLikes = false
 			c.notice = collectionFailure{}
 			if c.matches == nil {
 				c.beforeFilter = c.cursor
@@ -258,21 +337,29 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 		switch {
 		case c.notice.label != "":
 			c.notice = collectionFailure{}
+		case c.likesRead != nil:
+			c.cancelLikes()
 		case c.listRead != nil:
 			c.cancelList()
 		case c.matches != nil:
 			c.clearFilter()
 		}
 	case "r":
-		if c.notice.retry && c.cursor > 0 {
+		if c.notice.retry {
+			if c.cursor == 0 {
+				cmd := m.openLikes()
+				return m, cmd
+			}
 			c.notice = collectionFailure{}
 			cmd := m.openRef(rows[c.cursor-1].ref)
 			return m, cmd
 		}
-		if c.listFailure.label != "" && !c.listFailure.retry {
-			return m, nil
+		var cmd tea.Cmd
+		if c.canReloadPlaylists() {
+			cmd = m.loadPlaylists()
+		} else if c.likesFailure.retry {
+			cmd = m.loadLikes()
 		}
-		cmd := m.loadPlaylists()
 		return m, cmd
 	case "down", "j":
 		c.cursor = min(len(rows), c.cursor+1)
@@ -291,7 +378,18 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 			c.cursor = next + 1
 		}
 	case "enter":
-		if c.cursor > 0 {
+		if c.cursor == 0 {
+			if c.likesFailure.label != "" && !c.likesFailure.retry {
+				return m, nil
+			}
+			if c.likes == nil {
+				c.pendingLikes = true
+				cmd := m.loadLikes()
+				return m, cmd
+			}
+			cmd := m.openLikes()
+			return m, cmd
+		} else {
 			ref := rows[c.cursor-1].ref
 			if ref == nil {
 				c.notice = collectionFailure{label: "Playlist unavailable"}
@@ -304,6 +402,7 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 	default:
 		return m, nil
 	}
+	c.pendingLikes = false
 	c.notice = collectionFailure{}
 	return m, nil
 }
@@ -350,11 +449,15 @@ func (m SourceModel) renderCollection() string {
 	for i, p := range rows[start:end] {
 		lines = append(lines, m.collectionRow(start+i+1, "♪", p.title, p.count))
 	}
+	canRetryList := m.opening == nil && !c.notice.retry
 	switch {
 	case c.listRead != nil:
 		lines = append(lines, m.theme.muted.Render("    Loading..."))
 	case c.listFailure.label != "":
+		c.listFailure.retry = c.listFailure.retry && canRetryList
 		lines = append(lines, m.renderCollectionFailure(c.listFailure, false))
+	case c.playlists == nil && !canRetryList:
+		lines = append(lines, m.theme.muted.Render("    Not loaded"))
 	case c.playlists == nil:
 		lines = append(lines, m.theme.muted.Render("r  Load playlists"))
 	case len(c.playlists) == 0:
@@ -414,9 +517,14 @@ func (m SourceModel) collectionHints() string {
 	rows := c.rows()
 	key := m.theme.key.Render
 	keys := key("?") + " Help"
+	if len(rows) == 0 && c.likes != nil {
+		keys = key("Enter") + " Open  " + keys
+	}
 	if len(rows) > 0 {
 		filter := key("/") + " Filter"
-		if c.matches != nil {
+		if c.likesRead != nil {
+			filter = key("Esc") + " Cancel"
+		} else if c.matches != nil {
 			filter = key("Esc") + " Clear"
 		}
 		keys = key("Enter") + " Open  " + filter + "  " + keys
@@ -427,16 +535,26 @@ func (m SourceModel) collectionHints() string {
 		}
 	}
 	switch {
+	case m.opening != nil && m.opening.likes != nil:
+		progress := fmt.Sprintf("%d/%d", m.opening.likes.done, len(c.likes))
+		keys = m.spinner.View() + " Metadata " + progress + "  " + key("Esc") + " Cancel"
+		if lipgloss.Width(keys) > m.width {
+			keys = "Metadata " + progress + "  " + key("Esc")
+		}
 	case m.opening != nil:
 		keys = m.spinner.View() + " Loading...  " + key("Esc") + " Cancel"
-	case c.listRead != nil:
-		keys = key("Esc") + " Cancel  " + keys
 	case c.notice.label != "":
 		keys = m.renderCollectionFailure(c.notice, true)
 	case c.filter.Focused():
 		keys = key("Esc") + " Clear"
 		if len(rows) > 0 {
 			keys = key("Enter") + " Apply  " + keys
+		}
+	case c.pendingLikes:
+		keys = "Loading likes...  " + key("Esc") + " Cancel"
+	case c.listRead != nil || c.likesRead != nil:
+		if len(rows) == 0 && c.likes == nil {
+			keys = key("Esc") + " Cancel  " + keys
 		}
 	}
 	return m.tabHints(keys)
@@ -448,6 +566,31 @@ func (m SourceModel) collectionRow(index int, icon, title string, count *int) st
 		pointer, style = "> ", m.theme.focusedControl
 	}
 	suffix := "—"
+	if index == 0 {
+		c := m.collection
+		switch {
+		case c.likes != nil:
+			n := len(c.likes)
+			count = &n
+		case c.likesRead != nil:
+			suffix = "Loading..."
+			if m.width < 28 {
+				suffix = "Loading"
+			}
+		case c.likesFailure.retry:
+			suffix = "r Retry"
+			if c.canReloadPlaylists() || c.notice.retry {
+				suffix = "Enter Retry"
+			}
+			if m.width >= 48 {
+				suffix = c.likesFailure.label + "  " + suffix
+			}
+		case c.likesFailure.label != "":
+			suffix = "Unavailable"
+		default:
+			suffix = "Enter Load"
+		}
+	}
 	if count != nil {
 		suffix = fmt.Sprintf("%d tracks", *count)
 		if *count == 1 {
