@@ -179,6 +179,8 @@ func TestCollectionFilterAndPaging(t *testing.T) {
 	require.Contains(t, view(), "> ♪  Музыка 11")
 	send(keyText("?"))
 	require.Contains(t, view(), "COLLECTION KEYS")
+	require.Contains(t, view(), "source totals")
+	require.Contains(t, view(), "playlist titles")
 	send(keyCode(tea.KeyEsc))
 	require.Contains(t, view(), "/ мзк")
 	send(keyCode(tea.KeyEnd))
@@ -197,4 +199,95 @@ func TestCollectionFilterAndPaging(t *testing.T) {
 	require.Contains(t, view(), "> ♥")
 	send(keyCode(tea.KeyEsc))
 	require.Contains(t, view(), "> ♪  Other")
+}
+
+func TestCollectionAndURLInOneSession(t *testing.T) {
+	client := utils.NewHttpClient()
+	defer client.Cancel()
+	var paths []string
+	likesFailed := false
+	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+		paths = append(paths, req.URL.Path)
+		switch req.URL.Path {
+		case "/users/42/playlists/list":
+			return sourceResponse(`{"result":[{"uid":42,"kind":3,"title":"Mix"},{"uid":42,"kind":9,"title":"Jazz"}]}`), nil
+		case "/users/42/likes/tracks":
+			if !likesFailed {
+				likesFailed = true
+				resp := sourceResponse("{}")
+				resp.StatusCode = http.StatusServiceUnavailable
+				return resp, nil
+			}
+			return sourceResponse(`{"result":{"library":{"tracks":[{"id":2}]}}}`), nil
+		case "/users/42/playlists/9":
+			return sourceResponse(`{"result":{"tracks":[{"track":{"id":1,"title":"Playlist","available":true}}]}}`), nil
+		case "/tracks":
+			return sourceResponse(`{"result":[{"id":2,"title":"Like","available":true}]}`), nil
+		case "/tracks/3":
+			return sourceResponse(`{"result":[{"id":3,"title":"Link","available":true}]}`), nil
+		default:
+			t.Fatalf("unexpected request %s", req.URL.Path)
+			return nil, nil
+		}
+	}))
+	root := StartUiWithDownloadDir(ya.NewClient(client), ya.DownloadOptions{}, t.TempDir())
+	send := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	enter := keyCode(tea.KeyEnter)
+	openAndReturn := func(title string) tea.Msg {
+		t.Helper()
+		cmd := send(enter)
+		require.NotNil(t, cmd)
+		msg := cmd().(tea.BatchMsg)[0]()
+		send(msg)
+		require.Equal(t, UiStateDownloading, root.initState)
+		require.False(t, root.downloadModel.isDownloading)
+		item := root.downloadModel.trackList.SelectedItem().(TrackListItem)
+		require.Equal(t, title, item.track.Title)
+		require.False(t, item.marked)
+		require.Empty(t, root.downloadModel.marked)
+		send(keyCode(tea.KeySpace))
+		require.True(t, root.downloadModel.marked[item.uid])
+		back := send(send(keyText("b"))())
+		require.Equal(t, UiStateSelectSource, root.initState)
+		if root.sourceModel.collectionOpen {
+			require.Nil(t, back)
+		}
+		return msg
+	}
+
+	root.tokenModel.uid = 42
+	send(TokenOkMsg{})
+	send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	const draft = "https://music.yandex.ru/album/1/track/3"
+	send(tea.PasteMsg{Content: draft})
+	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	for _, read := range send(toggle)().(tea.BatchMsg) {
+		send(read())
+	}
+	require.Contains(t, root.View().Content, "Server error")
+	send(keyText("/"))
+	send(tea.PasteMsg{Content: "jazz"})
+	send(enter)
+	send(tea.WindowSizeMsg{Width: 64, Height: 20})
+	require.Contains(t, ansi.Strip(root.View().Content), "> ♪  Jazz")
+	playlist := openAndReturn("Playlist")
+	require.Contains(t, root.View().Content, "/ jazz")
+	require.Contains(t, ansi.Strip(root.View().Content), "> ♪  Jazz")
+	send(keyCode(tea.KeyHome))
+	send(send(keyText("r"))())
+	send(playlist)
+	openAndReturn("Like")
+	require.Contains(t, root.View().Content, "/ jazz")
+	send(toggle)
+	require.Equal(t, draft, root.sourceModel.urlInput.Value())
+	openAndReturn("Link")
+	require.Empty(t, root.sourceModel.urlInput.Value())
+	require.ElementsMatch(t, []string{
+		"/users/42/playlists/list", "/users/42/likes/tracks", "/users/42/playlists/9",
+		"/users/42/likes/tracks", "/tracks", "/tracks/3",
+	}, paths)
 }

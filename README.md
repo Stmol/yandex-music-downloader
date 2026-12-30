@@ -45,7 +45,7 @@ The examples below use Bash. In PowerShell, run `.\yamdl.exe` and use PowerShell
 Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmol/yandex-oauth-token), a local QR sign-in helper, or follow the [yandex-music API guide](https://yandex-music.readthedocs.io/en/main/token.html).
 
 1. YAMDL checks `token.txt` in the working directory. If prompted, paste the token into the masked field and press `Enter`. Choose `Y` to save it in plain text or `N` for this session. You can leave the field blank, but downloads may fail or contain only previews.
-2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL. It detects the source type locally. Press `Tab` to show examples below the shortcuts. You can keep editing the link. Press `Tab` again or `Esc` to hide the examples. Press `Enter` to load the tracks.
+2. On **Paste URL**, paste a link from **Share → Copy link** in Yandex Music and press `Enter`. To browse [your collection](#choose-a-source) instead, press `Shift+Tab`.
 3. Move with `↑` and `↓`, mark tracks with `Space`, then press uppercase `D`. With no marks, `D` downloads the whole queue.
 4. Find your files in `./downloads` where you started YAMDL.
 
@@ -105,6 +105,19 @@ YAMDL creates missing output directories. Relative paths start in the working di
 Open one link at a time. For multiple sources, use [command-line downloads](#command-line-downloads).
 
 YAMDL starts with a dark palette and switches to a light one if the terminal reports a light background. Symbols and text show focus, selection and track status even without color.
+
+### Choose a source
+
+**Paste URL** detects links locally. Try `https://music.yandex.ru/album/1231231`. Press `Tab` to see examples as you type, then `Tab` or `Esc` to hide them. Press `Enter` to open the queue.
+
+**My Collection** requires a signed-in account. Press `Shift+Tab` to switch tabs without losing your draft. When you first open this tab, YAMDL requests your playlists and **Liked Tracks** separately. Browsing leaves your account unchanged and downloads no audio. The `download` command skips these requests.
+
+- Move with `↑` / `↓`, change pages with `←` / `→` and jump to **Liked Tracks** with `Home`. Press `?` for help.
+- Press `/` to filter playlist titles. If there are matches, press `Enter` to apply the filter, then `Enter` again to open the selected row. The queue has its own track filter.
+- Counts show the original number of tracks. Check the queue for `Ready` tracks. For likes, YAMDL reads metadata in batches and reports missing entries separately.
+- Press `Esc` to cancel a read or clear the filter. If one list fails to load and your session is still valid, you can still use the other one. Follow the retry hint (`r` or `Enter`).
+
+When the queue is idle, `b` clears marks and returns to the same collection row and filter or clears the URL you opened. After browsing your collection, press `Shift+Tab` to resume editing your draft.
 
 ### Download a selection
 
@@ -231,7 +244,7 @@ Key | Action
 Arrows or `h`, `j`, `k`, `l` | Navigate controls
 `Enter` / `Space` | Activate control
 `Esc` | Return focus to list
-`b` | Return to link prompt and clear selection
+`b` | Return to the source tab and clear marks when idle
 `q` | Cancel active run or quit when idle
 `?` | Open or close queue help
 `n` | In help only, toggle background alerts for this session
