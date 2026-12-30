@@ -16,6 +16,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDuplicateDetectionKeepsAvailableTracksSelectable(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.Resize(80, 30)
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Alpha"},
+		{ID: "1", Title: "Alpha", Available: true},
+		{ID: "1", Title: "Alpha"},
+		{ID: "1", Title: "Alternate", Available: true},
+		{Title: "Beta", Artists: []model.Artist{{Name: "First"}}, Available: true},
+		{Title: "Beta", Artists: []model.Artist{{Name: "Second"}}, Available: true},
+		{Title: "Beta", Artists: []model.Artist{{Name: "First"}}, Available: true},
+	})
+	for i, want := range []TrackStatus{
+		TrackStatusNotAvailable, TrackStatusReady, TrackStatusNotAvailable,
+		TrackStatusDuplicate, TrackStatusReady, TrackStatusReady, TrackStatusDuplicate,
+	} {
+		assert.Equal(t, want, m.sourceTracks[i].status, "source row %d", i)
+	}
+
+	m, _ = m.Update(keyText("t"))
+	m, _ = m.Update(keyText("a"))
+	assert.Equal(t, map[string]bool{
+		m.sourceTracks[1].uid: true,
+		m.sourceTracks[4].uid: true,
+		m.sourceTracks[5].uid: true,
+	}, m.marked)
+	assert.Equal(t, 2, strings.Count(ansi.Strip(m.renderTrackList()), "Not available"))
+}
+
 func TestTrackMarksFollowRowsAcrossFilterAndDuplicates(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.Resize(50, 25)

@@ -1695,23 +1695,26 @@ func sortTracksByTitle(tracks []*TrackProgress) {
 }
 
 func findDuplicates(tracks []*TrackProgress) {
-	seen := make(map[string]struct{}, len(tracks)*2)
+	type trackName struct{ title, artists string }
+	seenIDs := make(map[model.FlexibleID]bool, len(tracks))
+	seenNames := make(map[trackName]bool, len(tracks))
 
 	for _, tp := range tracks {
-		idKey := tp.track.ID.String()
-		nameKey := tp.track.FullTitle() + " - " + tp.track.ArtistsString()
-
-		if _, exists := seen[idKey]; exists {
-			tp.status = TrackStatusDuplicate
-			continue
-		}
-		if _, exists := seen[nameKey]; exists {
-			tp.status = TrackStatusDuplicate
+		if tp.status == TrackStatusNotAvailable {
 			continue
 		}
 
-		seen[idKey] = struct{}{}
-		seen[nameKey] = struct{}{}
+		id := tp.track.ID
+		name := trackName{tp.track.FullTitle(), tp.track.ArtistsString()}
+		if seenIDs[id] || seenNames[name] {
+			tp.status = TrackStatusDuplicate
+			continue
+		}
+
+		if id != "" {
+			seenIDs[id] = true
+		}
+		seenNames[name] = true
 	}
 }
 
