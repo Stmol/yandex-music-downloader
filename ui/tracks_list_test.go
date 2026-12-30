@@ -18,9 +18,9 @@ import (
 // renderItemAt renders items[index] through a throwaway list of the given
 // width and returns the ANSI-stripped row.
 func renderItemAt(items []list.Item, width, index int) string {
-	modelList := list.New(items, trackDelegate{darkTheme}, width, 20)
+	modelList := list.New(items, trackDelegate{theme: darkTheme}, width, 20)
 	var row bytes.Buffer
-	trackDelegate{darkTheme}.Render(&row, modelList, index, items[index])
+	trackDelegate{theme: darkTheme}.Render(&row, modelList, index, items[index])
 	return ansi.Strip(row.String())
 }
 
@@ -53,7 +53,7 @@ func TestTrackListItemRenderKeepsStatusColumnAlignedForTripleDigitIndexes(t *tes
 	for _, row := range []string{twoDigitRow, threeDigitRow} {
 		assert.Equal(t, 40, ansi.StringWidth(row))
 		prefix, _, _ := strings.Cut(row, "Ready")
-		assert.Equal(t, 24, ansi.StringWidth(prefix))
+		assert.Equal(t, 26, ansi.StringWidth(prefix))
 	}
 }
 
@@ -69,6 +69,12 @@ func TestTrackListItemRenderFillsListWidth(t *testing.T) {
 			track:           &model.Track{Title: "Intazrin", Artists: []model.Artist{{Name: "D"}}},
 			trackListStatus: &trackListStatus{status: TrackStatusReady},
 		}, 160, ""},
+		{"existing file", TrackListItem{
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusAlreadyExists},
+		}, 36, "Already Exists"},
+		{"unavailable", TrackListItem{
+			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusNotAvailable},
+		}, 36, "Not Available"},
 		{"downloaded mp3", TrackListItem{
 			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloaded, format: "MP3"},
 		}, 80, ""},
@@ -80,7 +86,7 @@ func TestTrackListItemRenderFillsListWidth(t *testing.T) {
 		}, 80, ""},
 		{"downloading marker", TrackListItem{
 			uid: "item", track: &model.Track{Title: "Song"}, trackListStatus: &trackListStatus{status: TrackStatusDownloading},
-		}, 80, "● Downloading..."},
+		}, 80, "◐ Downloading"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,7 +102,7 @@ func TestTrackListItemRenderFillsListWidth(t *testing.T) {
 func TestTrackListItemDownloadedStatusDefaultsToMP3(t *testing.T) {
 	item := TrackListItem{trackListStatus: &trackListStatus{status: TrackStatusDownloaded}}
 
-	assert.Equal(t, "✓ MP3", item.statusLabel())
+	assert.Equal(t, "✓ MP3", item.statusLabel(0))
 }
 
 func TestTrackListItemKeepsNumberAndTitleColumnsStableWhenHidingDuplicates(t *testing.T) {
@@ -119,7 +125,7 @@ func TestTrackListItemKeepsNumberAndTitleColumnsStableWhenHidingDuplicates(t *te
 	renderFirstRow := func() string {
 		items := m.trackList.Items()
 		var row bytes.Buffer
-		trackDelegate{darkTheme}.Render(&row, m.trackList, 0, items[0])
+		trackDelegate{theme: darkTheme}.Render(&row, m.trackList, 0, items[0])
 		return ansi.Strip(row.String())
 	}
 
@@ -199,7 +205,7 @@ func TestTrackColumnsKeepKeycapsAndStatusAligned(t *testing.T) {
 					m.trackList.SetFilterText(filter.query)
 				}
 				var row bytes.Buffer
-				trackDelegate{&theme{}}.Render(&row, m.trackList, 0, m.trackList.SelectedItem())
+				trackDelegate{theme: &theme{}}.Render(&row, m.trackList, 0, m.trackList.SelectedItem())
 				plain := ansi.Strip(row.String())
 				prefix, _, found := strings.Cut(plain, "Ready")
 				require.True(t, found)
@@ -231,7 +237,7 @@ func TestTrackFilterHighlightsUnicodeAndKeepsStatus(t *testing.T) {
 		for _, width := range []int{31, 36, 120, 200} {
 			m.trackList.SetWidth(width)
 			var row bytes.Buffer
-			trackDelegate{&theme{}}.Render(&row, m.trackList, 0, m.trackList.SelectedItem())
+			trackDelegate{theme: &theme{}}.Render(&row, m.trackList, 0, m.trackList.SelectedItem())
 			plain := ansi.Strip(row.String())
 			require.True(t, utf8.ValidString(plain))
 			prefix, _, found := strings.Cut(plain, "Ready")

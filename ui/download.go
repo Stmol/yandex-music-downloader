@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"ya-music/source"
 	"ya-music/utils"
 	"ya-music/ya"
@@ -177,6 +178,10 @@ type downloadSessionStartedMsg struct {
 	events     <-chan DownloadSessionEvent
 }
 
+type downloadTickMsg struct {
+	events <-chan DownloadSessionEvent
+}
+
 type DownloadProgressUpdateMsg struct {
 	events    <-chan DownloadSessionEvent
 	progress  TrackProgress
@@ -221,6 +226,8 @@ type DownloadModel struct {
 	refreshGeneration uint64
 	sessionGeneration uint64
 	sessionEvents     <-chan DownloadSessionEvent
+	downloadTicks     <-chan time.Time
+	downloadFrame     int
 	sourceTracks      []*TrackProgress // Original occurrences, sharing row state with tracksProgress.
 	tracksProgress    []*TrackProgress
 	marked            map[string]bool
@@ -257,11 +264,12 @@ type DownloadModel struct {
 func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) DownloadModel {
 	p := progress.New(
 		progress.WithDefaultBlend(),
+		progress.WithFillCharacters(progress.DefaultFullCharFullBlock, progress.DefaultEmptyCharBlock),
 		progress.WithWidth(75),
 		progress.WithoutPercentage(),
 	)
 
-	l := list.New([]list.Item{}, trackDelegate{darkTheme}, 60, defaultTrackListHeight)
+	l := list.New([]list.Item{}, trackDelegate{theme: darkTheme}, 60, defaultTrackListHeight)
 	l.Filter = filterTracks
 	l.DisableQuitKeybindings()
 	l.SetShowTitle(false)
@@ -295,9 +303,14 @@ func NewDownloadModel(client *ya.Client, options ...ya.DownloadOptions) Download
 	return m
 }
 
+func (m *DownloadModel) setDownloadFrame(frame int) {
+	m.downloadFrame = frame
+	m.trackList.SetDelegate(trackDelegate{theme: m.theme, frame: frame})
+}
+
 func (m *DownloadModel) setTheme(t *theme) {
 	m.theme = t
-	m.trackList.SetDelegate(trackDelegate{t})
+	m.setDownloadFrame(m.downloadFrame)
 	m.trackList.FilterInput.SetStyles(t.input)
 	m.trackList.Styles.NoItems = t.muted
 	h := &m.help.Styles
@@ -339,6 +352,7 @@ func (m *DownloadModel) Reset() {
 	m.sessionSelection = nil
 	m.sessionTotal = 0
 	m.sessionEvents = nil
+	m.downloadTicks = nil
 	m.tracksTotalCount = 0
 	m.downloadedCount = 0
 	m.downloadableCount = 0
@@ -469,6 +483,18 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
 
+	if tick, ok := msg.(downloadTickMsg); ok {
+		if m.sessionEvents == nil || tick.events != m.sessionEvents {
+			return *m, nil
+		}
+		if !m.shutdownRequested {
+			m.setDownloadFrame((m.downloadFrame + 1) % len(downloadFrames))
+			if item, ok := m.trackList.SelectedItem().(TrackListItem); ok && item.status == TrackStatusDownloading {
+				m.resizeDetails()
+			}
+		}
+		return *m, nextDownloadSessionEvent(m.sessionEvents, m.downloadTicks)
+	}
 	if result, ok := msg.(coverLoadedMsg); ok {
 		if result.generation == m.cover.generation {
 			m.cover.cancel = nil
@@ -683,7 +709,10 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			return *m, nil
 		}
 		m.sessionEvents = msg.events
-		cmd = nextDownloadSessionEvent(m.sessionEvents)
+		if !m.shutdownRequested {
+			m.downloadTicks = time.Tick(150 * time.Millisecond)
+		}
+		cmd = nextDownloadSessionEvent(m.sessionEvents, m.downloadTicks)
 
 	case DownloadProgressUpdateMsg:
 		// Retries reuse row UIDs, but each run has its own event channel.
@@ -704,7 +733,7 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			m.updateTrackStatus(msg.progress)
 			m.resizeDetails()
 		}
-		cmd = nextDownloadSessionEvent(m.sessionEvents)
+		cmd = nextDownloadSessionEvent(m.sessionEvents, m.downloadTicks)
 
 	case DownloadEndMsg:
 		if msg.events != m.sessionEvents {
@@ -732,6 +761,7 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 			}
 		}
 		m.sessionEvents = nil
+		m.downloadTicks = nil
 		m.sessionSelection = nil
 		if m.queuedCount > 0 {
 			m.updateTrackList()
@@ -1051,6 +1081,7 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 	generation := m.sessionGeneration
 	m.sessionSelection = selection
 	m.isDownloading = true
+	m.setDownloadFrame(0)
 	if selection != nil {
 		m.recountQueue()
 		m.sessionTotal = len(selection)
@@ -1228,7 +1259,16 @@ func (m DownloadModel) renderProgress() string {
 		return ansi.Truncate(stats, width, "…")
 	}
 	m.progress.SetWidth(remaining)
-	return stats + "  " + m.progress.ViewAs(m.sessionProgress())
+	bar := m.progress.ViewAs(m.sessionProgress())
+	// Stop at the center of the border cell, keeping the gradient's foreground
+	// without painting a background that can extend into the terminal margin.
+	if !strings.ContainsRune(bar, m.progress.Empty) {
+		full := string(m.progress.Full)
+		if i := strings.LastIndex(bar, full); i >= 0 {
+			bar = bar[:i] + string(progress.DefaultFullCharHalfBlock) + bar[i+len(full):]
+		}
+	}
+	return stats + "  " + bar
 }
 
 func (m DownloadModel) sessionProgress() float64 {
@@ -1628,16 +1668,21 @@ func quitControlLabel(m DownloadModel) string {
 	return "Quit"
 }
 
-func nextDownloadSessionEvent(events <-chan DownloadSessionEvent) tea.Cmd {
+// Keep a single reader for the session, even while the workers are silent.
+func nextDownloadSessionEvent(events <-chan DownloadSessionEvent, ticks <-chan time.Time) tea.Cmd {
 	return func() tea.Msg {
-		event, ok := <-events
-		if !ok {
-			return DownloadEndMsg{events: events}
-		}
-		return DownloadProgressUpdateMsg{
-			events:    events,
-			progress:  event.Progress,
-			completed: event.Completed,
+		select {
+		case <-ticks:
+			return downloadTickMsg{events: events}
+		case event, ok := <-events:
+			if !ok {
+				return DownloadEndMsg{events: events}
+			}
+			return DownloadProgressUpdateMsg{
+				events:    events,
+				progress:  event.Progress,
+				completed: event.Completed,
+			}
 		}
 	}
 }
@@ -1699,6 +1744,7 @@ func (m *DownloadModel) requestShutdown(reason string, quitAfterCancel bool) {
 	}
 
 	m.shutdownRequested = true
+	m.downloadTicks = nil
 	m.quitAfterCancel = quitAfterCancel
 	downloadLogger(m.client).Info("application quit requested",
 		"reason", reason,

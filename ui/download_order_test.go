@@ -132,9 +132,9 @@ func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
 					m, _ = m.Update(keyText("o"))
 					if selected {
 						rows := m.trackList.VisibleItems()
-						assert.Equal(t, "Ready", rows[0].(TrackListItem).statusLabel())
-						assert.Equal(t, "Queued", rows[1].(TrackListItem).statusLabel())
-						assert.Equal(t, "● Downloading...", rows[2].(TrackListItem).statusLabel())
+						assert.Equal(t, "Ready", rows[0].(TrackListItem).statusLabel(0))
+						assert.Equal(t, "Queued", rows[1].(TrackListItem).statusLabel(0))
+						assert.Equal(t, "◐ Downloading", rows[2].(TrackListItem).statusLabel(0))
 					}
 				}
 			}
