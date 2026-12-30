@@ -425,19 +425,28 @@ func (m SourceModel) renderCollection() string {
 	}
 	if c.help {
 		lines := []string{heading("COLLECTION KEYS")}
+		filter := "Filter names"
+		if m.width >= 34 {
+			filter = "Filter playlist titles"
+		}
 		for _, row := range [][2]string{
 			{"↑ ↓  k j", "Move"},
 			{"← h PgUp", "Prev page"},
 			{"→ l f PgDn", "Next page"},
 			{"Home / End", "Likes / last"},
-			{"/", "Filter names"},
+			{"/", filter},
 			{"Enter", "Apply / open"},
 			{"Esc", "Cancel / clear"},
 			{"r", "Retry"},
 			{"? / Esc", "Close help"},
-			{"Shift+Tab", "Switch tab"},
+			{"Shift+Tab", "Back to URL"},
 		} {
 			lines = append(lines, m.theme.key.Render(row[0])+strings.Repeat(" ", 12-lipgloss.Width(row[0]))+m.theme.primary.Render(row[1]))
+		}
+		if m.width >= 48 && m.height >= 14 {
+			lines = append(lines, "",
+				m.theme.muted.Render("Counts show source totals, including skips."),
+				m.theme.muted.Render("Press D in the queue to start downloading."))
 		}
 		return strings.Join(lines, "\n")
 	}

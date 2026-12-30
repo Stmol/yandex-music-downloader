@@ -156,7 +156,7 @@ func (m DownloadModel) helpContent() string {
 	command("r", "retry failed tracks, including hidden")
 	refresh := downloadKeys.Refresh.Help()
 	command(refresh.Key, refresh.Desc+" locally")
-	command("b", "back to link input")
+	command("b", "back to URL or collection, clear marks")
 	group("Focus")
 	command("tab", "switch list and controls")
 	command("shift+tab", "previous control")
