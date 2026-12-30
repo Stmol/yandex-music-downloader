@@ -55,6 +55,9 @@ func NewSourceModel(client *ya.Client) SourceModel {
 		urlInput: urlInput,
 		spinner:  s,
 	}
+	m.collection.filter = textinput.New()
+	m.collection.filter.Prompt = "/ "
+	m.collection.filter.Placeholder = "Filter playlists"
 	m.Resize(80, 24)
 	m.setTheme(darkTheme)
 	return m
@@ -63,6 +66,7 @@ func NewSourceModel(client *ya.Client) SourceModel {
 func (m *SourceModel) setTheme(t *theme) {
 	m.theme = t
 	m.urlInput.SetStyles(t.input)
+	m.collection.filter.SetStyles(t.input)
 	m.spinner.Style = t.accent
 }
 
@@ -286,9 +290,14 @@ func (m SourceModel) switchTab() (SourceModel, tea.Cmd) {
 	m.collectionOpen = !m.collectionOpen
 	if m.collectionOpen {
 		m.urlInput.Blur()
+		if m.collection.filter.Focused() {
+			cmd := m.collection.filter.Focus()
+			return m, cmd
+		}
 		cmd := m.loadPlaylists()
 		return m, cmd
 	}
+	m.collection.help = false
 	m.collection.cancelList()
 	cmd := m.urlInput.Focus()
 	return m, cmd

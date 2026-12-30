@@ -10,18 +10,24 @@ import (
 	"ya-music/utils"
 	"ya-music/ya/model"
 
+	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 type collectionModel struct {
-	uid        int
-	cursor     int                  // Zero is Liked Tracks. Section headings are never selectable.
-	playlists  []collectionPlaylist // Immutable for the session. Nil until the first successful read.
-	listRead   *playlistListRead
-	listFailed bool
-	notice     string
+	uid          int
+	cursor       int                  // Zero is Liked Tracks. Section headings are never selectable.
+	playlists    []collectionPlaylist // Immutable for the session. Nil until the first successful read.
+	filter       textinput.Model
+	matches      []collectionPlaylist // Nil when unfiltered. Keep the original refs even for identical titles.
+	beforeFilter int
+	help         bool
+	listRead     *playlistListRead
+	listFailed   bool
+	notice       string
 }
 
 type collectionPlaylist struct {
@@ -95,33 +101,126 @@ func playlistRows(uid int, list []model.PlaylistSummary) []collectionPlaylist {
 	return rows
 }
 
-func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
-	key, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return m, nil
+func (c collectionModel) rows() []collectionPlaylist {
+	if c.matches != nil {
+		return c.matches
 	}
+	return c.playlists
+}
+
+func (c *collectionModel) clearFilter() {
+	c.filter.Blur()
+	c.filter.Reset()
+	c.matches = nil
+	c.cursor = c.beforeFilter
+}
+
+func (c *collectionModel) updateFilter(msg tea.Msg, key string) tea.Cmd {
+	switch key {
+	case "esc":
+		c.clearFilter()
+		return nil
+	case "enter":
+		if c.matches == nil {
+			c.clearFilter()
+		} else if len(c.matches) > 0 {
+			c.filter.Blur()
+		}
+		return nil
+	}
+	before := c.filter.Value()
+	var cmd tea.Cmd
+	c.filter, cmd = c.filter.Update(msg)
+	if c.filter.Value() != before {
+		c.matches = nil
+		if query := strings.TrimSpace(c.filter.Value()); query != "" {
+			titles := make([]string, len(c.playlists))
+			for i, p := range c.playlists {
+				titles[i] = p.title
+			}
+			ranks := list.UnsortedFilter(query, titles)
+			c.matches = make([]collectionPlaylist, len(ranks))
+			for i, r := range ranks {
+				c.matches[i] = c.playlists[r.Index]
+			}
+		}
+		c.cursor = 1 // No row is selected if there are no matches.
+	}
+	return cmd
+}
+
+// Reserve three masthead rows, two headings, Liked Tracks and a two-line footer.
+func (m SourceModel) collectionPage() (start, size int) {
+	size = max(1, m.height-8)
+	return max(0, m.collection.cursor-1) / size * size, size
+}
+
+func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
+	press, _ := msg.(tea.KeyPressMsg)
+	key := press.String()
 	c := &m.collection
 	if c.uid <= 0 {
-		if key.String() == "enter" {
+		if key == "enter" {
 			return m.switchTab()
 		}
 		return m, nil
 	}
-	switch key.String() {
+	if c.help {
+		if key == "?" || key == "esc" {
+			c.help = false
+		}
+		return m, nil
+	}
+	if c.filter.Focused() {
+		cmd := c.updateFilter(msg, key)
+		return m, cmd
+	}
+	rows := c.rows()
+	switch key {
+	case "?":
+		c.help = true
+	case "/":
+		if len(rows) > 0 {
+			c.notice = ""
+			if c.matches == nil {
+				c.beforeFilter = c.cursor
+			}
+			c.cursor = 1
+			c.filter.CursorEnd()
+			cmd := c.filter.Focus()
+			return m, cmd
+		}
 	case "esc":
-		c.cancelList()
+		switch {
+		case c.notice != "":
+			c.notice = ""
+		case c.listRead != nil:
+			c.cancelList()
+		case c.matches != nil:
+			c.clearFilter()
+		}
 	case "r":
 		cmd := m.loadPlaylists()
 		return m, cmd
 	case "down", "j":
-		c.notice = ""
-		c.cursor = min(len(c.playlists), c.cursor+1)
+		c.cursor = min(len(rows), c.cursor+1)
 	case "up", "k":
-		c.notice = ""
 		c.cursor = max(0, c.cursor-1)
+	case "home":
+		c.cursor = 0
+	case "end":
+		c.cursor = len(rows)
+	case "left", "h", "pgup", "right", "l", "f", "pgdown":
+		start, size := m.collectionPage()
+		if key == "left" || key == "h" || key == "pgup" {
+			size = -size
+		}
+		if next := start + size; next >= 0 && next < len(rows) {
+			c.cursor = next + 1
+		}
 	case "enter":
 		if c.cursor > 0 {
-			ref := c.playlists[c.cursor-1].ref
+			ref := rows[c.cursor-1].ref
 			if ref == nil {
 				c.notice = "Playlist unavailable"
 				return m, nil
@@ -130,7 +229,10 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 			cmd := m.openRef(ref)
 			return m, cmd
 		}
+	default:
+		return m, nil
 	}
+	c.notice = ""
 	return m, nil
 }
 
@@ -142,11 +244,35 @@ func (m SourceModel) renderCollection() string {
 			m.tabHints(m.theme.key.Render("Enter")+"  "+m.theme.active.Render("[ Paste URL ]"))
 	}
 	heading := func(title string) string {
-		return m.theme.divider.Render("── ") + m.theme.key.Render(title) + m.theme.divider.Render(" "+strings.Repeat("─", max(0, m.width-4-len(title))))
+		label := m.theme.divider.Render("── ") + m.theme.key.Render(title) + " "
+		width := m.width - lipgloss.Width(label)
+		return label + m.theme.divider.Render(strings.Repeat("─", width))
 	}
-	lines := []string{heading("FAVORITES"), m.collectionRow(0, "♥", "Liked Tracks", nil), "", heading("MY PLAYLISTS")}
-	for i, p := range c.playlists {
-		lines = append(lines, m.collectionRow(i+1, "♪", p.title, p.count))
+	if c.help {
+		lines := []string{heading("COLLECTION KEYS")}
+		for _, row := range [][2]string{
+			{"↑ ↓  k j", "Move"},
+			{"← h PgUp", "Prev page"},
+			{"→ l f PgDn", "Next page"},
+			{"Home / End", "Likes / last"},
+			{"/", "Filter names"},
+			{"Enter", "Apply / open"},
+			{"Esc", "Cancel / clear"},
+			{"r", "Retry"},
+			{"? / Esc", "Close help"},
+			{"Shift+Tab", "Switch tab"},
+		} {
+			lines = append(lines, m.theme.key.Render(row[0])+strings.Repeat(" ", 12-lipgloss.Width(row[0]))+m.theme.primary.Render(row[1]))
+		}
+		return strings.Join(lines, "\n")
+	}
+	rows := c.rows()
+	start, size := m.collectionPage()
+	end := min(start+size, len(rows))
+	section := m.playlistHeading(heading("MY PLAYLISTS"), start, end, len(rows))
+	lines := []string{heading("FAVORITES"), m.collectionRow(0, "♥", "Liked Tracks", nil), section}
+	for i, p := range rows[start:end] {
+		lines = append(lines, m.collectionRow(start+i+1, "♪", p.title, p.count))
 	}
 	switch {
 	case c.listRead != nil:
@@ -157,18 +283,87 @@ func (m SourceModel) renderCollection() string {
 		lines = append(lines, m.theme.muted.Render("r  Load playlists"))
 	case len(c.playlists) == 0:
 		lines = append(lines, m.theme.muted.Render("    No playlists yet"))
+	case len(rows) == 0:
+		lines = append(lines, m.theme.muted.Render("    No matches"))
 	}
-	keys := m.theme.key.Render("↑ ↓") + "  Move  " + m.theme.key.Render("Enter") + " Open"
-	if m.opening != nil || c.listRead != nil {
-		keys = m.theme.key.Render("Esc") + "  Cancel"
+	for len(lines) < size+3 {
+		lines = append(lines, "")
 	}
-	if m.opening != nil {
-		lines = append(lines, m.spinner.View()+" Loading...")
-	} else if c.notice != "" {
-		lines = append(lines, m.theme.failure.Render(ansi.Truncate(c.notice, m.width, "…")))
+	return strings.Join(append(lines, m.theme.divider.Render(strings.Repeat("─", m.width)), m.collectionHints()), "\n")
+}
+
+func (m SourceModel) playlistHeading(rule string, start, end, total int) string {
+	c := m.collection
+	filtered := c.filter.Focused() || c.matches != nil
+	pager := ""
+	if total > 0 {
+		pager = fmt.Sprintf(" %d–%d of %d", start+1, end, total)
 	}
-	lines = append(lines, m.theme.divider.Render(strings.Repeat("─", m.width)), m.tabHints(keys))
-	return strings.Join(lines, "\n")
+	if filtered {
+		pager = fmt.Sprintf(" %d / %d", total, len(c.playlists))
+	}
+	if !c.filter.Focused() {
+		if start > 0 {
+			pager = " ‹" + pager
+		}
+		if end < total {
+			pager += " ›"
+		}
+	}
+	width := m.width - lipgloss.Width(pager)
+	if !filtered {
+		if width < lipgloss.Width("── MY PLAYLISTS ") {
+			return rule
+		}
+		return ansi.Truncate(rule, width, "") + m.theme.muted.Render(pager)
+	}
+	label := m.theme.key.Render("── MY PLAYLISTS ")
+	if width-lipgloss.Width(label) < 10 {
+		label = ""
+	}
+	width -= lipgloss.Width(label)
+	var field string
+	if c.filter.Focused() {
+		c.filter.SetWidth(max(1, width-3))
+		refreshInputViewport(&c.filter)
+		field = c.filter.View()
+	} else {
+		field = m.theme.primary.Render(ansi.Truncate("/ "+c.filter.Value(), width, "…"))
+	}
+	return label + field + strings.Repeat(" ", max(0, width-lipgloss.Width(field))) + m.theme.muted.Render(pager)
+}
+
+func (m SourceModel) collectionHints() string {
+	c := m.collection
+	rows := c.rows()
+	key := m.theme.key.Render
+	keys := key("?") + " Help"
+	if len(rows) > 0 {
+		filter := key("/") + " Filter"
+		if c.matches != nil {
+			filter = key("Esc") + " Clear"
+		}
+		keys = key("Enter") + " Open  " + filter + "  " + keys
+		if lipgloss.Width(keys) > m.width {
+			keys = key("Enter") + " Open  " + filter + "  " + key("?")
+		} else if m.width >= 60 {
+			keys = key("↑↓←→") + "  " + keys
+		}
+	}
+	switch {
+	case m.opening != nil:
+		keys = m.spinner.View() + " Loading...  " + key("Esc") + " Cancel"
+	case c.listRead != nil:
+		keys = key("Esc") + " Cancel  " + keys
+	case c.notice != "":
+		keys = m.theme.failure.Render(ansi.Truncate(c.notice, m.width-11, "…")) + "  " + key("Esc") + " Close"
+	case c.filter.Focused():
+		keys = key("Esc") + " Clear"
+		if len(rows) > 0 {
+			keys = key("Enter") + " Apply  " + keys
+		}
+	}
+	return m.tabHints(keys)
 }
 
 func (m SourceModel) collectionRow(index int, icon, title string, count *int) string {
