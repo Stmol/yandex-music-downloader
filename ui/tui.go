@@ -115,6 +115,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.sourceModel.cancelOpen()
+		if msg.read.collection && (msg.err != nil || len(msg.result.Tracks) == 0) {
+			switch {
+			case msg.err != nil || msg.result.Tracks == nil:
+				m.sourceModel.collection.notice = "Playlist unavailable"
+			default:
+				m.sourceModel.collection.notice = "Empty playlist"
+			}
+			return m, nil
+		}
 		if msg.err != nil {
 			cmd := m.sourceModel.failOpen(msg.err, m.tokenModel.currentToken)
 			return m, cmd
@@ -247,6 +256,7 @@ func refreshInputViewport(field *textinput.Model) {
 
 func (m Model) handleShutdown(reason string) (tea.Model, tea.Cmd) {
 	m.sourceModel.cancelOpen()
+	m.sourceModel.collection.cancelList()
 	downloadModel, cmd := m.downloadModel.quitOrCancelAfter(reason, true)
 	m.downloadModel = downloadModel
 	return m, cmd

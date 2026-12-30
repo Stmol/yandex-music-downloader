@@ -90,6 +90,15 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 		m.cancelOpen()
 		return m.switchTab()
 	}
+	if result, ok := msg.(playlistListMsg); ok {
+		c := &m.collection
+		if m.collectionOpen && result.read != nil && result.read == c.listRead && result.read.uid == c.uid {
+			c.cancelList()
+			c.listFailed = result.err != nil
+			c.playlists = result.rows
+		}
+		return m, nil
+	}
 	if m.opening != nil {
 		if pressed && key.String() == "esc" {
 			m.cancelOpen()
@@ -277,8 +286,10 @@ func (m SourceModel) switchTab() (SourceModel, tea.Cmd) {
 	m.collectionOpen = !m.collectionOpen
 	if m.collectionOpen {
 		m.urlInput.Blur()
-		return m, nil
+		cmd := m.loadPlaylists()
+		return m, cmd
 	}
+	m.collection.cancelList()
 	cmd := m.urlInput.Focus()
 	return m, cmd
 }

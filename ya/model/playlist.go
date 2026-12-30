@@ -1,5 +1,20 @@
 package model
 
+type PlaylistSummary struct {
+	UUID  FlexibleID `json:"playlistUuid"`
+	UID   FlexibleID `json:"uid"`
+	Owner struct {
+		UID FlexibleID `json:"uid"`
+	} `json:"owner"`
+	Kind                  FlexibleID `json:"kind"`
+	Title                 string     `json:"title"`
+	TrackCount            *int       `json:"trackCount"`
+	Type                  string     `json:"type"`
+	GeneratedPlaylistType string     `json:"generatedPlaylistType"`
+	IsSystem              bool       `json:"isSystem"`
+	IsFavorites           bool       `json:"isFavorites"`
+}
+
 type Playlist struct {
 	Tracks []TrackShort `json:"tracks"`
 }

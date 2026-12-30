@@ -192,6 +192,19 @@ func (c *Client) ArtistDirectAlbums(id string) ([]model.Album, error) {
 	return all, nil
 }
 
+func (c *Client) UserPlaylists(uid int) ([]model.PlaylistSummary, error) {
+	var data struct {
+		Result []model.PlaylistSummary `json:"result"`
+	}
+	if err := c.fetchJSON(fmt.Sprintf("%s/users/%d/playlists/list", baseURL, uid), &data, "playlists"); err != nil {
+		return nil, err
+	}
+	if data.Result == nil {
+		return nil, fmt.Errorf("missing playlist list")
+	}
+	return data.Result, nil
+}
+
 func (c *Client) UsersPlaylist(id string, username string) (*model.Playlist, error) {
 	return c.fetchPlaylist(fmt.Sprintf("%s/users/%s/playlists/%s", baseURL, username, id))
 }
