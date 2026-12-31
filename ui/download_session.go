@@ -17,12 +17,13 @@ import (
 
 // TrackProgress represents the download progress and state of a track.
 type TrackProgress struct {
-	uid      string
-	track    *model.Track
-	status   TrackStatus
-	errMsg   string
-	filename string
-	format   string
+	uid         string
+	track       *model.Track
+	status      TrackStatus
+	errMsg      string
+	checkFailed bool // A successful local check can clear this error.
+	filename    string
+	format      string
 }
 
 type downloadTrackClient interface {
@@ -176,6 +177,17 @@ func (s *DownloadSession) runTrack(item TrackProgress, events chan<- DownloadSes
 	options := s.options
 	if suffix := s.filenameSuffixes[item.uid]; suffix != "" {
 		options.FilenameSuffix = suffix
+	}
+	// Retry local conflicts before contacting the provider. A lossless
+	// fallback must not hide a blocked destination behind an existing MP3.
+	if item.checkFailed {
+		check := checkDestinations(ya.TrackDestinations(*item.track, s.outputDir, options))
+		item.checkFailed = check.err != nil
+		if check.err != nil || check.path != "" {
+			item.setFileCheckResult(check)
+			events <- DownloadSessionEvent{Progress: item, Completed: true}
+			return
+		}
 	}
 	filePath, err := s.client.DownloadTrackWithOptions(*item.track, s.outputDir, options)
 	if err != nil {

@@ -367,7 +367,8 @@ func TestDetailsKeepQueueActions(t *testing.T) {
 	m, _ = m.Update(keyCode(tea.KeySpace))
 	require.Len(t, m.marked, 1)
 	require.Contains(t, ansi.Strip(m.render()), "Download selected")
-	m, _ = m.Update(keyText("2"))
+	m, check := m.Update(keyText("2"))
+	m, _ = m.Update(check())
 	require.Equal(t, "flac", strings.ToLower(string(m.downloadOptions.AudioFormat)))
 	m, _ = m.Update(keyText("D"))
 	require.True(t, m.isDownloading)
@@ -447,6 +448,8 @@ func TestDownloadSpinnerFollowsSession(t *testing.T) {
 		require.Nil(t, cmd)
 
 		m.client = selectionClient{}
+		m, cmd = m.Update(keyText("R"))
+		m, _ = m.Update(cmd())
 		m, cmd = m.Update(keyText("D"))
 		m, cmd = m.Update(cmd())
 		m, stale := m.Update(late)

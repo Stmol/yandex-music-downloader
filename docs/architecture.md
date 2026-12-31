@@ -56,13 +56,16 @@ album counts from preflight and the interruption flag in one `done` event.
 
 `ui.DownloadModel` owns the queue. Each row has a stable ID so marks and
 progress stay attached to the same track across filters, pages, and changes
-between title and source order. Starting a run copies all rows, marked rows,
+between title and source order. Starting a run copies remaining rows, marked rows,
 or failed rows in the chosen order. Retries preserve existing marks.
 
 `ui.DownloadSession` announces starts in queue order and sends worker results
 back to the model. Changing the display order leaves the active run intact.
-While idle, the model can check saved paths locally. It ignores stale results
-and returns rows with missing files to `Ready`.
+On queue entry, format changes and manual refresh, a background command checks
+local destinations using the same full-queue filename suffixes as the downloader.
+The model ignores stale results, marks detected files as `On disk` and returns
+missing files to `Ready`. Pending downloads wait for the check so existing files
+stay out of the run and its progress counts.
 
 ### Queue search
 

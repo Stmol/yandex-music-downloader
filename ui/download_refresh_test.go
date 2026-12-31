@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"ya-music/source"
+	"ya-music/ya"
 	"ya-music/ya/model"
 
 	tea "charm.land/bubbletea/v2"
@@ -161,7 +163,10 @@ func TestRefreshFilesIgnoresStaleResults(t *testing.T) {
 	require.NotNil(t, refresh)
 	stale := refresh()
 	current := *row
+	m, refresh = m.Update(keyText("R"))
 	m, _ = m.Update(keyText("D"))
+	require.False(t, m.isDownloading)
+	m, _ = m.Update(refresh())
 	require.True(t, m.isDownloading)
 	m, cmd := m.Update(keyText("R"))
 	require.Nil(t, cmd)
@@ -233,4 +238,186 @@ func TestDownloadHelpReflows(t *testing.T) {
 			m, _ = m.Update(keyCode(tea.KeyTab))
 		}
 	}
+}
+
+func TestQueueDiscoversFilesOnOpenAndReopen(t *testing.T) {
+	dir := t.TempDir()
+	root := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, dir)
+	tracks := []model.Track{
+		{ID: "1", Title: "Alpha", Available: true},
+		{ID: "2", Title: "Beta", Available: true},
+	}
+	write := func(name string) {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("fixture"), 0600))
+	}
+	write("Alpha.mp3")
+	root.downloadModel.client = retryClient{download: func(track model.Track, dir string, opts ya.DownloadOptions) (string, error) {
+		path := filepath.Join(dir, track.Title+".mp3")
+		return path, os.WriteFile(path, []byte("fixture"), 0600)
+	}}
+	update := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	open := func() {
+		root.prepareSourceRead()
+		check := update(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: tracks}})
+		require.NotNil(t, check)
+		update(check())
+	}
+	d := &root.downloadModel
+	open()
+	require.Equal(t, 1, d.downloadedCount)
+	for cmd := update(keyText("D")); cmd != nil; {
+		cmd = update(cmd())
+	}
+	require.Equal(t, 1, d.sessionSavedCount)
+	require.Equal(t, TrackStatusDownloaded, d.tracksProgress[1].status)
+	back := update(keyText("b"))
+	update(back())
+	open()
+	require.Equal(t, 2, d.downloadedCount)
+	require.Zero(t, d.downloadableCount)
+	require.Equal(t, 2, strings.Count(ansi.Strip(d.renderTrackList()), "On disk"))
+	require.False(t, d.controlEnabled(viewDownloadButton))
+	require.Nil(t, update(keyText("D")))
+	require.Equal(t, viewList, d.focusedView)
+	write("Alpha.m4a")
+	check := update(keyText("2"))
+	update(check())
+	require.Equal(t, "M4A", d.tracksProgress[0].format)
+	require.Equal(t, TrackStatusReady, d.tracksProgress[1].status)
+	write("Beta.flac")
+	check = update(keyText("R"))
+	update(check())
+	require.Equal(t, "FLAC", d.tracksProgress[1].format)
+	d.focusedView = viewFormatMP3
+	check = update(keyCode(tea.KeyEnter))
+	update(check())
+	for _, row := range d.tracksProgress {
+		require.Equal(t, "MP3", row.format)
+	}
+}
+
+func TestPendingSelectionCannotExpandWhenRefreshFindsMarkedFile(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Same", Available: true, DurationMS: 10000},
+		{ID: "2", Title: "Same", Available: true, DurationMS: 20000},
+		{ID: "2", Title: "Same", Available: true, DurationMS: 20000},
+	})
+	m, _ = m.Update(keyText("o"))
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	require.NoError(t, os.WriteFile(filepath.Join(m.downloadDir, "Same [1].mp3"), nil, 0600))
+	m, check := m.Update(keyText("R"))
+	m, _ = m.Update(keyText("D"))
+	m, cmd := m.Update(check())
+	require.Nil(t, cmd)
+	require.False(t, m.isDownloading)
+	require.Empty(t, m.marked)
+	require.Equal(t, TrackStatusAlreadyExists, m.sourceTracks[0].status)
+	require.Equal(t, TrackStatusReady, m.sourceTracks[1].status)
+	require.Equal(t, TrackStatusDuplicate, m.sourceTracks[2].status)
+	require.Equal(t, viewList, m.focusedView)
+	m, check = m.Update(keyText("2"))
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, cmd = m.Update(check())
+	require.Nil(t, cmd)
+	require.False(t, m.isDownloading)
+	require.Equal(t, map[string]bool{m.sourceTracks[0].uid: true}, m.marked)
+}
+
+func TestQuickFormatSelectionSurvivesRepeatedRefresh(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.client = selectionClient{}
+	require.NoError(t, os.WriteFile(filepath.Join(m.downloadDir, "Alpha.mp3"), nil, 0600))
+	m.AddTracks([]model.Track{{ID: "1", Title: "Alpha", Available: true}, {ID: "2", Title: "Beta", Available: true}})
+	check := m.Init()
+	m, _ = m.Update(check())
+	require.Equal(t, TrackStatusAlreadyExists, m.tracksProgress[0].status)
+	m, first := m.Update(keyText("2"))
+	stale := first()
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, _ = m.Update(keyText("D"))
+	m, second := m.Update(keyText("R"))
+	m, _ = m.Update(stale)
+	require.False(t, m.isDownloading)
+	m, cmd := m.Update(second())
+	require.Equal(t, 1, m.sessionTotal)
+	for cmd != nil {
+		m, cmd = m.Update(cmd())
+	}
+	require.Equal(t, TrackStatusDownloaded, m.tracksProgress[0].status)
+	require.Equal(t, TrackStatusReady, m.tracksProgress[1].status)
+}
+
+func TestBackCancelsDownloadBeforeBackMessage(t *testing.T) {
+	root := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
+	root.initState = UiStateDownloading
+	addReadyTracks(&root.downloadModel, 1)
+	next, check := root.Update(keyText("R"))
+	result := check()
+	next, _ = next.Update(keyText("D"))
+	next, back := next.Update(keyText("b"))
+	next, cmd := next.Update(result)
+	require.Nil(t, cmd)
+	require.False(t, next.(Model).downloadModel.isDownloading)
+	next, _ = next.Update(back())
+	require.Equal(t, UiStateSelectSource, next.(Model).initState)
+}
+
+func TestFormatCheckReportsConflictAndRecovers(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(m.downloadDir, "Alpha.mp3"), nil, 0600))
+	conflict := filepath.Join(m.downloadDir, "Alpha.flac")
+	require.NoError(t, os.Mkdir(conflict, 0700))
+	m.AddTracks([]model.Track{{ID: "1", Title: "Alpha", Available: true}})
+	check := m.Init()
+	m, _ = m.Update(check())
+	row := m.tracksProgress[0]
+	require.Equal(t, TrackStatusAlreadyExists, row.status)
+	m, check = m.Update(keyText("2"))
+	m, _ = m.Update(check())
+	require.Equal(t, TrackStatusError, row.status)
+	require.Empty(t, row.filename)
+	require.Contains(t, row.errMsg, "not a regular file")
+	require.Zero(t, m.downloadedCount)
+	m.client = selectionClient{}
+	m, cmd := m.Update(keyText("D"))
+	require.NotNil(t, cmd)
+	for cmd != nil {
+		m, cmd = m.Update(cmd())
+	}
+	require.Equal(t, TrackStatusError, row.status)
+	require.Contains(t, row.errMsg, "not a regular file")
+	require.NoError(t, os.Remove(conflict))
+	m, check = m.Update(keyText("R"))
+	m, _ = m.Update(check())
+	require.Equal(t, TrackStatusReady, row.status)
+	require.Empty(t, row.errMsg)
+}
+
+func TestLastMarkRemovedBeforeDownloadRequiresConfirmation(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.client = selectionClient{}
+	m.AddTracks([]model.Track{{ID: "1", Title: "Alpha", Available: true}, {ID: "2", Title: "Beta", Available: true}})
+	require.NoError(t, os.WriteFile(filepath.Join(m.downloadDir, "Alpha.mp3"), nil, 0600))
+	check := m.Init()
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, _ = m.Update(check())
+	m, cmd := m.Update(keyText("D"))
+	require.Nil(t, cmd)
+	require.Contains(t, m.errorMsg, "Press D again")
+	m, cmd = m.Update(keyText("D"))
+	require.True(t, m.isDownloading)
+	for cmd != nil {
+		m, cmd = m.Update(cmd())
+	}
+	require.Equal(t, 1, m.sessionSavedCount)
 }

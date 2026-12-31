@@ -578,6 +578,18 @@ func (c *Client) precheckDestination(trackCtx utils.TrackLogContext, filename st
 	return "", nil
 }
 
+// TrackDestinations lists local targets for the requested quality before any
+// network lookup. A fallback MP3 does not satisfy a lossless request.
+func TrackDestinations(track model.Track, dir string, options DownloadOptions) []string {
+	if options.FormatOrDefault() == AudioFormatFLAC {
+		return []string{
+			buildTrackFilenameWithExtension(track, dir, ".flac", options.FilenameSuffix),
+			buildTrackFilenameWithExtension(track, dir, ".m4a", options.FilenameSuffix),
+		}
+	}
+	return []string{buildTrackFilename(track, dir, options.FilenameSuffix)}
+}
+
 func buildTrackFilename(track model.Track, outputDir, filenameSuffix string) string {
 	return buildTrackFilenameWithExtension(track, outputDir, ".mp3", filenameSuffix)
 }

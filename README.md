@@ -46,7 +46,7 @@ Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmo
 
 1. YAMDL checks `token.txt` in the working directory. If prompted, paste the token into the masked field and press `Enter`. Choose `Y` to save it in plain text or `N` for this session. You can leave the field blank, but downloads may fail or contain only previews.
 2. On **Paste URL**, paste a link from **Share → Copy link** in Yandex Music and press `Enter`. To browse [your collection](#choose-a-source) instead, press `Shift+Tab`.
-3. Move with `↑` and `↓`, mark tracks with `Space`, then press uppercase `D`. With no marks, `D` downloads the whole queue.
+3. Move with `↑` and `↓`, mark tracks with `Space`, then press uppercase `D`. With no marks, `D` downloads the remaining tracks across the queue.
 4. Find your files in `./downloads` where you started YAMDL.
 
 If you see `Network or service error`, check your connection and press `Enter` to retry with the same token, even if it came from `token.txt`. If YAMDL reports an invalid token, enter a valid one.
@@ -141,9 +141,13 @@ Filtering, hiding duplicates and sorting preserve marks. Downloads follow the di
 
 ### Read the queue
 
-Starting a download with `D` or the `Download selected` button clears marks. The header counts the entire list, including files already on disk. The progress bar covers only the current run, even under a filter. In the [opening screenshot](#yandex-music-downloader), four of ten jobs have finished, two are active and four are queued.
+Opening a queue, changing the format or pressing `Shift+R` checks the expected filenames in the download directory in the background. MP3 mode looks for `.mp3`. FLAC mode accepts `.flac` or `.m4a`, so a local MP3 still lets you request lossless audio. Renamed files are not matched. A track found on disk loses its mark. If the check removes your last mark before you press `D`, the queue asks you to press `D` again before downloading all remaining tracks. If you already pressed `D` for that selection, the queue skips it without starting a full download.
 
-`processed` counts finished jobs, including errors and files that already existed. `saved` counts only newly saved files. Duplicates and unavailable tracks are excluded from the run.
+A directory or other non-regular file at the target path shows as an error. Press `i` for details. Once the conflict is resolved, press `Shift+R` to check again.
+
+`Download all` skips saved and detected files. If a check is running, the download waits for it to finish. Repeating `Shift+R` keeps the pending download. Going back cancels it. Starting a download with `D` or the `Download selected` button clears marks. The header counts the entire list, including files already on disk. The progress bar covers only the current run, even under a filter. In the [opening screenshot](#yandex-music-downloader), four of ten jobs have finished, two are active and four are queued.
+
+`processed` counts finished jobs, including errors and files first detected during the run. `saved` counts only newly saved files. Duplicates and unavailable tracks are excluded from the run.
 
 Supported terminals also show the percentage of jobs processed in the current run. Retrying failed tracks starts at 0% for those tracks alone. The terminal indicator clears when the run finishes or you cancel it.
 
@@ -179,7 +183,7 @@ For artists, a red warning above the list identifies albums that failed to load.
 Wait for the queue to stop.
 
 - **Failed tracks** — press `r` when you see `retry failed (N)` to retry all failed tracks, including those hidden by the filter. Retries use the current format and directory, preserving other marks and results.
-- **Moved or deleted files** — press `Shift+R` or select `R Refresh` in Actions to check completed and `On disk` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `D` to download again.
+- **Added, moved or deleted files** — press `Shift+R` or select `R Refresh` in Actions to check local files across the queue, including hidden rows. Newly found files show `On disk`. Missing files return to `Ready`. Press `Space` and `D` to download again.
 - **Cancelled downloads** — select unfinished tracks again once they return to `Ready`.
 
 <details>
@@ -236,9 +240,9 @@ Key | Action
 Key | Action
 --- | ---
 `1` / `2` | Choose MP3 / lossless for the next run
-`D` | Activate the download button from the list or controls. `Download selected` downloads marked tracks, including hidden ones. With no marks, `Download all` downloads the whole queue regardless of filters
+`D` | Activate the download button from the list or controls. `Download selected` downloads marked tracks, including hidden ones. With no marks, `Download all` downloads remaining tracks and retries errors regardless of filters
 `r` | Retry all failures, including hidden ones
-`Shift+R` | Refresh saved files without downloading
+`Shift+R` | Check for new and missing files without downloading
 
 #### Controls
 
