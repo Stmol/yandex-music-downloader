@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"ya-music/source"
 	"ya-music/utils"
@@ -22,22 +23,23 @@ import (
 )
 
 type collectionModel struct {
-	uid          int
-	cursor       int                  // Zero is Liked Tracks. Section headings are never selectable.
-	playlists    []collectionPlaylist // Immutable for the session. Nil until the first successful read.
-	filter       textinput.Model
-	matches      []collectionPlaylist // Nil when unfiltered. Keep the original refs even for identical titles.
-	beforeFilter int
-	help         bool
-	likes        []model.CollectionTrack
-	likesUUID    string
-	likesRead    *collectionRead
-	likesFailure collectionFailure
-	pendingLikes bool
-	listRead     *collectionRead
-	listFailure  collectionFailure
-	expired      bool
-	notice       collectionFailure
+	uid           int
+	cursor        int                  // Zero is Liked Tracks. Section headings are never selectable.
+	playlists     []collectionPlaylist // Immutable for the session. Nil until the first successful read.
+	filter        textinput.Model
+	matches       []collectionPlaylist // Nil when unfiltered. Keep the original refs even for identical titles.
+	beforeFilter  int
+	help          bool
+	likes         []model.CollectionTrack
+	likesProgress likesProgress
+	likesUUID     string
+	likesRead     *collectionRead
+	likesFailure  collectionFailure
+	pendingLikes  bool
+	listRead      *collectionRead
+	listFailure   collectionFailure
+	expired       bool
+	notice        collectionFailure
 }
 
 func newCollection(uid int) collectionModel {
@@ -48,9 +50,9 @@ func newCollection(uid int) collectionModel {
 }
 
 type collectionFailure struct {
-	label  string
-	retry  bool
-	resume *likesOpen
+	label   string
+	compact string
+	retry   bool
 }
 
 func (m *SourceModel) expireCollectionIfUnauthorized(unauthorized bool) bool {
@@ -85,27 +87,24 @@ func collectionError(err error, unavailable string) collectionFailure {
 }
 
 func collectionOpenFailure(msg sourceOpenMsg) collectionFailure {
-	if msg.read.likes != nil {
-		if msg.err != nil {
-			failure := collectionError(msg.err, "Liked tracks unavailable")
-			failure.retry = true
-			failure.resume = msg.read.likes
-			return failure
-		}
-		if len(msg.result.Tracks) == 0 {
-			return collectionFailure{label: "No track metadata"}
-		}
-		return collectionFailure{}
+	if msg.read.likes != nil && msg.err != nil {
+		failure := collectionError(msg.err, "Liked tracks unavailable")
+		failure.retry = true
+		return failure
 	}
 	if errors.Is(msg.err, ya.ErrIncompletePlaylist) {
 		return collectionFailure{label: "Incomplete playlist", retry: true}
 	}
-	if msg.err != nil || msg.result.Tracks == nil {
+	if msg.err != nil || (msg.read.likes == nil && msg.result.Tracks == nil) {
 		return collectionError(msg.err, "Playlist unavailable")
 	}
 	if len(msg.result.Tracks) == 0 {
 		if msg.skipped > 0 {
-			return collectionFailure{label: fmt.Sprintf("%d skipped: missing metadata", msg.skipped), retry: true}
+			return collectionFailure{
+				label:   trackCountLabel(msg.skipped) + " missing metadata",
+				compact: fmt.Sprintf("%d missing", msg.skipped),
+				retry:   true,
+			}
 		}
 		return collectionFailure{label: "Empty playlist"}
 	}
@@ -316,20 +315,62 @@ func (c *collectionModel) updateFilter(msg tea.Msg, key string) tea.Cmd {
 	if c.filter.Value() != before {
 		c.matches = nil
 		if query := strings.TrimSpace(c.filter.Value()); query != "" {
-			titles := make([]string, len(c.playlists))
-			for i, p := range c.playlists {
-				titles[i] = p.title
-			}
-			ranks := list.UnsortedFilter(query, titles)
-			c.matches = make([]collectionPlaylist, len(ranks))
-			for i, r := range ranks {
-				c.matches[i] = c.playlists[r.Index]
-				c.matches[i].matched = r.MatchedIndexes
-			}
+			c.matches = filterPlaylists(c.playlists, query)
 		}
 		c.cursor = 1 // No row is selected if there are no matches.
 	}
 	return cmd
+}
+
+func filterPlaylists(rows []collectionPlaylist, query string) []collectionPlaylist {
+	titles := make([]string, len(rows))
+	for i, row := range rows {
+		titles[i] = row.title
+	}
+	ranks := list.UnsortedFilter(query, titles)
+	prefix := make([]collectionPlaylist, 0, len(ranks)) // Non-nil even when nothing matched.
+	var contains, fuzzy []collectionPlaylist
+	for _, rank := range ranks {
+		row := rows[rank.Index]
+		row.matched = rank.MatchedIndexes
+		start := playlistMatchStart(row.title, query)
+		if start < 0 {
+			fuzzy = append(fuzzy, row)
+			continue
+		}
+		// Prefer a contiguous match even if Bubbles scored scattered letters higher.
+		for i := range row.matched {
+			row.matched[i] = start + i
+		}
+		if start == 0 {
+			prefix = append(prefix, row)
+		} else {
+			contains = append(contains, row)
+		}
+	}
+	return append(append(prefix, contains...), fuzzy...)
+}
+
+// Slide a query-sized rune window. EqualFold can match runes of different byte lengths.
+func playlistMatchStart(title, query string) int {
+	end := 0
+	for range query {
+		_, size := utf8.DecodeRuneInString(title[end:])
+		end += size
+	}
+	offset := 0
+	for start := range title {
+		if strings.EqualFold(title[start:end], query) {
+			return offset
+		}
+		if end == len(title) {
+			break
+		}
+		_, size := utf8.DecodeRuneInString(title[end:])
+		end += size
+		offset++
+	}
+	return -1
 }
 
 // Reserve three masthead rows, two headings, Liked Tracks and a two-line footer.
@@ -454,6 +495,10 @@ func (m SourceModel) updateCollection(msg tea.Msg) (SourceModel, tea.Cmd) {
 }
 
 func (m SourceModel) renderCollection() string {
+	// Keep the previous frame until the cached result reaches the update loop.
+	if m.opening != nil && m.opening.cached {
+		m.opening = nil
+	}
 	c := m.collection
 	if c.uid <= 0 {
 		prompt := "Sign in to browse your collection."
@@ -493,7 +538,7 @@ func (m SourceModel) renderCollection() string {
 		}
 		if m.width >= 48 && m.height >= 14 {
 			lines = append(lines, "",
-				m.theme.muted.Render("Counts show source totals, including skips."),
+				m.theme.muted.Render("Counts show source totals, not queue size."),
 				m.theme.muted.Render("Press D in the queue to start downloading."))
 		}
 		return strings.Join(lines, "\n")
@@ -502,7 +547,12 @@ func (m SourceModel) renderCollection() string {
 	start, size := m.collectionPage()
 	end := min(start+size, len(rows))
 	section := m.playlistHeading(heading("MY PLAYLISTS"), start, end, len(rows))
-	lines := []string{heading("FAVORITES"), m.collectionRow(0, "♥", collectionPlaylist{title: likedTitle}), section}
+	lines := []string{heading("FAVORITES"), m.collectionRow(0, likedIcon, collectionPlaylist{title: likedTitle})}
+	if m.height >= 12 {
+		lines = append(lines, "")
+	}
+	lines = append(lines, section)
+	pageEnd := len(lines) + size
 	for i, p := range rows[start:end] {
 		lines = append(lines, m.collectionRow(start+i+1, "♪", p))
 	}
@@ -525,7 +575,7 @@ func (m SourceModel) renderCollection() string {
 	case len(rows) == 0:
 		lines = append(lines, m.theme.muted.Render("    No matches"))
 	}
-	for len(lines) < size+3 {
+	for len(lines) < pageEnd {
 		lines = append(lines, "")
 	}
 	return strings.Join(append(lines, m.theme.divider.Render(strings.Repeat("─", m.width)), m.collectionHints()), "\n")
@@ -620,11 +670,19 @@ func (m SourceModel) collectionHints() string {
 	return m.tabHints(keys)
 }
 
+func trackCountLabel(count int) string {
+	if count == 1 {
+		return "1 track"
+	}
+	return fmt.Sprintf("%d tracks", count)
+}
+
+const likedIcon = "❤\ufe0e"
 const likedTitle = "Liked Tracks"
 
 // Leave space for the source name. Narrow screens put the action in the footer.
 func (m SourceModel) inlineRetry() bool {
-	return m.width >= lipgloss.Width("> ♥  ")+len(likedTitle)+1+lipgloss.Width(m.collection.notice.label+"  r Retry")
+	return m.width >= lipgloss.Width("> "+likedIcon+"  ")+len(likedTitle)+1+lipgloss.Width(m.collection.notice.label+"  r Retry")
 }
 
 func (m SourceModel) collectionRow(index int, icon string, p collectionPlaylist) string {
@@ -648,10 +706,7 @@ func (m SourceModel) collectionRow(index int, icon string, p collectionPlaylist)
 	}
 	var count, suffix string
 	if p.count != nil {
-		label := fmt.Sprintf("%d tracks", *p.count)
-		if *p.count == 1 {
-			label = "1 track"
-		}
+		label := trackCountLabel(*p.count)
 		if len(label) > maxDetail || index == 0 && len(label) > detailWidth {
 			label = strconv.Itoa(*p.count)
 		}
@@ -660,9 +715,9 @@ func (m SourceModel) collectionRow(index int, icon string, p collectionPlaylist)
 	switch {
 	case selected && m.opening != nil:
 		label := "Loading..."
-		if likes := m.opening.likes; likes != nil {
+		if m.opening.likes != nil {
 			count = ""
-			progress := fmt.Sprintf("%d/%d", likes.done, len(c.likes))
+			progress := fmt.Sprintf("%d/%d", c.likesProgress.done, len(c.likes))
 			label = "Metadata " + progress
 			if len(label) > detailWidth {
 				label = progress
@@ -680,7 +735,14 @@ func (m SourceModel) collectionRow(index int, icon string, p collectionPlaylist)
 			failure = muted
 			count = ""
 		}
-		suffix = failure.Render(ansi.Truncate(c.notice.label, maxDetail, "…"))
+		label := c.notice.label
+		if c.notice.compact != "" {
+			count = ""
+			if len(label) > maxDetail {
+				label = c.notice.compact
+			}
+		}
+		suffix = failure.Render(ansi.Truncate(label, maxDetail, "…"))
 		if c.notice.retry && m.inlineRetry() {
 			suffix += muted.Render("  r Retry")
 		}

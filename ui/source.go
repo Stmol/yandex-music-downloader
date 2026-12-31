@@ -19,7 +19,8 @@ import (
 type sourceRead struct {
 	cancel     context.CancelFunc
 	collection bool
-	likes      *likesOpen
+	likes      *ya.Client
+	cached     bool
 }
 
 type sourceOpenMsg struct {

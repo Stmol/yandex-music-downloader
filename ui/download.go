@@ -893,8 +893,11 @@ func (m DownloadModel) headerBlock() string {
 	width := m.queueWidth()
 	header := m.renderQueueHeader()
 	if m.skippedTracks > 0 {
-		warning := fmt.Sprintf("%d skipped: missing metadata", m.skippedTracks)
-		header += "\n" + m.theme.failure.Render(ansi.Truncate(warning, width, "…"))
+		notice := trackCountLabel(m.skippedTracks) + " not in queue: missing metadata"
+		if len(notice) > width {
+			notice = fmt.Sprintf("%d omitted: no metadata", m.skippedTracks)
+		}
+		header += "\n" + m.theme.muted.Render(ansi.Truncate(notice, width, "…"))
 	}
 	if m.skippedAlbumsMsg != "" {
 		lines := maxSkippedAlbumsLines

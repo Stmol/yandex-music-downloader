@@ -127,6 +127,32 @@ func TestOpenOwnPlaylists(t *testing.T) {
 	require.Equal(t, []string{list, list, "/playlist/" + uuid, "/users/42/playlists/9", "/users/42/playlists/3"}, paths)
 }
 
+func TestPlaylistFilterRanksAndHighlights(t *testing.T) {
+	m := NewSourceModel(nil)
+	m.collectionOpen, m.collection.uid = true, 42
+	for _, title := range []string{"Earth opus", "Top 3", "Top 1", "Top 2", "Road TOP", "T O P", "Тест T o p TOP"} {
+		m.collection.playlists = append(m.collection.playlists, collectionPlaylist{title: title})
+	}
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(tea.PasteMsg{Content: "TOP"})
+	rows := m.collection.rows()
+	require.Len(t, rows, 7)
+	for i, original := range []int{1, 2, 3, 4, 6, 0, 5} {
+		require.Equal(t, m.collection.playlists[original].title, rows[i].title)
+	}
+	require.Equal(t, []int{11, 12, 13}, rows[4].matched)
+	require.Equal(t, []int{0, 2, 4}, rows[6].matched)
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	require.Contains(t, ansi.Strip(m.render()), "> ♪  Top 3")
+	m, _ = m.Update(keyCode(tea.KeyEsc))
+	require.Equal(t, "Earth opus", m.collection.rows()[0].title)
+
+	rows = filterPlaylists([]collectionPlaylist{{title: "Mix ΟΣ"}, {title: "ος"}, {title: "Ο Σ ος"}}, "ΟΣ")
+	require.Len(t, rows, 3)
+	require.Equal(t, "ος", rows[0].title)
+	require.Equal(t, []int{4, 5}, rows[2].matched)
+}
+
 func TestCollectionMatchFocusAndClipping(t *testing.T) {
 	m := NewSourceModel(nil)
 	m.collectionOpen, m.collection.uid = true, 42
@@ -137,7 +163,9 @@ func TestCollectionMatchFocusAndClipping(t *testing.T) {
 	m, _ = m.Update(tea.PasteMsg{Content: "ёлка"})
 	row := func() string {
 		t.Helper()
-		line := strings.Split(m.renderCollection(), "\n")[3]
+		lines := strings.Split(m.renderCollection(), "\n")
+		require.Empty(t, lines[2])
+		line := lines[4]
 		require.Equal(t, m.width, lipgloss.Width(line))
 		require.Regexp(t, "界+…Ёлка́…🎶+ +36 tracks$", ansi.Strip(line))
 		return line
@@ -158,6 +186,8 @@ func TestCollectionMatchFocusAndClipping(t *testing.T) {
 }
 
 func TestCollectionInlineProgress(t *testing.T) {
+	require.Equal(t, 1, ansi.StringWidth(likedIcon))
+	require.Equal(t, 1, lipgloss.Width(likedIcon))
 	m := NewSourceModel(nil)
 	m.collectionOpen, m.collection.uid = true, 42
 	m.collection.likesRead = &collectionRead{}
@@ -171,13 +201,14 @@ func TestCollectionInlineProgress(t *testing.T) {
 	m.collection.pendingLikes = false
 	m.collection.likesRead = nil
 	m.collection.likes = make([]model.CollectionTrack, 128)
-	m.opening = &sourceRead{likes: &likesOpen{done: 50}}
+	m.collection.likesProgress.done = 50
+	m.opening = &sourceRead{likes: ya.NewClient(nil)}
 	for _, width := range []int{29, 64} {
 		m.Resize(width, 20)
 		muted := m.theme.muted.Background(m.theme.surface)
 		lines := strings.Split(m.renderCollection(), "\n")
 		require.Equal(t, m.width, lipgloss.Width(lines[1]))
-		require.Contains(t, ansi.Strip(lines[1]), "> ♥  Liked Tracks")
+		require.Contains(t, ansi.Strip(lines[1]), "> "+likedIcon+"  Liked Tracks")
 		label := "50/128"
 		if width == 64 {
 			label = "Metadata " + label
@@ -230,7 +261,14 @@ func TestCollectionStatusAndActions(t *testing.T) {
 	c.likesRead, c.cursor = nil, 0
 	c.likes = make([]model.CollectionTrack, 125)
 	c.notice = collectionFailure{label: "Liked tracks unavailable", retry: true}
-	require.Contains(t, ansi.Strip(m.render()), "> ♥  Likes ")
+	require.Contains(t, ansi.Strip(m.render()), "> "+likedIcon+"  Likes ")
+
+	c.likes = make([]model.CollectionTrack, 1000)
+	c.notice = collectionOpenFailure(sourceOpenMsg{read: &sourceRead{likes: ya.NewClient(nil)}, skipped: len(c.likes)})
+	m.Resize(29, 10)
+	view = ansi.Strip(m.render())
+	require.Contains(t, view, "1000 missing")
+	require.Equal(t, 1, strings.Count(view, "r Retry"))
 }
 
 func TestCollectionFilterAndPaging(t *testing.T) {
@@ -272,7 +310,7 @@ func TestCollectionFilterAndPaging(t *testing.T) {
 	require.Nil(t, send(keyCode(tea.KeyEnter)))
 	require.True(t, c.filter.Focused())
 	require.Contains(t, view(), "No matches")
-	require.NotContains(t, view(), "> ♥")
+	require.NotContains(t, view(), "> "+likedIcon)
 	send(keyCode(tea.KeyEsc))
 	require.Contains(t, view(), "> ♪  Other")
 	send(tea.WindowSizeMsg{Width: 64, Height: 20})
@@ -302,7 +340,7 @@ func TestCollectionFilterAndPaging(t *testing.T) {
 	send(keyCode(tea.KeyPgUp))
 	require.Contains(t, view(), "> ♪  Музыка 01")
 	send(keyCode(tea.KeyHome))
-	require.Contains(t, view(), "> ♥")
+	require.Contains(t, view(), "> "+likedIcon)
 	send(keyCode(tea.KeyEsc))
 	require.Contains(t, view(), "> ♪  Other")
 }
@@ -436,11 +474,11 @@ func TestCollectionPlaylistMetadata(t *testing.T) {
 	require.Contains(t, ansi.Strip(root.View().Content), "Incomplete playlist")
 	send(send(keyText("r"))().(tea.BatchMsg)[0]())
 	require.Equal(t, UiStateSelectSource, root.initState)
-	require.Contains(t, ansi.Strip(root.View().Content), "2 skipped")
+	require.Contains(t, ansi.Strip(root.View().Content), "2 tracks missing metadata")
 	send(send(keyText("r"))().(tea.BatchMsg)[0]())
 	require.Equal(t, []string{path, path, "/tracks", path, "/tracks"}, paths)
 	require.Equal(t, UiStateDownloading, root.initState)
-	require.Contains(t, root.View().Content, "2 skipped")
+	require.Contains(t, root.View().Content, "2 tracks not in queue: missing metadata")
 	send(keyText("o"))
 	rows := root.downloadModel.trackList.VisibleItems()
 	require.Len(t, rows, 3)
