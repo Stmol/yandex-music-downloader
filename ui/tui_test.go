@@ -226,6 +226,8 @@ func TestTerminalProgressFollowsOnlyCurrentSession(t *testing.T) {
 	require.Equal(t, 2, d.sessionSavedCount)
 	require.Nil(t, root.View().ProgressBar)
 
+	cmd = update(keyText("R"))
+	update(cmd())
 	cmd = update(keyText("D"))
 	require.NotNil(t, root.View().ProgressBar)
 	update(keyText("q"))
@@ -263,10 +265,11 @@ func TestDelayedBackCannotResetNewDownloadSession(t *testing.T) {
 		return cmd
 	}
 	root.prepareSourceRead()
-	update(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{
+	check := update(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{
 		{ID: "1", Title: "One", Available: true},
 		{ID: "2", Title: "Two", Available: true},
 	}}})
+	update(check())
 	back := update(keyText("b"))
 	require.NotNil(t, back)
 	start := update(keyText("D"))
@@ -505,12 +508,13 @@ func TestBackgroundNotificationPerRun(t *testing.T) {
 	require.Contains(t, ansi.Strip(root.View().Content), "n alerts on")
 	update(BackToURLMsg{})
 	root.prepareSourceRead()
-	update(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{
+	check := update(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{
 		{ID: "1", Title: "One", Available: true},
 		{ID: "2", Title: "Two", Available: true},
 		{ID: "3", Title: "Three", Available: true},
 		{ID: "4", Title: "Other", Available: true},
 	}}})
+	update(check())
 	d := &root.downloadModel
 	for _, row := range d.tracksProgress {
 		if row.track.ID != "4" {

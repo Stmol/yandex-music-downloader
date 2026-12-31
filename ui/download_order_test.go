@@ -146,5 +146,5 @@ func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
 	assert.Equal(t, TrackStatusDownloaded, zoo.status)
 	assert.Equal(t, "Zoo.mp3", zoo.filename)
 	assert.Equal(t, "Downloaded: Zoo.mp3", m.selectedTrackInfo)
-	assert.Equal(t, []string{away.uid, ocean.uid, zoo.uid}, run())
+	assert.Equal(t, []string{away.uid}, run())
 }
