@@ -261,6 +261,8 @@ func (m SourceModel) renderExamples() string {
 	return strings.Join(lines, "\n")
 }
 
+const sourceMastheadRows = 3 // Two logo rows and the gap above the form.
+
 func (m SourceModel) render() string {
 	if m.collectionOpen {
 		return m.withTabs(m.renderCollection())
@@ -298,7 +300,14 @@ func (m SourceModel) render() string {
 		list = "\n" + m.renderExamples()
 	}
 	form := title + "\n\n" + input + "\n" + status + "\n\n" + hints
-	if lipgloss.Height(form+list) > m.height {
+	bodyHeight := m.height
+	if list != "" {
+		bodyHeight -= sourceMastheadRows
+		if lipgloss.Height(form+list) > bodyHeight {
+			form = strings.Join([]string{title, input, status, hints}, "\n")
+		}
+	}
+	if lipgloss.Height(form+list) > bodyHeight {
 		available := m.height + rootTopPadding
 		if lipgloss.Height(input+"\n"+status+"\n"+hints+list) > available {
 			// At 29x12 the examples need nine rows of their own.
@@ -318,7 +327,7 @@ func (m SourceModel) render() string {
 			input = m.urlInput.View()
 		}
 		form = input + footer
-	} else if list != "" && lipgloss.Height(form+list) < m.height {
+	} else if list != "" && lipgloss.Height(form+list) < bodyHeight {
 		list = "\n" + list
 	}
 	return m.withTabs(form + list)
@@ -364,7 +373,7 @@ func (m SourceModel) withTabs(body string) string {
 		tabs = tab("URL", !m.collectionOpen) + "  " + tab("Collection", m.collectionOpen)
 	}
 	spare := m.height + rootTopPadding - lipgloss.Height(body)
-	if spare >= 3 && lipgloss.Width(m.theme.logo)+3+lipgloss.Width(tabs) <= m.width {
+	if spare >= sourceMastheadRows && lipgloss.Width(m.theme.logo)+3+lipgloss.Width(tabs) <= m.width {
 		return lipgloss.JoinHorizontal(lipgloss.Top, m.theme.logo, "   ", tabs) + "\n\n" + body
 	}
 	if spare > 0 {

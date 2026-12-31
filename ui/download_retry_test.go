@@ -251,6 +251,8 @@ func TestNextErrorAcrossFilteredPages(t *testing.T) {
 	jump(b, 1)
 	require.False(t, m.isDownloading)
 	m, _ = m.Update(keyText("o"))
+	require.Equal(t, a.uid, m.trackList.SelectedItem().(TrackListItem).uid)
+	jump(b, 2)
 	jump(d, 3)
 	jump(c, 0)
 	m.isDownloading = true

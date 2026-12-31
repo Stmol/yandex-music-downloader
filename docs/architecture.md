@@ -63,6 +63,8 @@ personal playlists and liked track references independently. The CLI and
 URL tab never request those lists. Each read has a cancellation context.
 The UI ignores replies from obsolete reads and preserves the URL draft,
 selected collection row and playlist title filter across tab switches.
+Collection pages reserve space for two lines of shortcuts so the list never
+uses the top margin reserved for the source tabs in a standard terminal.
 
 `source` resolves collection entries in batches of up to 50. It uses embedded
 metadata when possible, restores source order after lookups and only accepts
@@ -75,7 +77,10 @@ liked track batches in memory so reopening the list can resume a partial read.
 
 `ui.DownloadModel` owns the queue. Each row has a stable ID so marks and
 progress stay attached to the same track across filters, pages, and changes
-between title and source order. Starting a run copies remaining rows, marked rows,
+between title and source order. Changing the sort order selects the first
+visible row of the current page after reapplying the track filter. The details
+panel and artwork follow the new selection.
+Starting a run copies remaining rows, marked rows,
 or failed rows in the chosen order. A retry captures failed row IDs at keypress.
 A pending check can remove files found on disk from that set. Resolved conflicts
 remain eligible, new failures stay outside the run and unrelated marks survive.

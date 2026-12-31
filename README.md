@@ -229,7 +229,7 @@ Key | Action
 `i` | Show or hide track details
 `K` / `J` | Scroll details up or down
 `/` → `Enter` → `Esc` | Type, apply and clear a title, version or artist filter
-`o` | Toggle title (default) and source order. The bottom hints show the current order
+`o` | Switch between title order (default) and source order. The cursor moves to the first row of the current page, even under a filter. The bottom hints show the current order
 `t` | Show or hide duplicates
 
 #### Selection
