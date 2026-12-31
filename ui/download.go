@@ -1110,6 +1110,7 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancelSession = cancel
 	session := NewDownloadSession(m.client, downloadLogger(m.client), m.downloadOptions, targetDir)
+	session.filenameSuffixes = queueFilenameSuffixes(m.sourceTracks)
 	if m.concurrency > 0 {
 		session.concurrency = m.concurrency
 	}
@@ -1704,9 +1705,11 @@ func sortTracksByTitle(tracks []*TrackProgress) {
 }
 
 func findDuplicates(tracks []*TrackProgress) {
+	const toleranceMS = 2000
 	type trackName struct{ title, artists string }
 	seenIDs := make(map[model.FlexibleID]bool, len(tracks))
-	seenNames := make(map[trackName]bool, len(tracks))
+	candidates := make(map[trackName][]*model.Track, len(tracks))
+	sameArtist := func(a, b model.Artist) bool { return a.Name == b.Name }
 
 	for _, tp := range tracks {
 		if tp.status == TrackStatusNotAvailable {
@@ -1715,7 +1718,13 @@ func findDuplicates(tracks []*TrackProgress) {
 
 		id := tp.track.ID
 		name := trackName{tp.track.FullTitle(), tp.track.ArtistsString()}
-		if seenIDs[id] || seenNames[name] {
+		duration := tp.track.DurationMS
+		if seenIDs[id] || duration > 0 && slices.ContainsFunc(candidates[name], func(previous *model.Track) bool {
+			diff := previous.DurationMS - duration
+			// A single artist's name can contain the display separator ", ".
+			return -toleranceMS <= diff && diff <= toleranceMS &&
+				slices.EqualFunc(previous.Artists, tp.track.Artists, sameArtist)
+		}) {
 			tp.status = TrackStatusDuplicate
 			continue
 		}
@@ -1723,7 +1732,9 @@ func findDuplicates(tracks []*TrackProgress) {
 		if id != "" {
 			seenIDs[id] = true
 		}
-		seenNames[name] = true
+		if duration > 0 {
+			candidates[name] = append(candidates[name], tp.track)
+		}
 	}
 }
 

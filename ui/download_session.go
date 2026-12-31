@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"sync"
 	"ya-music/internal/batch"
 	"ya-music/utils"
@@ -33,11 +35,45 @@ type DownloadSessionEvent struct {
 }
 
 type DownloadSession struct {
-	client      downloadTrackClient
-	logger      *utils.DownloadLogger
-	options     ya.DownloadOptions
-	outputDir   string
-	concurrency int
+	client           downloadTrackClient
+	logger           *utils.DownloadLogger
+	options          ya.DownloadOptions
+	outputDir        string
+	concurrency      int
+	filenameSuffixes map[string]string
+}
+
+// Use the full source queue so marking, sorting or retrying one version keeps
+// the same output path. Never append arbitrary provider text to a filename.
+func queueFilenameSuffixes(rows []*TrackProgress) map[string]string {
+	groups := make(map[string][]*TrackProgress)
+	for _, row := range rows {
+		if row.status == TrackStatusDuplicate || row.status == TrackStatusNotAvailable {
+			continue
+		}
+		key := strings.ToLower(ya.TrackFilenameKey(*row.track))
+		groups[key] = append(groups[key], row)
+	}
+
+	suffixes := make(map[string]string)
+	for key, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
+		for i, row := range group {
+			id := row.track.ID.String()
+			if _, err := strconv.ParseUint(id, 10, 64); err != nil {
+				id = fmt.Sprintf("row-%d", i+1)
+			}
+			suffix := "[" + id + "]"
+			// A different track may already have the suffixed title.
+			for n := 2; groups[strings.ToLower(key+" "+suffix)] != nil; n++ {
+				suffix = fmt.Sprintf("[%s-%d]", id, n)
+			}
+			suffixes[row.uid] = suffix
+		}
+	}
+	return suffixes
 }
 
 func NewDownloadSession(
@@ -137,7 +173,11 @@ func (s *DownloadSession) runTrack(item TrackProgress, events chan<- DownloadSes
 		"stage", "download_track",
 	)
 
-	filePath, err := s.client.DownloadTrackWithOptions(*item.track, s.outputDir, s.options)
+	options := s.options
+	if suffix := s.filenameSuffixes[item.uid]; suffix != "" {
+		options.FilenameSuffix = suffix
+	}
+	filePath, err := s.client.DownloadTrackWithOptions(*item.track, s.outputDir, options)
 	if err != nil {
 		item.status = TrackStatusError
 		item.errMsg = err.Error()

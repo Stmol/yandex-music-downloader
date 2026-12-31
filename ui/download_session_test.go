@@ -59,6 +59,41 @@ func readyProgress(uid string) []TrackProgress {
 	}}
 }
 
+func TestQueueFilenameSuffixesIgnoreCase(t *testing.T) {
+	rows := []*TrackProgress{
+		{uid: "a", track: &model.Track{ID: "1", Title: "Song"}},
+		{uid: "b", track: &model.Track{ID: "2", Title: "SONG"}},
+		{uid: "c", track: &model.Track{ID: "3", Title: "song [1]"}},
+	}
+	assert.Equal(t, map[string]string{"a": "[1-2]", "b": "[2]"}, queueFilenameSuffixes(rows))
+}
+
+func TestDownloadSessionUsesFullQueueForFilenameSuffixes(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.AddTracks([]model.Track{
+		{ID: "101", Title: "Song", Available: true},
+		{ID: "102", Title: "Song", Available: true},
+		{ID: "103", Title: "Solo", Available: true},
+		{ID: "101", Title: "Solo", Available: true}, // Duplicate ID.
+		{ID: "104", Title: "Solo"},                  // Unavailable.
+	})
+
+	for i, suffix := range []string{"[101]", "[102]", ""} {
+		row := m.sourceTracks[i]
+		m.client = retryClient{download: func(track model.Track, _ string, options ya.DownloadOptions) (string, error) {
+			assert.Equal(t, row.track.ID, track.ID)
+			assert.Equal(t, suffix, options.FilenameSuffix, "track %s", track.ID)
+			return track.Title + options.FilenameSuffix + ".mp3", nil
+		}}
+		m.marked[row.uid] = true
+		for cmd := m.startDownloadSession(downloadQueue); cmd != nil; {
+			m, cmd = m.Update(cmd())
+		}
+		require.Equal(t, TrackStatusDownloaded, row.status)
+	}
+}
+
 func TestDownloadSessionEmitsSnapshotsWithoutMutatingInput(t *testing.T) {
 	input := readyProgress("track-1")
 	session := newTestSession(t, &fakeDownloadClient{filename: "downloads/Song.mp3"}, utils.NewDownloadLoggerForWriter(io.Discard))

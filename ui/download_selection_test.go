@@ -24,9 +24,9 @@ func TestDuplicateDetectionKeepsAvailableTracksSelectable(t *testing.T) {
 		{ID: "1", Title: "Alpha", Available: true},
 		{ID: "1", Title: "Alpha"},
 		{ID: "1", Title: "Alternate", Available: true},
-		{Title: "Beta", Artists: []model.Artist{{Name: "First"}}, Available: true},
-		{Title: "Beta", Artists: []model.Artist{{Name: "Second"}}, Available: true},
-		{Title: "Beta", Artists: []model.Artist{{Name: "First"}}, Available: true},
+		{Title: "Beta", Artists: []model.Artist{{Name: "First"}}, DurationMS: 180000, Available: true},
+		{Title: "Beta", Artists: []model.Artist{{Name: "Second"}}, DurationMS: 180000, Available: true},
+		{Title: "Beta", Artists: []model.Artist{{Name: "First"}}, DurationMS: 180000, Available: true},
 	})
 	for i, want := range []TrackStatus{
 		TrackStatusNotAvailable, TrackStatusReady, TrackStatusNotAvailable,

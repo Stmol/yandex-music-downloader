@@ -40,9 +40,10 @@ func addReadyTracks(m *DownloadModel, count int) {
 	tracks := make([]model.Track, count)
 	for i := range tracks {
 		tracks[i] = model.Track{
-			ID:        model.FlexibleID(uuid.NewString()),
-			Title:     "Track",
-			Available: true,
+			ID:         model.FlexibleID(uuid.NewString()),
+			Title:      "Track",
+			DurationMS: 180000,
+			Available:  true,
 		}
 	}
 	m.AddTracks(tracks)
@@ -742,20 +743,36 @@ func TestSortTracksByTitle(t *testing.T) {
 }
 
 func TestFindDuplicates(t *testing.T) {
-	id1 := uuid.New()
-	tracks := []*TrackProgress{
-		{track: &model.Track{ID: model.FlexibleID(id1.String()), Title: "Same"}},
-		{track: &model.Track{ID: model.FlexibleID(id1.String()), Title: "Same"}},
-		{track: &model.Track{ID: model.FlexibleID(uuid.New().String()), Title: "Same"}},
-		{track: &model.Track{ID: model.FlexibleID(uuid.New().String()), Title: "Unique"}},
+	artists := []model.Artist{{Name: "A"}, {Name: "B"}}
+	rows := []struct {
+		track model.Track
+		want  TrackStatus
+	}{
+		{model.Track{ID: "1", Title: "Song", Artists: artists, DurationMS: 180000}, TrackStatusReady},
+		{model.Track{ID: "2", Title: "Song", Artists: artists, DurationMS: 182000}, TrackStatusDuplicate},
+		// The preceding duplicate contributes neither its ID nor its duration.
+		{model.Track{ID: "2", Title: "Song", Artists: artists, DurationMS: 182001}, TrackStatusReady},
+		{model.Track{ID: "3", Title: "Song", Artists: artists, DurationMS: 178000}, TrackStatusDuplicate},
+		{model.Track{ID: "4", Title: "Song", Artists: artists, DurationMS: 184001}, TrackStatusDuplicate},
+		{model.Track{ID: "5", Title: "Song", Artists: artists, DurationMS: 177999}, TrackStatusReady},
+		{model.Track{ID: "6", Title: "Song", Artists: artists, DurationMS: 180000, Version: "Live"}, TrackStatusReady},
+		{model.Track{ID: "7", Title: "Song", Artists: []model.Artist{artists[1], artists[0]}, DurationMS: 180000}, TrackStatusReady},
+		{model.Track{ID: "10", Title: "Song", Artists: []model.Artist{{Name: "A, B"}}, DurationMS: 180000}, TrackStatusReady},
+		{model.Track{ID: "8", Title: "Song", Artists: artists}, TrackStatusReady},
+		{model.Track{ID: "9", Title: "Song", Artists: artists}, TrackStatusReady},
+		{model.Track{ID: "1", Title: "Other"}, TrackStatusDuplicate},
+		{model.Track{Title: "Short", DurationMS: -1}, TrackStatusReady},
+		{model.Track{Title: "Short", DurationMS: 1000}, TrackStatusReady},
+		{model.Track{Title: "Short"}, TrackStatusReady},
 	}
-
+	tracks := make([]*TrackProgress, len(rows))
+	for i := range rows {
+		tracks[i] = &TrackProgress{track: &rows[i].track}
+	}
 	findDuplicates(tracks)
-
-	assert.Equal(t, TrackStatusReady, tracks[0].status)
-	assert.Equal(t, TrackStatusDuplicate, tracks[1].status)
-	assert.Equal(t, TrackStatusDuplicate, tracks[2].status)
-	assert.Equal(t, TrackStatusReady, tracks[3].status)
+	for i, row := range rows {
+		assert.Equal(t, row.want, tracks[i].status, "source row %d", i)
+	}
 }
 
 func TestDownloadProgressUpdateAppliesWorkerSnapshot(t *testing.T) {
