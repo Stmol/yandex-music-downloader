@@ -230,7 +230,7 @@ func (c *Client) LikedTracks(uid int) ([]model.CollectionTrack, string, error) {
 	return library.Tracks, library.PlaylistUUID.String(), nil
 }
 
-func (c *Client) Tracks(ids []string) ([]model.Track, error) {
+func (c *Client) Tracks(ids []string) ([]model.CollectionMetadata, error) {
 	body, err := c.httpClient.PostAPIForm(baseURL+"/tracks", url.Values{
 		"track-ids":      ids,
 		"with-positions": {"true"},
@@ -245,14 +245,7 @@ func (c *Client) Tracks(ids []string) ([]model.Track, error) {
 	if json.Unmarshal(body, &data) != nil || data.Result == nil || data.Error != nil {
 		return nil, errors.New("invalid tracks response")
 	}
-	tracks := make([]model.Track, 0, len(data.Result))
-	for _, item := range data.Result {
-		if item.Available != nil {
-			item.Track.Available = *item.Available
-			tracks = append(tracks, item.Track)
-		}
-	}
-	return tracks, nil
+	return data.Result, nil
 }
 
 func (c *Client) UserPlaylists(uid int) ([]model.PlaylistSummary, error) {

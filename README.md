@@ -115,6 +115,7 @@ YAMDL starts with a dark palette and switches to a light one if the terminal rep
 - Move with `↑` / `↓`, change pages with `←` / `→` and jump to **Liked Tracks** with `Home`. Press `?` for help.
 - Press `/` to filter playlist titles. Matches at the start come first, followed by matches elsewhere in the title, then fuzzy matches. If there are matches, press `Enter` to apply the filter, then `Enter` again to open the selected row. The queue has its own track filter.
 - Counts show the original number of tracks. Check the queue for `Ready` tracks. The queue shows how many entries were left out because metadata was missing. Tracks with known metadata but no access appear as `Not available`. If the playlist is incomplete, press `r` to retry.
+- If the saved album is missing, YAMDL uses the current album when it can confirm the same track and identify a single release. If Yandex Music offers a replacement, YAMDL shows the original as `Not available` when its metadata is known and skips the replacement.
 - YAMDL keeps completed batches of **Liked Tracks** metadata in memory for the session. After a cancellation or rate limit, reopen **Liked Tracks** to resume from the unfinished batch.
 - Press `Esc` to cancel a read or clear the filter. If one list fails to load and your session is still valid, you can still use the other one. Follow the retry hint (`r` or `Enter`).
 
