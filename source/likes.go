@@ -12,7 +12,7 @@ import (
 const CollectionBatchSize = 50
 
 // ResolveCollectionPlaylist discards partial results if an entire batch fails.
-func ResolveCollectionPlaylist(ctx context.Context, entries []model.CollectionTrack, load func([]string) ([]model.Track, error)) ([]model.Track, error) {
+func ResolveCollectionPlaylist(ctx context.Context, entries []model.CollectionTrack, load func([]string) ([]model.CollectionMetadata, error)) ([]model.Track, error) {
 	if entries == nil || len(entries) > 0 && !slices.ContainsFunc(entries, func(entry model.CollectionTrack) bool {
 		return strings.TrimSpace(entryID(entry).String()) != ""
 	}) {
@@ -34,15 +34,13 @@ func ResolveCollectionPlaylist(ctx context.Context, entries []model.CollectionTr
 
 // ResolveCollectionBatch restores source order after one unordered metadata lookup.
 // Missing entries are omitted, while unavailable tracks with metadata stay in the queue.
-func ResolveCollectionBatch(entries []model.CollectionTrack, load func([]string) ([]model.Track, error)) ([]model.Track, error) {
+func ResolveCollectionBatch(entries []model.CollectionTrack, load func([]string) ([]model.CollectionMetadata, error)) ([]model.Track, error) {
 	var ids []string
 	seen := make(map[string]bool)
 	embedded := make([]model.Track, len(entries))
 	for i, entry := range entries {
-		nested := entry.Embedded.Track
-		if entry.Embedded.Available != nil && usableTrack(nested) && nested.ID == entryID(entry) {
-			nested.Available = *entry.Embedded.Available
-			if track, ok := matchingRelease([]model.Track{nested}, entry.AlbumID); ok {
+		if entry.Embedded.ID == entryID(entry) {
+			if track, ok := matchingRelease([]model.CollectionMetadata{entry.Embedded}, entry.AlbumID); ok {
 				embedded[i] = track
 				continue
 			}
@@ -60,16 +58,14 @@ func ResolveCollectionBatch(entries []model.CollectionTrack, load func([]string)
 		}
 	}
 
-	byID := make(map[model.FlexibleID][]model.Track)
+	byID := make(map[model.FlexibleID][]model.CollectionMetadata)
 	if len(ids) > 0 {
 		tracks, err := load(ids)
 		if err != nil {
 			return nil, err
 		}
 		for _, track := range tracks {
-			if usableTrack(track) {
-				byID[track.ID] = append(byID[track.ID], track)
-			}
+			byID[track.ID] = append(byID[track.ID], track)
 		}
 	}
 
@@ -94,7 +90,7 @@ func entryID(entry model.CollectionTrack) model.FlexibleID {
 }
 
 func entryAlbumID(entry model.CollectionTrack) model.FlexibleID {
-	if entry.AlbumID == "" && entry.Embedded.ID == entryID(entry) && len(entry.Embedded.Albums) == 1 {
+	if entry.AlbumID == "" && entry.Embedded.ID == entryID(entry) && !isReplacement(entry.Embedded) && len(entry.Embedded.Albums) == 1 {
 		return entry.Embedded.Albums[0].ID
 	}
 	return entry.AlbumID
@@ -104,32 +100,79 @@ func usableTrack(track model.Track) bool {
 	return strings.TrimSpace(track.ID.String()) != "" && strings.TrimSpace(track.Title) != ""
 }
 
-func matchingRelease(tracks []model.Track, albumID model.FlexibleID) (model.Track, bool) {
-	var fallback model.Track
-	var alternate model.Track
-	for _, track := range tracks {
+func isReplacement(item model.CollectionMetadata) bool {
+	return item.Substituted != nil || item.RealID != "" && item.RealID != item.ID
+}
+
+func exactRelease(track model.Track, albumID model.FlexibleID) (model.Track, bool) {
+	for i, album := range track.Albums {
+		if albumID == "" || album.ID != albumID {
+			continue
+		}
+		if album.CoverURI != "" {
+			track.CoverURI = album.CoverURI
+		}
+		if i != 0 {
+			track.Albums = putReleaseFirst(track.Albums, album, album.TrackPosition)
+		}
+		return track, true
+	}
+	return track, false
+}
+
+func matchingRelease(tracks []model.CollectionMetadata, albumID model.FlexibleID) (model.Track, bool) {
+	var fallback, alternate, moved, original model.Track
+	var movedID model.FlexibleID
+	var ambiguous bool
+	for _, item := range tracks {
+		// In a substitution only the nested object describes the requested recording.
+		if isReplacement(item) {
+			if t := item.Substituted; t != nil && t.ID == item.ID && usableTrack(*t) {
+				if candidate, exact := exactRelease(*t, albumID); exact || original.ID == "" {
+					original = candidate
+					original.Available = false
+				}
+			}
+			continue
+		}
+		track := item.Track
+		if item.Available == nil || !usableTrack(track) {
+			continue
+		}
+		track.Available = *item.Available
 		if albumID == "" {
 			return track, true
 		}
+		if candidate, exact := exactRelease(track, albumID); exact {
+			if track.Albums[0].ID == albumID {
+				return candidate, true
+			}
+			alternate = candidate
+			continue
+		}
 		if len(track.Albums) == 0 {
 			fallback = track
-		}
-		for i, album := range track.Albums {
-			if album.ID == albumID {
-				if album.CoverURI != "" {
-					track.CoverURI = album.CoverURI
+		} else if item.RealID == track.ID {
+			for _, album := range track.Albums {
+				if strings.TrimSpace(album.ID.String()) == "" {
+					continue
 				}
-				if i == 0 {
-					return track, true
+				if movedID != "" && movedID != album.ID {
+					ambiguous = true
+					break
 				}
-				track.Albums = putReleaseFirst(track.Albums, album, album.TrackPosition)
-				alternate = track
-				break
+				moved, movedID = track, album.ID
 			}
 		}
 	}
 	if alternate.ID != "" {
 		return alternate, true
+	}
+	if original.ID != "" {
+		return original, true
+	}
+	if !ambiguous && movedID != "" {
+		return exactRelease(moved, movedID)
 	}
 	return fallback, fallback.ID != ""
 }

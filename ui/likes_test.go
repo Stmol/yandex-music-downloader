@@ -574,3 +574,36 @@ func TestLateLikesUUIDCancelsOpeningOnlyMatch(t *testing.T) {
 	send(keyCode(tea.KeyEnter))
 	require.Contains(t, m.render(), "No liked tracks")
 }
+
+func TestLikesKeepOriginals(t *testing.T) {
+	root, send := cachedLikesModel(t, func(req *http.Request) (*http.Response, error) {
+		require.NoError(t, req.ParseForm())
+		require.Equal(t, []string{"1:9", "2:9", "3", "4:9", "5:9"}, req.PostForm["track-ids"])
+		return sourceResponse(`{"result":[
+			{"id":2,"realId":"20","title":"Replacement","available":true,"albums":[{"id":9}],
+			 "substituted":{"id":"2","title":"Original","version":"Live","artists":[{"name":"Band"}],"albums":[],"available":false,"error":"no-rights"}},
+			{"id":1,"realId":"1","title":"Moved","available":true,"coverUri":"old","albums":[{"id":10,"title":"Current","coverUri":"current"}]},
+			{"id":3,"realId":30,"title":"Missing original","available":true},
+			{"id":4,"realId":4,"title":"Ambiguous","available":true,"albums":[{"id":10},{"id":11}]},
+			{"id":5,"realId":5,"title":"First","available":true,"albums":[{"id":10}]},
+			{"id":5,"realId":5,"title":"Second","available":true,"albums":[{"id":11}]}
+		]}`), nil
+	}, "1", "2", "3", "4", "5")
+	for i := range root.sourceModel.collection.likes {
+		if i != 2 {
+			root.sourceModel.collection.likes[i].AlbumID = "9"
+		}
+	}
+	send(send(keyCode(tea.KeyEnter))().(tea.BatchMsg)[0]())
+	send(keyText("o"))
+	rows := root.downloadModel.tracksProgress
+	require.Len(t, rows, 2)
+	require.Equal(t, "Moved", rows[0].track.Title)
+	require.Len(t, rows[0].track.Albums, 1)
+	require.Equal(t, "Current", rows[0].track.Albums[0].Title)
+	require.Equal(t, "current", rows[0].track.CoverURI)
+	require.True(t, rows[0].track.Available)
+	require.Equal(t, "Band — Original Live", rows[1].track.DisplayLabel())
+	require.Empty(t, rows[1].track.Albums)
+	require.Equal(t, TrackStatusNotAvailable, rows[1].status)
+}

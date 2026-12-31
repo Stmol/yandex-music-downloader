@@ -8,7 +8,9 @@ type TrackShort struct {
 // CollectionMetadata keeps missing availability distinct from an explicit false.
 type CollectionMetadata struct {
 	Track
-	Available *bool `json:"available"`
+	RealID      FlexibleID `json:"realId"`
+	Substituted *Track     `json:"substituted"`
+	Available   *bool      `json:"available"`
 }
 
 type CollectionTrack struct {
