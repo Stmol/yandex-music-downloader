@@ -136,6 +136,9 @@ func (m Model) dispatch(msg tea.Msg, readClipboard tea.Cmd) (Model, tea.Cmd) {
 		if msg.String() == "ctrl+c" {
 			return m.handleShutdown("ctrl_c")
 		}
+		if msg.String() == "q" && m.initState == UiStateSelectSource && m.sourceModel.canQuit() {
+			return m.handleShutdown("quit_shortcut")
+		}
 		if msg.String() == "ctrl+v" {
 			target := m.pasteTarget()
 			if target == "" {

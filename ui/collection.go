@@ -523,7 +523,9 @@ func (m SourceModel) renderCollection() string {
 		return label + m.theme.divider.Render(strings.Repeat("─", width))
 	}
 	if c.help {
-		lines := []string{heading("COLLECTION KEYS")}
+		title := heading("COLLECTION KEYS")
+		quit := " " + m.quitHint()
+		lines := []string{ansi.Truncate(title, m.width-lipgloss.Width(quit), "") + quit}
 		filter := "Filter names"
 		if m.width >= 34 {
 			filter = "Filter playlist titles"

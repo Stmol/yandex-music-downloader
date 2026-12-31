@@ -66,6 +66,12 @@ selected collection row and playlist title filter across tab switches.
 Collection pages reserve space for two lines of shortcuts so the list never
 uses the top margin reserved for the source tabs in a standard terminal.
 
+The root model routes `q` through the same shutdown path as `Ctrl+C` when
+the URL field is empty or the collection filter is out of edit mode.
+`ui.SourceModel.canQuit` controls both key dispatch and the quit hint.
+Shutdown cancels source and collection reads. Pasted text bypasses shortcuts.
+The queue handles its own `q` shortcut so cancelling a run keeps the UI open.
+
 `source` resolves collection entries in batches of up to 50. It uses embedded
 metadata when possible, restores source order after lookups and only accepts
 an unambiguous release for the original track. Provider substitutions never

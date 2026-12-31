@@ -5,6 +5,7 @@
 ### My Collection
 
 - Press `Shift+Tab` on **Paste URL** to browse your playlists and **Liked Tracks**. Your URL draft stays in place. Press `b` in an idle queue to return to the selected collection row and filter.
+- Press `q` to quit from an empty URL field or while browsing My Collection. While editing a URL, `Esc` hides examples first and then clears the field. During a URL request, `Esc` cancels the read and keeps your link.
 - The source tabs stay in place when you switch between the URL field and a full collection or when the shortcuts wrap.
 - Press `/` to filter playlist titles. YAMDL highlights matches and ranks prefixes first. Playlist and liked track lists load independently, so you can keep browsing when one request fails.
 - Opening **Liked Tracks** shows metadata progress. Reopen it after cancellation or a rate limit to resume from the last completed batch in this session.
