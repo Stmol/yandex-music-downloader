@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.19.0
+
+### My Collection
+
+- Press `Shift+Tab` on **Paste URL** to browse your playlists and **Liked Tracks**. Your URL draft stays in place. Press `b` in an idle queue to return to the selected collection row and filter.
+- Press `/` to filter playlist titles. YAMDL highlights matches and ranks prefixes first. Playlist and liked track lists load independently, so you can keep browsing when one request fails.
+- Opening **Liked Tracks** shows metadata progress. Reopen it after cancellation or a rate limit to resume from the last completed batch in this session.
+- The queue reports collection entries omitted for missing metadata. YAMDL can recover an unambiguous release of the original track and skips provider substitutions.
+
+### Queue and files
+
+- The queue checks local files in the background on entry, on format changes and with `Shift+R`. `Download all` skips detected files. A pending selection never expands to the full queue when its last marked file turns up on disk.
+- Pressing `r` during a check retries the tracks that had errors at keypress, including resolved conflicts. Files found on disk and newly detected failures stay out of that run.
+- For different track IDs, matching titles and artists now count as duplicates in the TUI only when both durations are known and within two seconds of each other.
+- The TUI and CLI distinguish colliding filenames even when they differ only in case or Unicode representation. The queue keeps the same suffix when you select or retry a single version.
+- A directory at an expected file path no longer counts as a saved file. In CLI MP3 mode it counts as a failed track.
+
+### Reliability
+
+- Fixed a race when concurrent lossless downloads read or update the account ID.
+- A delayed clipboard read is discarded if you leave the field where you requested the paste.
+
 ## v1.18.0
 
 **Upgrading from v1.17 — use uppercase `D` instead of `s` in the terminal UI.**

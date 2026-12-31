@@ -704,6 +704,15 @@ func TestTrackFilenameKeyAndSuffixUseSanitizedBase(t *testing.T) {
 	assert.Equal(t, filepath.Join(outputDir, "Artist_ One - Track_Name Live [123].mp3.cover"), buildCoverFilename(filename))
 }
 
+func TestTrackFilenameSuffixesGroupDottedI(t *testing.T) {
+	tracks := []*model.Track{
+		{ID: "1", Title: "İ"},
+		{ID: "2", Title: "i\u0307"},
+		{ID: "3", Title: "i"},
+	}
+	assert.Equal(t, []string{"[1]", "[2]", "[3]"}, TrackFilenameSuffixes(tracks))
+}
+
 func TestTrackFilenameBaseFallsBackWhenArtistIsMissing(t *testing.T) {
 	track := model.Track{
 		ID:    model.FlexibleID("123"),

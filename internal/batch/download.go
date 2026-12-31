@@ -149,21 +149,9 @@ func Run(config Config) <-chan Event {
 }
 
 func filenameSuffixes(tracks []model.Track) []string {
-	idsByFilenameKey := make(map[string]map[string]struct{}, len(tracks))
-	for _, track := range tracks {
-		key := ya.TrackFilenameKey(track)
-		if idsByFilenameKey[key] == nil {
-			idsByFilenameKey[key] = make(map[string]struct{})
-		}
-		idsByFilenameKey[key][track.ID.String()] = struct{}{}
+	rows := make([]*model.Track, len(tracks))
+	for i := range tracks {
+		rows[i] = &tracks[i]
 	}
-
-	suffixes := make([]string, len(tracks))
-	for position, track := range tracks {
-		if len(idsByFilenameKey[ya.TrackFilenameKey(track)]) > 1 {
-			suffixes[position] = fmt.Sprintf("[%s]", track.ID.String())
-		}
-	}
-
-	return suffixes
+	return ya.TrackFilenameSuffixes(rows)
 }

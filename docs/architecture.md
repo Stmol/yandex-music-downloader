@@ -19,7 +19,9 @@ runDownload
     <- batch.Event -> CLI text or JSON Lines
 
 runTUI
-    -> ui.SourceModel -> source.Parse -> source.ResolveRef
+    -> ui.SourceModel
+        Paste URL -> source.Parse -> source.ResolveRefContext
+        My Collection -> source.ResolveCollectionPlaylist or source.ResolveCollectionBatch
     -> ui.DownloadModel -> ui.DownloadSession -> ya.Client.DownloadTrackWithOptions
     <- ui.DownloadSessionEvent -> ui.DownloadModel.Update
 ```
@@ -54,10 +56,34 @@ album counts from preflight and the interruption flag in one `done` event.
 
 ## Terminal UI
 
+### Source selection
+
+`ui.SourceModel` starts on **Paste URL**. Opening **My Collection** requests
+personal playlists and liked track references independently. The CLI and
+URL tab never request those lists. Each read has a cancellation context.
+The UI ignores replies from obsolete reads and preserves the URL draft,
+selected collection row and playlist title filter across tab switches.
+
+`source` resolves collection entries in batches of up to 50. It uses embedded
+metadata when possible, restores source order after lookups and only accepts
+an unambiguous release for the original track. Provider substitutions never
+become downloads. Entries without usable metadata contribute to a skipped
+count. Known unavailable tracks keep their own rows. The UI keeps completed
+liked track batches in memory so reopening the list can resume a partial read.
+
+### Download queue
+
 `ui.DownloadModel` owns the queue. Each row has a stable ID so marks and
 progress stay attached to the same track across filters, pages, and changes
 between title and source order. Starting a run copies remaining rows, marked rows,
-or failed rows in the chosen order. Retries preserve existing marks.
+or failed rows in the chosen order. A retry captures failed row IDs at keypress.
+A pending check can remove files found on disk from that set. Resolved conflicts
+remain eligible, new failures stay outside the run and unrelated marks survive.
+
+The TUI compares available tracks in source order. A repeated nonempty ID
+identifies a duplicate. Matching full titles and ordered artist names also
+identify one when both durations are known and differ by at most two seconds.
+The CLI checks only nonempty IDs for duplicates.
 
 `ui.DownloadSession` announces starts in queue order and sends worker results
 back to the model. Changing the display order leaves the active run intact.
@@ -108,6 +134,18 @@ Retries count as separate runs.
   behavior in `internal/cli`.
 
 ## Artifact safety
+
+`ya.TrackFilenameSuffixes` compares sanitized filename bases within a shared
+output directory and format. The TUI supplies the full source queue excluding
+duplicates and unavailable rows. The CLI supplies the entire input batch.
+NFC normalization and Unicode case folding apply only to comparison keys.
+Numeric ID suffixes or group positions distinguish colliding names. A counter
+avoids conflicts with titles that already contain a generated suffix.
+
+`ya.TrackDestinations` uses the downloader's filename builders. Local checks
+look for MP3 or either lossless container (FLAC or M4A). Only regular files
+count as present. A blocked destination produces a check error if no candidate
+matches. Workers recheck local conflicts before requesting audio.
 
 Audio downloads are streamed to temporary paths. MP3 and FLAC are published
 only after required metadata succeeds. M4A publication keeps a verified audio

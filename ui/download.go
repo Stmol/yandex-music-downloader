@@ -120,7 +120,7 @@ var downloadKeys = downloadKeyMap{
 	),
 	Download: key.NewBinding(
 		key.WithKeys("D"),
-		key.WithHelp("D", "download marked tracks (including hidden) or all if none marked"),
+		key.WithHelp("D", "download marked tracks (including hidden) or all remaining if none marked"),
 	),
 	Back: key.NewBinding(
 		key.WithKeys("b"),
@@ -227,7 +227,7 @@ type DownloadModel struct {
 	filterGeneration  uint64
 	refreshGeneration uint64
 	cancelRefresh     context.CancelFunc
-	pendingDownload   downloadScope
+	pendingDownload   downloadRequest
 	selectionCleared  bool
 	sessionGeneration uint64
 	sessionEvents     <-chan DownloadSessionEvent
@@ -1013,10 +1013,15 @@ func capLinesToWidth(content string, width int) string {
 type downloadScope int
 
 const (
-	noDownload downloadScope = iota
+	_ downloadScope = iota
 	downloadQueue
 	retryFailed
 )
+
+type downloadRequest struct {
+	scope downloadScope
+	retry map[string]bool
+}
 
 func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 	if m.isDownloading {
@@ -1029,30 +1034,33 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 		m.resizeToWindow()
 		return nil
 	}
-	if m.cancelRefresh != nil {
-		if scope == downloadQueue || m.errorCount > 0 {
-			m.pendingDownload = scope
+	request := downloadRequest{scope: scope}
+	if scope == retryFailed {
+		request.retry = make(map[string]bool, m.errorCount)
+		for _, row := range m.tracksProgress {
+			if row.status == TrackStatusError {
+				request.retry[row.uid] = true
+			}
 		}
+		if len(request.retry) == 0 {
+			return nil
+		}
+	}
+	if m.cancelRefresh != nil {
+		m.pendingDownload = request
 		return nil
 	}
-	var selection map[string]bool
-	switch scope {
-	case downloadQueue:
+	return m.runDownloadRequest(request)
+}
+
+func (m *DownloadModel) runDownloadRequest(request downloadRequest) tea.Cmd {
+	selection := request.retry
+	if request.scope == downloadQueue {
 		if !m.controlEnabled(viewDownloadButton) {
 			return nil
 		}
 		if len(m.marked) > 0 {
 			selection = m.marked
-		}
-	case retryFailed:
-		selection = make(map[string]bool, m.errorCount)
-		for _, row := range m.tracksProgress {
-			if row.status == TrackStatusError {
-				selection[row.uid] = true
-			}
-		}
-		if len(selection) == 0 {
-			return nil
 		}
 	}
 	m.errorMsg = ""
@@ -1064,7 +1072,7 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 		return nil
 	}
 
-	if scope != retryFailed {
+	if request.scope != retryFailed {
 		m.marked = make(map[string]bool)
 	}
 	m.sessionGeneration++
@@ -1072,7 +1080,7 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 	m.sessionSelection = selection
 	m.isDownloading = true
 	m.setDownloadFrame(0)
-	if selection == nil || scope == retryFailed {
+	if selection == nil || request.scope == retryFailed {
 		m.resetFailedTracks()
 	}
 	m.recountQueue()
@@ -1118,14 +1126,16 @@ func (m *DownloadModel) applyProgress(progress TrackProgress) bool {
 
 func (m *DownloadModel) resetFailedTracks() {
 	for _, tp := range m.tracksProgress {
-		if tp.status == TrackStatusError {
+		if tp.status == TrackStatusError && (m.sessionSelection == nil || m.sessionSelection[tp.uid]) {
 			*tp = TrackProgress{uid: tp.uid, track: tp.track, status: TrackStatusReady, checkFailed: tp.checkFailed}
 		}
 	}
 }
 
 func (m *DownloadModel) setMarked(item TrackListItem, marked bool) {
-	m.pendingDownload = noDownload
+	if m.pendingDownload.scope == downloadQueue {
+		m.pendingDownload = downloadRequest{}
+	}
 	m.selectionCleared = false
 	item.marked = marked
 	if marked {
@@ -1364,7 +1374,7 @@ func (m *DownloadModel) setAudioFormat(format ya.AudioFormat) tea.Cmd {
 	}
 	m.recountQueue()
 	m.resizeToWindow()
-	m.pendingDownload = noDownload
+	m.pendingDownload = downloadRequest{}
 	return m.refreshFiles()
 }
 

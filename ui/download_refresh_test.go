@@ -421,3 +421,82 @@ func TestLastMarkRemovedBeforeDownloadRequiresConfirmation(t *testing.T) {
 	}
 	require.Equal(t, 1, m.sessionSavedCount)
 }
+
+func TestRefreshUnicodeFilenameCollisions(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Café Σ", Available: true},
+		{ID: "2", Title: "CAFE\u0301 ς", Available: true},
+		{ID: "3", Title: "cafe\u0301 σ [1]", Available: true},
+	})
+	existing := filepath.Join(m.downloadDir, "Café Σ [1-2].mp3")
+	require.NoError(t, os.WriteFile(existing, nil, 0600))
+	m, _ = m.Update(m.Init()())
+	require.Equal(t, existing, m.sourceTracks[0].filename)
+	row := m.sourceTracks[1]
+	m.marked[row.uid] = true
+	m.client = retryClient{download: func(track model.Track, dir string, opts ya.DownloadOptions) (string, error) {
+		return ya.TrackDestinations(track, dir, opts)[0], nil
+	}}
+	for cmd := m.startDownloadSession(downloadQueue); cmd != nil; {
+		m, cmd = m.Update(cmd())
+	}
+	require.Equal(t, filepath.Join(m.downloadDir, "CAFE\u0301 ς [2].mp3"), row.filename)
+	require.Equal(t, TrackStatusReady, m.sourceTracks[2].status)
+}
+
+func TestChangingMarksCancelsPendingDownload(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	addReadyTracks(&m, 2)
+	m, check := m.Update(keyText("R"))
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, _ = m.Update(keyText("D"))
+	m, _ = m.Update(keyCode(tea.KeySpace))
+	m, cmd := m.Update(check())
+	require.Nil(t, cmd)
+	require.False(t, m.isDownloading)
+	require.Empty(t, m.marked)
+}
+
+func TestPendingRetryKeepsOriginalFailures(t *testing.T) {
+	m := NewDownloadModel(nil)
+	m.downloadDir = t.TempDir()
+	m.client = selectionClient{}
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "Fixed", Available: true},
+		{ID: "2", Title: "Saved", Available: true},
+		{ID: "3", Title: "New conflict", Available: true},
+		{ID: "4", Title: "Marked", Available: true},
+		{ID: "5", Title: "Hidden", Available: true},
+	})
+	fixed, saved, conflict, marked := m.sourceTracks[0], m.sourceTracks[1], m.sourceTracks[2], m.sourceTracks[3]
+	hidden := m.sourceTracks[4]
+	m.marked[hidden.uid] = true
+	fixed.status, fixed.checkFailed = TrackStatusError, true
+	saved.status = TrackStatusError
+	m.recountQueue()
+	m.trackList.SetFilterText("Marked")
+	require.NoError(t, os.WriteFile(filepath.Join(m.downloadDir, "Saved.mp3"), nil, 0600))
+	require.NoError(t, os.Mkdir(filepath.Join(m.downloadDir, "New conflict.mp3"), 0700))
+	m, check := m.Update(keyText("R"))
+	stale := check()
+	m, _ = m.Update(keyText("r"))
+	m, _ = m.Update(keyText("a"))
+	m, check = m.Update(keyText("R"))
+	m, _ = m.Update(stale)
+	require.False(t, m.isDownloading)
+	m, cmd := m.Update(check())
+	assert.Equal(t, map[string]bool{fixed.uid: true}, m.sessionSelection)
+	assert.Equal(t, 1, m.sessionTotal)
+	assert.Equal(t, TrackStatusError, conflict.status)
+	for cmd != nil {
+		m, cmd = m.Update(cmd())
+	}
+	require.Equal(t, TrackStatusDownloaded, fixed.status)
+	require.Equal(t, TrackStatusAlreadyExists, saved.status)
+	require.Equal(t, TrackStatusError, conflict.status)
+	require.Equal(t, TrackStatusReady, marked.status)
+	require.Equal(t, map[string]bool{marked.uid: true, hidden.uid: true}, m.marked)
+}

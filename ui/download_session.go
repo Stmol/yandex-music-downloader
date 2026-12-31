@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
-	"strconv"
-	"strings"
 	"sync"
 	"ya-music/internal/batch"
 	"ya-music/utils"
@@ -47,30 +45,16 @@ type DownloadSession struct {
 // Use the full source queue so marking, sorting or retrying one version keeps
 // the same output path. Never append arbitrary provider text to a filename.
 func queueFilenameSuffixes(rows []*TrackProgress) map[string]string {
-	groups := make(map[string][]*TrackProgress)
-	for _, row := range rows {
-		if row.status == TrackStatusDuplicate || row.status == TrackStatusNotAvailable {
-			continue
+	tracks := make([]*model.Track, len(rows))
+	for i, row := range rows {
+		if row.status != TrackStatusDuplicate && row.status != TrackStatusNotAvailable {
+			tracks[i] = row.track
 		}
-		key := strings.ToLower(ya.TrackFilenameKey(*row.track))
-		groups[key] = append(groups[key], row)
 	}
-
+	byTrack := ya.TrackFilenameSuffixes(tracks)
 	suffixes := make(map[string]string)
-	for key, group := range groups {
-		if len(group) < 2 {
-			continue
-		}
-		for i, row := range group {
-			id := row.track.ID.String()
-			if _, err := strconv.ParseUint(id, 10, 64); err != nil {
-				id = fmt.Sprintf("row-%d", i+1)
-			}
-			suffix := "[" + id + "]"
-			// A different track may already have the suffixed title.
-			for n := 2; groups[strings.ToLower(key+" "+suffix)] != nil; n++ {
-				suffix = fmt.Sprintf("[%s-%d]", id, n)
-			}
+	for i, row := range rows {
+		if suffix := byTrack[i]; suffix != "" {
 			suffixes[row.uid] = suffix
 		}
 	}

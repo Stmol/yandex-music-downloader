@@ -19,7 +19,7 @@ type fileCheckResult struct {
 }
 
 func (m *DownloadModel) stopRefresh() {
-	m.pendingDownload = noDownload
+	m.pendingDownload = downloadRequest{}
 	m.cancelFileCheck()
 }
 
@@ -94,6 +94,10 @@ func (m *DownloadModel) applyFileCheck(result filesCheckedMsg) tea.Cmd {
 		if !checked {
 			continue
 		}
+		// A resolved conflict is still part of the retry unless a file appeared.
+		if check.path != "" {
+			delete(start.retry, row.uid)
+		}
 		if check.err == nil {
 			if check.path == "" && !row.hasResultFile() && !row.checkFailed {
 				continue
@@ -114,7 +118,7 @@ func (m *DownloadModel) applyFileCheck(result filesCheckedMsg) tea.Cmd {
 	enabled := m.controlEnabled(viewDownloadButton)
 	if !enabled {
 		m.selectionCleared = false
-	} else if selectionGone && start != downloadQueue {
+	} else if selectionGone && start.scope != downloadQueue {
 		m.selectionCleared = true
 	}
 	if m.focusedView == viewDownloadButton && (!enabled || selectionGone) {
@@ -125,8 +129,8 @@ func (m *DownloadModel) applyFileCheck(result filesCheckedMsg) tea.Cmd {
 		m.resizeToWindow()
 	}
 	// Never broaden a marked download to the full queue when all marks matched.
-	if start == retryFailed || (start == downloadQueue && !selectionGone) {
-		return m.startDownloadSession(start)
+	if len(start.retry) > 0 || (start.scope == downloadQueue && !selectionGone) {
+		return m.runDownloadRequest(start)
 	}
 	if changed {
 		return m.syncCover()

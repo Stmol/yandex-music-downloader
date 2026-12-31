@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+	"ya-music/utils"
 	"ya-music/ya"
 	"ya-music/ya/model"
 
@@ -286,4 +289,40 @@ func TestDownloadJSONStreamsBeforeForcedInterrupt(t *testing.T) {
 		require.Equal(t, map[string]any{"event": "done", "downloaded": 0.0, "skipped": 0.0, "failed": 1.0,
 			"albums_not_loaded": 0.0, "interrupted": true}, events[4])
 	})
+}
+
+type destinationClient struct{ *ya.Client }
+
+func (c *destinationClient) AccountStatus() (*model.Account, error) {
+	return &model.Account{Uid: 1}, nil
+}
+
+func (c *destinationClient) TrackInfo(string) (*model.Track, error) {
+	return &model.Track{ID: "1", Title: "Song", Available: true}, nil
+}
+
+type unexpectedDownload struct{ t *testing.T }
+
+func (s unexpectedDownload) RoundTrip(*http.Request) (*http.Response, error) {
+	s.t.Error("destination conflict should prevent audio requests")
+	return nil, errors.New("unexpected request")
+}
+
+func TestDownloadJSONDirectoryAtDestination(t *testing.T) {
+	options := jsonOptions(t, "album/1/track/1")
+	path := filepath.Join(options.settings.DownloadDir, "Song.mp3")
+	require.NoError(t, os.Mkdir(path, 0700))
+	httpClient := utils.NewHttpClient()
+	httpClient.SetTransport(unexpectedDownload{t})
+	client := &destinationClient{Client: ya.NewClient(httpClient)}
+	var stdout, stderr bytes.Buffer
+	code := runDownloadWithClient(options, client, nil, interruptSignals{}, &stdout, &stderr)
+	require.Equal(t, 0, code)
+	require.Empty(t, stderr.String())
+	events := jsonLines(t, stdout.String())
+	require.Len(t, events, 4)
+	require.Equal(t, "error", events[2]["status"])
+	require.Equal(t, 1.0, events[3]["failed"])
+	require.Equal(t, 0.0, events[3]["skipped"])
+	require.DirExists(t, path)
 }
