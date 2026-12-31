@@ -160,7 +160,9 @@ Status | Meaning
 `Not available` | The track is unavailable. The status stays yellow when selected.
 `Error` | Select the row and press `i` to read the error
 
-The queue checks available tracks in source order. It compares each track only with earlier available tracks that passed the duplicate check. A track is a duplicate if it shares a nonempty ID or the same full title (including the version) and artists with one of those tracks. Missing IDs alone never match. Unavailable tracks keep their status and never block an available copy.
+The queue compares each track with earlier available tracks that passed the duplicate check, in source order. A repeated nonempty track ID always counts as a duplicate. Otherwise, the full title (including the version) and artist names in order must match exactly, and both durations must be known and differ by at most 2 seconds. Unavailable tracks never block an available copy.
+
+If several selectable tracks have the same filename ignoring case, the queue adds the track ID in brackets to each filename, for example `Artist - Song [123].mp3`. If a numeric ID is missing, it uses the position within that group, such as `[row-2]`. The suffix stays the same when you select or retry just one version in that queue.
 
 In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
 

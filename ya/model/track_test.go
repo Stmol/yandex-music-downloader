@@ -1,6 +1,19 @@
 package model
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestTrackDurationMS(t *testing.T) {
+	var tracks []CollectionMetadata
+	if err := json.Unmarshal([]byte(`[{"durationMs":180123},{},{"durationMs":null}]`), &tracks); err != nil {
+		t.Fatal(err)
+	}
+	if len(tracks) != 3 || tracks[0].Track.DurationMS != 180123 || tracks[1].DurationMS != 0 || tracks[2].DurationMS != 0 {
+		t.Fatalf("unexpected track durations: %+v", tracks)
+	}
+}
 
 func TestTrackDisplayLabel(t *testing.T) {
 	tests := []struct {

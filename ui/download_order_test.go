@@ -42,9 +42,9 @@ func TestTrackOrderPreservesOccurrencesAndCursor(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.Resize(45, 25)
 	tracks := []model.Track{
-		{ID: "1", Title: "Z", Available: true},
+		{ID: "1", Title: "Z", DurationMS: 180000, Available: true},
 		{ID: "2", Title: "A", Available: true},
-		{ID: "3", Title: "Z", Available: true},
+		{ID: "3", Title: "Z", DurationMS: 181000, Available: true},
 		{ID: "1", Title: "Z", Available: true},
 	}
 	m.AddTracks(tracks)
