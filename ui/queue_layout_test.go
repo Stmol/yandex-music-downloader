@@ -15,9 +15,11 @@ import (
 
 func TestQueueLayout(t *testing.T) {
 	tracks := nTracks(19)
+	// Exceed 120 display columns while keeping the filename below 255 bytes.
+	longTitle := strings.Repeat("Длинное 👩‍💻", 4) + strings.Repeat(" long title", 8)
 	for i := range tracks {
 		tracks[i].ID = model.FlexibleID(fmt.Sprint(i))
-		tracks[i].Title = fmt.Sprintf("Song %02d %s", i, strings.Repeat("Длинное 👩‍💻", 10))
+		tracks[i].Title = fmt.Sprintf("Song %02d %s", i, longTitle)
 		tracks[i].Artists = []model.Artist{{Name: "Исполнитель"}}
 	}
 	tracks[18] = tracks[0]
