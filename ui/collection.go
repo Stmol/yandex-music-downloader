@@ -112,20 +112,11 @@ func collectionOpenFailure(msg sourceOpenMsg) collectionFailure {
 	return collectionFailure{}
 }
 
-func (m SourceModel) renderCollectionFailure(f collectionFailure, closeHint bool) string {
-	suffix := ""
-	if f.retry {
-		suffix = "  " + m.theme.key.Render("r") + " Retry"
-	} else if closeHint {
-		suffix = "  " + m.theme.key.Render("Esc")
-	}
-	return m.theme.failure.Render(ansi.Truncate(f.label, m.width-lipgloss.Width(suffix), "…")) + suffix
-}
-
 type collectionPlaylist struct {
-	ref   *source.Ref
-	title string
-	count *int
+	ref     *source.Ref
+	title   string
+	count   *int
+	matched []int // Rune indexes from Bubbles, only on the filtered copy.
 }
 
 type collectionRead struct {
@@ -333,6 +324,7 @@ func (c *collectionModel) updateFilter(msg tea.Msg, key string) tea.Cmd {
 			c.matches = make([]collectionPlaylist, len(ranks))
 			for i, r := range ranks {
 				c.matches[i] = c.playlists[r.Index]
+				c.matches[i].matched = r.MatchedIndexes
 			}
 		}
 		c.cursor = 1 // No row is selected if there are no matches.
@@ -465,10 +457,12 @@ func (m SourceModel) renderCollection() string {
 	c := m.collection
 	if c.uid <= 0 {
 		prompt := "Sign in to browse your collection."
+		style := m.theme.primary
 		if c.expired {
 			prompt = "Session expired. Sign in again."
+			style = m.theme.failure
 		}
-		return m.theme.primary.Render(ansi.Wrap(prompt, m.width, "")) + "\n" +
+		return style.Render(ansi.Wrap(prompt, m.width, "")) + "\n" +
 			m.theme.muted.Render(ansi.Wrap("You can still paste a link.", m.width, "")) + "\n\n" +
 			m.tabHints(m.theme.key.Render("Enter")+"  "+m.theme.active.Render("[ Paste URL ]"))
 	}
@@ -508,17 +502,20 @@ func (m SourceModel) renderCollection() string {
 	start, size := m.collectionPage()
 	end := min(start+size, len(rows))
 	section := m.playlistHeading(heading("MY PLAYLISTS"), start, end, len(rows))
-	lines := []string{heading("FAVORITES"), m.collectionRow(0, "♥", "Liked Tracks", nil), section}
+	lines := []string{heading("FAVORITES"), m.collectionRow(0, "♥", collectionPlaylist{title: likedTitle}), section}
 	for i, p := range rows[start:end] {
-		lines = append(lines, m.collectionRow(start+i+1, "♪", p.title, p.count))
+		lines = append(lines, m.collectionRow(start+i+1, "♪", p))
 	}
 	canRetryList := m.opening == nil && !c.notice.retry
 	switch {
 	case c.listRead != nil:
 		lines = append(lines, m.theme.muted.Render("    Loading..."))
 	case c.listFailure.label != "":
-		c.listFailure.retry = c.listFailure.retry && canRetryList
-		lines = append(lines, m.renderCollectionFailure(c.listFailure, false))
+		retry := ""
+		if c.listFailure.retry && canRetryList {
+			retry = "  " + m.theme.key.Render("r") + " Retry"
+		}
+		lines = append(lines, m.theme.failure.Render(ansi.Truncate(c.listFailure.label, m.width-lipgloss.Width(retry), "…"))+retry)
 	case c.playlists == nil && !canRetryList:
 		lines = append(lines, m.theme.muted.Render("    Not loaded"))
 	case c.playlists == nil:
@@ -579,88 +576,175 @@ func (m SourceModel) collectionHints() string {
 	c := m.collection
 	rows := c.rows()
 	key := m.theme.key.Render
-	keys := key("?") + " Help"
-	if len(rows) > 0 || c.matches != nil {
-		filter := key("/") + " Filter"
-		if c.likesRead != nil {
-			filter = key("Esc") + " Cancel"
-		} else if c.matches != nil {
-			filter = key("Esc") + " Clear"
-		}
-		keys = key("Enter") + " Open  " + filter + "  " + keys
-		if lipgloss.Width(keys) > m.width {
-			keys = key("Enter") + " Open  " + filter + "  " + key("?")
-		} else if m.width >= 60 && len(rows) > 0 {
-			keys = key("↑↓←→") + "  " + keys
-		}
-	} else if c.likes != nil {
-		keys = key("Enter") + " Open  " + keys
-	}
+	var keys string
 	switch {
-	case m.opening != nil && m.opening.likes != nil:
-		progress := fmt.Sprintf("%d/%d", m.opening.likes.done, len(c.likes))
-		keys = m.spinner.View() + " Metadata " + progress + "  " + key("Esc") + " Cancel"
-		if lipgloss.Width(keys) > m.width {
-			keys = "Metadata " + progress + "  " + key("Esc")
-		}
-	case m.opening != nil:
-		keys = m.spinner.View() + " Loading...  " + key("Esc") + " Cancel"
+	case m.opening != nil || c.pendingLikes:
+		keys = key("Esc") + " Cancel"
 	case c.notice.label != "":
-		keys = m.renderCollectionFailure(c.notice, true)
+		keys = key("Esc") + " Dismiss"
+		if c.notice.retry && !m.inlineRetry() {
+			keys = key("r") + " Retry  " + keys
+		}
 	case c.filter.Focused():
 		keys = key("Esc") + " Clear"
 		if len(rows) > 0 {
 			keys = key("Enter") + " Apply  " + keys
 		}
-	case c.pendingLikes:
-		keys = "Loading likes...  " + key("Esc") + " Cancel"
-	case c.listRead != nil || c.likesRead != nil:
-		if len(rows) == 0 && c.likes == nil {
-			keys = key("Esc") + " Cancel  " + keys
+	default:
+		var hints []string
+		if m.width >= 60 && len(rows) > 0 {
+			hints = append(hints, key("↑↓←→"))
 		}
+		if c.cursor != 0 || c.likes != nil || c.likesRead != nil {
+			hints = append(hints, key("Enter")+" Open")
+		}
+		switch {
+		case c.listRead != nil || c.likesRead != nil:
+			hints = append(hints, key("Esc")+" Cancel")
+		case c.matches != nil:
+			hints = append(hints, key("Esc")+" Clear")
+		case len(rows) > 0:
+			hints = append(hints, key("/")+" Filter")
+		}
+		room := m.width - lipgloss.Width(strings.Join(hints, "  "))
+		if room >= len("  ? Help") {
+			hints = append(hints, key("?")+" Help")
+		} else if room >= len("  ?") {
+			hints = append(hints, key("?"))
+		}
+		keys = strings.Join(hints, "  ")
+	}
+	if lipgloss.Width(keys) > m.width {
+		keys = strings.TrimSuffix(strings.TrimSuffix(keys, " Cancel"), " Clear")
 	}
 	return m.tabHints(keys)
 }
 
-func (m SourceModel) collectionRow(index int, icon, title string, count *int) string {
+const likedTitle = "Liked Tracks"
+
+// Leave space for the source name. Narrow screens put the action in the footer.
+func (m SourceModel) inlineRetry() bool {
+	return m.width >= lipgloss.Width("> ♥  ")+len(likedTitle)+1+lipgloss.Width(m.collection.notice.label+"  r Retry")
+}
+
+func (m SourceModel) collectionRow(index int, icon string, p collectionPlaylist) string {
+	c := m.collection
+	selected := index == c.cursor && !c.filter.Focused()
 	pointer, style := "  ", m.theme.primary
-	if index == m.collection.cursor {
+	muted, failure, match := m.theme.muted, m.theme.failure, m.theme.active.Underline(true)
+	if selected {
 		pointer, style = "> ", m.theme.focusedControl
-	}
-	suffix := "—"
-	if index == 0 {
-		c := m.collection
-		switch {
-		case c.likes != nil:
-			n := len(c.likes)
-			count = &n
-		case c.likesRead != nil:
-			suffix = "Loading..."
-			if m.width < 28 {
-				suffix = "Loading"
-			}
-		case c.likesFailure.retry:
-			suffix = "r Retry"
-			if c.canReloadPlaylists() || c.notice.retry {
-				suffix = "Enter Retry"
-			}
-			if m.width >= 48 {
-				suffix = c.likesFailure.label + "  " + suffix
-			}
-		case c.likesFailure.label != "":
-			suffix = "Unavailable"
-		default:
-			suffix = "Enter Load"
-		}
-	}
-	if count != nil {
-		suffix = fmt.Sprintf("%d tracks", *count)
-		if *count == 1 {
-			suffix = "1 track"
-		}
+		muted = muted.Background(m.theme.surface)
+		failure = failure.Background(m.theme.surface)
+		match = match.Background(m.theme.surface)
 	}
 	prefix := pointer + icon + "  "
-	width := m.width - lipgloss.Width(prefix) - lipgloss.Width(suffix)
-	title = ansi.Truncate(title, width-1, "…")
-	return style.Render(prefix + title + strings.Repeat(" ", max(0, width-lipgloss.Width(title))) + suffix)
+	available := m.width - lipgloss.Width(prefix)
+	// Reserve a readable source name and one space before secondary text.
+	detailWidth := available - len(likedTitle) - 1
+	maxDetail := available - len("Likes") - 1
+	if index == 0 && c.likes != nil {
+		p.count = new(len(c.likes))
+	}
+	var count, suffix string
+	if p.count != nil {
+		label := fmt.Sprintf("%d tracks", *p.count)
+		if *p.count == 1 {
+			label = "1 track"
+		}
+		if len(label) > maxDetail || index == 0 && len(label) > detailWidth {
+			label = strconv.Itoa(*p.count)
+		}
+		count = muted.Render(ansi.Truncate(label, maxDetail, "…"))
+	}
+	switch {
+	case selected && m.opening != nil:
+		label := "Loading..."
+		if likes := m.opening.likes; likes != nil {
+			count = ""
+			progress := fmt.Sprintf("%d/%d", likes.done, len(c.likes))
+			label = "Metadata " + progress
+			if len(label) > detailWidth {
+				label = progress
+			}
+		} else if len(label) > maxDetail {
+			label = "Loading"
+		}
+		if len(label)+2 <= detailWidth {
+			m.spinner.Style = muted
+			suffix = m.spinner.View() + muted.Render(" ")
+		}
+		suffix += muted.Render(ansi.Truncate(label, maxDetail, "…"))
+	case selected && c.notice.label != "":
+		if c.notice.label == "Empty playlist" || c.notice.label == "No liked tracks" {
+			failure = muted
+			count = ""
+		}
+		suffix = failure.Render(ansi.Truncate(c.notice.label, maxDetail, "…"))
+		if c.notice.retry && m.inlineRetry() {
+			suffix += muted.Render("  r Retry")
+		}
+	case index == 0 && count == "":
+		suffix = m.likesStatus(detailWidth, muted, failure)
+	case count == "":
+		suffix = muted.Render("—")
+	}
+	if suffix == "" {
+		suffix = count
+	} else if count != "" && lipgloss.Width(suffix)+2+lipgloss.Width(count) <= detailWidth {
+		suffix += muted.Render("  ") + count
+	}
+	width := available - lipgloss.Width(suffix)
+	if index == 0 && width <= len(p.title) {
+		p.title = "Likes"
+	}
+	title := p.renderTitle(width-1, style, match)
+	return style.Render(prefix) + title + style.Render(strings.Repeat(" ", max(0, width-lipgloss.Width(title)))) + suffix
+}
+
+func (m SourceModel) likesStatus(width int, muted, failure lipgloss.Style) string {
+	c := m.collection
+	switch {
+	case c.likesRead != nil:
+		label := "Loading..."
+		if len(label) > width {
+			label = "Loading"
+		}
+		return muted.Render(label)
+	case c.likesFailure.label != "":
+		action := ""
+		if c.likesFailure.retry && m.opening == nil && !c.filter.Focused() {
+			if !c.canReloadPlaylists() && !c.notice.retry {
+				action = " r Retry"
+			} else if c.cursor == 0 {
+				action = " Enter Retry"
+			}
+		}
+		label := c.likesFailure.label
+		if len(label)+len(action) > width {
+			if action != "" {
+				label = "!"
+				if len(action)+1 > width {
+					action = strings.TrimSuffix(action, " Retry")
+				}
+			} else {
+				label = "Failed"
+			}
+		}
+		suffix := failure.Render(label)
+		if action != "" {
+			suffix += muted.Render(action)
+		}
+		return suffix
+	case m.opening != nil || c.filter.Focused() || c.cursor != 0:
+		if len("Not loaded") > width {
+			return muted.Render("Unloaded")
+		}
+		return muted.Render("Not loaded")
+	default:
+		if len("Enter Load") > width {
+			return muted.Render("Enter")
+		}
+		return muted.Render("Enter Load")
+	}
 }

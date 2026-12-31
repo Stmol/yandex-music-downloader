@@ -94,7 +94,7 @@ func TestOpenOwnPlaylists(t *testing.T) {
 	require.Equal(t, "♪ Mix 2 tracks", rows[0])
 	require.Equal(t, "♪ Mix —", rows[1])
 	require.Contains(t, rows[2], "Jazz")
-	require.Contains(t, rows[2], "… 0 tracks")
+	require.Regexp(t, "Jazz 🎶+…🎶+ 0 tracks$", rows[2])
 	open := func() {
 		t.Helper()
 		update(keyCode(tea.KeyDown))
@@ -125,6 +125,112 @@ func TestOpenOwnPlaylists(t *testing.T) {
 		require.Nil(t, update(keyCode(tea.KeyEnter)))
 	}
 	require.Equal(t, []string{list, list, "/playlist/" + uuid, "/users/42/playlists/9", "/users/42/playlists/3"}, paths)
+}
+
+func TestCollectionMatchFocusAndClipping(t *testing.T) {
+	m := NewSourceModel(nil)
+	m.collectionOpen, m.collection.uid = true, 42
+	m.Resize(29, 12)
+	title := strings.Repeat("界", 24) + "Ёлка́" + strings.Repeat("🎶", 24)
+	m.collection.playlists = []collectionPlaylist{{title: title, count: new(36)}}
+	m, _ = m.Update(keyText("/"))
+	m, _ = m.Update(tea.PasteMsg{Content: "ёлка"})
+	row := func() string {
+		t.Helper()
+		line := strings.Split(m.renderCollection(), "\n")[3]
+		require.Equal(t, m.width, lipgloss.Width(line))
+		require.Regexp(t, "界+…Ёлка́…🎶+ +36 tracks$", ansi.Strip(line))
+		return line
+	}
+	highlight := m.theme.active.Underline(true)
+	editing := row()
+	require.Contains(t, editing, highlight.Render("Ёлка́"))
+	require.NotContains(t, ansi.Strip(editing), ">")
+	require.NotContains(t, editing, m.theme.focusedControl.Render("> ♪  "))
+	m, _ = m.Update(keyCode(tea.KeyEnter))
+	require.Nil(t, m.opening)
+	applied := row()
+	require.Contains(t, applied, m.theme.focusedControl.Render("> ♪  "))
+	require.Contains(t, applied, highlight.Background(m.theme.surface).Render("Ёлка́"))
+	require.Contains(t, applied, m.theme.muted.Background(m.theme.surface).Render("36 tracks"))
+	m.Resize(140, 24)
+	require.Contains(t, ansi.Strip(m.renderCollection()), title)
+}
+
+func TestCollectionInlineProgress(t *testing.T) {
+	m := NewSourceModel(nil)
+	m.collectionOpen, m.collection.uid = true, 42
+	m.collection.likesRead = &collectionRead{}
+	m.collection.pendingLikes = true
+	m.Resize(29, 12)
+	view := ansi.Strip(m.render())
+	require.Equal(t, 1, strings.Count(view, "Loading"))
+	require.Contains(t, view, "Esc Cancel")
+	require.LessOrEqual(t, lipgloss.Width(view), m.width)
+
+	m.collection.pendingLikes = false
+	m.collection.likesRead = nil
+	m.collection.likes = make([]model.CollectionTrack, 128)
+	m.opening = &sourceRead{likes: &likesOpen{done: 50}}
+	for _, width := range []int{29, 64} {
+		m.Resize(width, 20)
+		muted := m.theme.muted.Background(m.theme.surface)
+		lines := strings.Split(m.renderCollection(), "\n")
+		require.Equal(t, m.width, lipgloss.Width(lines[1]))
+		require.Contains(t, ansi.Strip(lines[1]), "> ♥  Liked Tracks")
+		label := "50/128"
+		if width == 64 {
+			label = "Metadata " + label
+		}
+		require.Contains(t, lines[1], muted.Render(label))
+		require.Equal(t, 1, strings.Count(m.render(), "50/128"))
+		require.Contains(t, ansi.Strip(m.collectionHints()), "Esc Cancel")
+	}
+	m.opening = nil
+	m.collection.notice = collectionFailure{label: "Server error", retry: true}
+	row := strings.Split(m.renderCollection(), "\n")[1]
+	require.Contains(t, row, m.theme.failure.Background(m.theme.surface).Render("Server error"))
+	require.Contains(t, row, m.theme.muted.Background(m.theme.surface).Render("128 tracks"))
+	require.Equal(t, 1, strings.Count(ansi.Strip(m.render()), "r Retry"))
+
+	m.collection.likes = m.collection.likes[:0]
+	m.openLikes()
+	view = ansi.Strip(m.render())
+	require.Contains(t, view, "No liked tracks")
+	require.NotContains(t, view, "0 tracks")
+}
+
+func TestCollectionStatusAndActions(t *testing.T) {
+	m := NewSourceModel(nil)
+	m.collectionOpen, m.collection.uid = true, 42
+	c := &m.collection
+	c.playlists = []collectionPlaylist{{title: "Jazz"}}
+	m.Resize(33, 12)
+	c.likesFailure = collectionFailure{label: "Access denied"}
+	require.Contains(t, ansi.Strip(m.render()), "Access denied")
+
+	c.cursor = 1
+	c.likesFailure = collectionFailure{label: "Network error", retry: true}
+	c.notice = collectionFailure{label: "Server error", retry: true}
+	m.Resize(64, 12)
+	view := ansi.Strip(m.render())
+	require.Contains(t, view, "Network error")
+	require.NotContains(t, view, "Enter Retry")
+	require.Equal(t, 1, strings.Count(view, "r Retry"))
+
+	c.notice, c.likesFailure = collectionFailure{}, collectionFailure{}
+	require.NotContains(t, ansi.Strip(m.render()), "Enter Load")
+	c.likesRead = &collectionRead{}
+	for width := 22; width <= 29; width++ {
+		m.Resize(width, 12)
+		view = ansi.Strip(m.render())
+		require.Contains(t, view, "Esc")
+		require.LessOrEqual(t, lipgloss.Width(view), m.width)
+	}
+	c.likesRead, c.cursor = nil, 0
+	c.likes = make([]model.CollectionTrack, 125)
+	c.notice = collectionFailure{label: "Liked tracks unavailable", retry: true}
+	require.Contains(t, ansi.Strip(m.render()), "> ♥  Likes ")
 }
 
 func TestCollectionFilterAndPaging(t *testing.T) {
