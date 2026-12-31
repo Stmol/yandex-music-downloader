@@ -91,6 +91,13 @@ func (m *SourceModel) Reset() tea.Cmd {
 	return m.urlInput.Focus()
 }
 
+func (m SourceModel) canQuit() bool {
+	if m.collectionOpen {
+		return !m.collection.filter.Focused()
+	}
+	return m.opening == nil && m.urlInput.Value() == ""
+}
+
 func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	key, pressed := msg.(tea.KeyPressMsg)
 	if pressed && key.String() == "shift+tab" {
@@ -152,8 +159,12 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 			m.showExamples = !m.showExamples
 			return m, nil
 		case "esc":
-			m.showExamples = false
-			return m, nil
+			if m.showExamples {
+				m.showExamples = false
+				return m, nil
+			}
+			cmd := m.Reset()
+			return m, cmd
 		case "enter":
 			return m.handleEnterKey()
 		}
@@ -317,6 +328,9 @@ func (m SourceModel) render() string {
 			status, _, _ = strings.Cut(status, "\n")
 			status = ansi.Truncate(status, m.width-11, "…") + "  " + m.theme.key.Render("Shift+Tab")
 			hints = keys
+			if m.canQuit() {
+				hints = m.theme.key.Render("Enter") + " " + m.theme.key.Render("Tab/Esc") + " Hide " + m.quitHint()
+			}
 		}
 		footer := "\n" + status + "\n" + hints
 		if lipgloss.Height(input+footer+list) >= available {
@@ -346,8 +360,22 @@ func (m SourceModel) switchTab() (SourceModel, tea.Cmd) {
 	return m, cmd
 }
 
+func (m SourceModel) quitHint() string {
+	return m.theme.key.Render("q") + " " + m.theme.primary.Render("Quit")
+}
+
 func (m SourceModel) tabHints(keys string) string {
-	hint := m.theme.key.Render("Shift+Tab") + " " + m.theme.primary.Render("Switch tab")
+	hint := m.theme.key.Render("Shift+Tab")
+	action := ""
+	if m.canQuit() {
+		action = "   " + m.quitHint()
+	} else if !m.collectionOpen && !m.showExamples && m.opening == nil {
+		action = "   " + m.theme.key.Render("Esc") + " " + m.theme.primary.Render("Clear")
+	}
+	if lipgloss.Width(hint+action)+len(" Switch tab") <= m.width {
+		hint += " " + m.theme.primary.Render("Switch tab")
+	}
+	hint += action
 	if lipgloss.Width(keys)+3+lipgloss.Width(hint) > m.width {
 		return keys + "\n" + hint
 	}

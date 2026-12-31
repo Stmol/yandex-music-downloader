@@ -108,7 +108,9 @@ YAMDL starts with a dark palette and switches to a light one if the terminal rep
 
 ### Choose a source
 
-**Paste URL** detects links locally. Try `https://music.yandex.ru/album/1231231`. Press `Tab` to see examples as you type, then `Tab` or `Esc` to hide them. Press `Enter` to open the queue.
+**Paste URL** detects links locally. Try `https://music.yandex.ru/album/1231231`. Press `Tab` to show or hide examples. Press `Enter` to open the queue. While the link loads, `Esc` cancels the request and keeps the URL. While editing, `Esc` hides examples first, then clears the URL.
+
+Press `q` to quit with an empty URL field or while browsing **My Collection**, including its help screen. Quitting cancels pending collection requests. In a nonempty URL, the token field or a filter you're editing, `q` enters text. Pasting text never triggers shortcuts. Press `Ctrl+C` to quit from any screen.
 
 **My Collection** requires a signed-in account. Press `Shift+Tab` to switch tabs without losing your draft. When you first open this tab, YAMDL requests your playlists and **Liked Tracks** separately. Browsing leaves your account unchanged and downloads no audio. The `download` command skips these requests.
 
@@ -119,7 +121,7 @@ YAMDL starts with a dark palette and switches to a light one if the terminal rep
 - Counts show the original number of tracks. Check the queue for `Ready` tracks. The queue shows how many entries were left out because metadata was missing. Tracks with known metadata but no access appear as `Not available`. If the playlist is incomplete, press `r` to retry.
 - If the saved album is missing, YAMDL uses the current album when it can confirm the same track and identify a single release. If Yandex Music offers a replacement, YAMDL shows the original as `Not available` when its metadata is known and skips the replacement.
 - YAMDL keeps completed batches of **Liked Tracks** metadata in memory for the session. After a cancellation or rate limit, reopen **Liked Tracks** to resume from the unfinished batch.
-- Press `Esc` to cancel a read or clear the filter. If one list fails to load and your session is still valid, you can still use the other one. Follow the retry hint (`r` or `Enter`).
+- Press `Esc` to close help, cancel a read or clear the filter. If one list fails to load and your session is still valid, you can still use the other one. Follow the retry hint (`r` or `Enter`).
 
 When the queue is idle, `b` clears marks and returns to the same collection row and filter or clears the URL you opened. After browsing your collection, press `Shift+Tab` to resume editing your draft.
 

@@ -326,3 +326,87 @@ func TestCollectionCursorSkipsHeadings(t *testing.T) {
 	m, _ = m.Update(keyCode(tea.KeyUp))
 	require.Contains(t, ansi.Strip(m.render()), "> "+likedIcon+"  Liked Tracks")
 }
+
+func TestSourceQuitAndEscape(t *testing.T) {
+	root := StartUi(nil)
+	send := func(msg tea.Msg) tea.Cmd {
+		next, cmd := root.Update(msg)
+		root = next.(Model)
+		return cmd
+	}
+	quit := func() {
+		t.Helper()
+		require.Contains(t, ansi.Strip(root.View().Content), "q Quit")
+		cmd := send(keyText("q"))
+		require.NotNil(t, cmd)
+		require.IsType(t, tea.QuitMsg{}, cmd())
+	}
+	send(TokenReadFromFileMsg{})
+	send(keyText("q"))
+	require.Equal(t, "q", root.tokenModel.inputField.Value())
+	send(TokenOkMsg{})
+	send(tea.WindowSizeMsg{Width: 29, Height: 12})
+	send(keyCode(tea.KeyTab))
+	view := ansi.Strip(root.View().Content)
+	require.Contains(t, view, "q Quit")
+	require.Contains(t, view, "Shift+Tab")
+	require.LessOrEqual(t, lipgloss.Height(view), 12)
+	require.LessOrEqual(t, lipgloss.Width(view), 29)
+	send(tea.PasteMsg{Content: "q"})
+	send(keyText("q"))
+	send(keyCode(tea.KeyEsc))
+	require.False(t, root.sourceModel.showExamples)
+	require.Equal(t, "qq", root.sourceModel.urlInput.Value())
+	view = ansi.Strip(root.View().Content)
+	require.NotContains(t, view, "q Quit")
+	require.Contains(t, view, "Esc Clear")
+	send(keyCode(tea.KeyEnter))
+	require.NotEmpty(t, root.sourceModel.errorMsg)
+	send(keyCode(tea.KeyEsc))
+	require.Empty(t, root.sourceModel.urlInput.Value())
+	require.Empty(t, root.sourceModel.errorMsg)
+	quit()
+}
+
+func TestQuitInCollection(t *testing.T) {
+	for _, state := range []string{"guest", "filtered", "help", "opening"} {
+		t.Run(state, func(t *testing.T) {
+			root := StartUi(nil)
+			root.initState = UiStateSelectSource
+			root.sourceModel.collectionOpen = true
+			send := func(msg tea.Msg) tea.Cmd {
+				next, cmd := root.Update(msg)
+				root = next.(Model)
+				return cmd
+			}
+			send(tea.WindowSizeMsg{Width: 29, Height: 12})
+			c := &root.sourceModel.collection
+			canceled := false
+			if state != "guest" {
+				c.uid = 42
+				c.playlists = []collectionPlaylist{{title: "Quiet"}}
+				send(keyText("/"))
+				require.NotContains(t, ansi.Strip(root.View().Content), "q Quit")
+				send(keyText("q"))
+				require.Equal(t, "q", c.filter.Value())
+				send(keyCode(tea.KeyEnter))
+				require.False(t, c.filter.Focused())
+				if state == "help" {
+					send(keyText("?"))
+				}
+				if state == "opening" {
+					root.sourceModel.opening = &sourceRead{collection: true, cancel: func() { canceled = true }}
+				}
+			}
+			send(tea.PasteMsg{Content: "q"})
+			view := ansi.Strip(root.View().Content)
+			require.Contains(t, view, "q Quit")
+			require.LessOrEqual(t, lipgloss.Height(view), 12)
+			require.LessOrEqual(t, lipgloss.Width(view), 29)
+			cmd := send(keyText("q"))
+			require.NotNil(t, cmd)
+			require.IsType(t, tea.QuitMsg{}, cmd())
+			require.Equal(t, state == "opening", canceled)
+		})
+	}
+}

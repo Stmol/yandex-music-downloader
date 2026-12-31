@@ -69,12 +69,16 @@ func TestCancelArtistRead(t *testing.T) {
 					t.Fatal("album request did not start")
 				}
 			}
+			root, cmd := root.Update(keyText("q"))
+			require.Nil(t, cmd)
+			require.NotNil(t, root.(Model).sourceModel.opening)
 			root, _ = root.Update(key)
 			if key.String() == "shift+tab" {
 				require.True(t, root.(Model).sourceModel.collectionOpen)
 				root, _ = root.Update(key)
 			}
 			require.True(t, root.(Model).sourceModel.urlInput.Focused())
+			require.Equal(t, "music.yandex.ru/artist/4", root.(Model).sourceModel.urlInput.Value())
 			select {
 			case msg := <-finished:
 				root, _ = root.Update(msg)
@@ -147,4 +151,45 @@ func TestSourceLateResultsAndBack(t *testing.T) {
 	update(back)
 	require.Equal(t, UiStateDownloading, root.initState)
 	require.Equal(t, 4, calls)
+}
+
+func TestQuitCancelsBothCollectionReads(t *testing.T) {
+	client := utils.NewHttpClient()
+	defer client.Cancel()
+	started := make(chan struct{}, 2)
+	client.SetTransport(previewTransport(func(req *http.Request) (*http.Response, error) {
+		started <- struct{}{}
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	}))
+	m := StartUi(ya.NewClient(client))
+	m.tokenModel.uid = 42
+	root, _ := m.Update(TokenOkMsg{})
+	root, load := root.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	reads := root.(Model).sourceModel.collection
+	defer reads.cancelReads()
+	done := make(chan tea.Msg, 2)
+	for _, cmd := range load().(tea.BatchMsg) {
+		go func() { done <- cmd() }()
+	}
+	timeout := time.After(3 * time.Second)
+	for range 2 {
+		select {
+		case <-started:
+		case <-timeout:
+			t.Fatal("collection requests did not start")
+		}
+	}
+	root, quit := root.Update(keyText("q"))
+	require.NotNil(t, quit)
+	require.IsType(t, tea.QuitMsg{}, quit())
+	for range 2 {
+		select {
+		case late := <-done:
+			_, cmd := root.Update(late)
+			require.Nil(t, cmd)
+		case <-timeout:
+			t.Fatal("collection requests did not stop")
+		}
+	}
 }
