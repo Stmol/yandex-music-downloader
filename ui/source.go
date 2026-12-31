@@ -38,6 +38,7 @@ type SourceModel struct {
 	collectionOpen bool
 	collection     collectionModel
 	urlInput       textinput.Model
+	urlWasBlurred  bool // Remember the URL mode while the collection is open.
 	errorMsg       string
 	spinner        spinner.Model
 	opening        *sourceRead
@@ -91,17 +92,20 @@ func (m *SourceModel) Reset() tea.Cmd {
 	return m.urlInput.Focus()
 }
 
+func (m SourceModel) navigatingURL() bool {
+	return !m.collectionOpen && m.opening == nil && !m.urlInput.Focused()
+}
+
 func (m SourceModel) canQuit() bool {
 	if m.collectionOpen {
 		return !m.collection.filter.Focused()
 	}
-	return m.opening == nil && m.urlInput.Value() == ""
+	return m.navigatingURL()
 }
 
 func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	key, pressed := msg.(tea.KeyPressMsg)
 	if pressed && key.String() == "shift+tab" {
-		m.cancelOpen()
 		return m.switchTab()
 	}
 	if result, ok := msg.(likesMsg); ok {
@@ -153,18 +157,25 @@ func (m SourceModel) Update(msg tea.Msg) (SourceModel, tea.Cmd) {
 	if m.collectionOpen {
 		return m.updateCollection(msg)
 	}
+	if !m.urlInput.Focused() {
+		if pressed && key.String() == "enter" {
+			cmd := m.urlInput.Focus()
+			return m, cmd
+		}
+		if _, pasted := msg.(tea.PasteMsg); !pasted {
+			return m, nil
+		}
+		m.urlInput.Focus()
+	}
 	if pressed {
 		switch key.String() {
 		case "tab":
 			m.showExamples = !m.showExamples
 			return m, nil
 		case "esc":
-			if m.showExamples {
-				m.showExamples = false
-				return m, nil
-			}
-			cmd := m.Reset()
-			return m, cmd
+			m.showExamples = false
+			m.urlInput.Blur()
+			return m, nil
 		case "enter":
 			return m.handleEnterKey()
 		}
@@ -279,6 +290,9 @@ func (m SourceModel) render() string {
 		return m.withTabs(m.renderCollection())
 	}
 	title := m.theme.primary.Bold(true).Render("Paste a Yandex Music link")
+	if m.navigatingURL() {
+		m.urlInput.Prompt = strings.Repeat(" ", lipgloss.Width(m.urlInput.Prompt))
+	}
 	input := m.urlInput.View()
 	if m.opening != nil {
 		return m.withTabs(title + "\n\n" + input + "\n\n" + m.spinner.View() + " Loading...\n" + m.tabHints(m.theme.key.Render("Esc")+"  Cancel"))
@@ -295,12 +309,19 @@ func (m SourceModel) render() string {
 			}
 		}
 	}
-	load := m.theme.key.Render("Enter") + "  " + m.theme.primary.Render("Load")
-	keys := load + "   " + m.theme.key.Render("Tab")
-	if m.showExamples {
-		keys += "/" + m.theme.key.Render("Esc") + "  " + m.theme.primary.Render("Hide")
+	var keys string
+	if m.urlInput.Focused() {
+		tab := "Examples"
+		if m.showExamples {
+			tab = "Hide"
+		}
+		keys = m.theme.key.Render("Enter") + "  " + m.theme.primary.Render("Load") +
+			"   " + m.theme.key.Render("Tab") + "  " + m.theme.primary.Render(tab)
 	} else {
-		keys += "  " + m.theme.primary.Render("Examples")
+		keys = m.theme.key.Render("Enter") + " " + m.theme.primary.Render("Edit")
+		if m.width >= len("Enter Edit   Ctrl+V Paste") {
+			keys += "   " + m.theme.key.Render("Ctrl+V") + " " + m.theme.primary.Render("Paste")
+		}
 	}
 	if lipgloss.Width(keys) > m.width {
 		keys = strings.ReplaceAll(keys, "  ", " ")
@@ -327,10 +348,7 @@ func (m SourceModel) render() string {
 			}
 			status, _, _ = strings.Cut(status, "\n")
 			status = ansi.Truncate(status, m.width-11, "…") + "  " + m.theme.key.Render("Shift+Tab")
-			hints = keys
-			if m.canQuit() {
-				hints = m.theme.key.Render("Enter") + " " + m.theme.key.Render("Tab/Esc") + " Hide " + m.quitHint()
-			}
+			hints = m.theme.key.Render("Enter") + " Load " + m.theme.key.Render("Tab") + " Hide " + m.theme.key.Render("Esc") + " Nav"
 		}
 		footer := "\n" + status + "\n" + hints
 		if lipgloss.Height(input+footer+list) >= available {
@@ -348,6 +366,10 @@ func (m SourceModel) render() string {
 }
 
 func (m SourceModel) switchTab() (SourceModel, tea.Cmd) {
+	if !m.collectionOpen {
+		m.urlWasBlurred = m.navigatingURL()
+	}
+	m.cancelOpen()
 	m.collectionOpen = !m.collectionOpen
 	if m.collectionOpen {
 		m.urlInput.Blur()
@@ -356,6 +378,9 @@ func (m SourceModel) switchTab() (SourceModel, tea.Cmd) {
 	}
 	m.collection.help = false
 	m.collection.cancelReads()
+	if m.urlWasBlurred {
+		return m, nil
+	}
 	cmd := m.urlInput.Focus()
 	return m, cmd
 }
@@ -369,8 +394,8 @@ func (m SourceModel) tabHints(keys string) string {
 	action := ""
 	if m.canQuit() {
 		action = "   " + m.quitHint()
-	} else if !m.collectionOpen && !m.showExamples && m.opening == nil {
-		action = "   " + m.theme.key.Render("Esc") + " " + m.theme.primary.Render("Clear")
+	} else if !m.collectionOpen && m.opening == nil {
+		action = "   " + m.theme.key.Render("Esc") + " " + m.theme.primary.Render("Navigate")
 	}
 	if lipgloss.Width(hint+action)+len(" Switch tab") <= m.width {
 		hint += " " + m.theme.primary.Render("Switch tab")

@@ -54,6 +54,18 @@ func TestDelayedPasteStaysInOriginalField(t *testing.T) {
 	send(TokenOkMsg{})
 	send(token())
 	require.Empty(t, m.sourceModel.urlInput.Value())
+	send(keyCode(tea.KeyEsc))
+	require.False(t, m.sourceModel.urlInput.Focused())
+	fromNavigation := paste("q")
+	require.True(t, m.sourceModel.urlInput.Focused())
+	send(fromNavigation())
+	require.Equal(t, "q", m.sourceModel.urlInput.Value())
+	send(keyCode(tea.KeyBackspace))
+	staleURL := paste("old link")
+	send(keyCode(tea.KeyEsc))
+	send(keyCode(tea.KeyEnter))
+	send(staleURL())
+	require.Empty(t, m.sourceModel.urlInput.Value())
 
 	c := &m.sourceModel.collection
 	c.uid = 42

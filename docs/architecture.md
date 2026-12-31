@@ -66,8 +66,15 @@ selected collection row and playlist title filter across tab switches.
 Collection pages reserve space for two lines of shortcuts so the list never
 uses the top margin reserved for the source tabs in a standard terminal.
 
-The root model routes `q` through the same shutdown path as `Ctrl+C` when
-the URL field is empty or the collection filter is out of edit mode.
+The URL field starts focused. During editing, `Esc` blurs the field and
+closes examples. The source model remembers the mode across tab switches.
+`Enter` restores focus before a separate keypress can submit the URL.
+Terminal paste and `Ctrl+V` also restore focus. The root model binds each
+clipboard read to its target field and session, discarding late replies
+after a mode or tab change.
+
+The root model routes `q` through the same shutdown path as `Ctrl+C` in
+URL navigation mode and while browsing the collection outside its filter editor.
 `ui.SourceModel.canQuit` controls both key dispatch and the quit hint.
 Shutdown cancels source and collection reads. Pasted text bypasses shortcuts.
 The queue handles its own `q` shortcut so cancelling a run keeps the UI open.

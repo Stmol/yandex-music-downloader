@@ -108,11 +108,13 @@ YAMDL starts with a dark palette and switches to a light one if the terminal rep
 
 ### Choose a source
 
-**Paste URL** detects links locally. Try `https://music.yandex.ru/album/1231231`. Press `Tab` to show or hide examples. Press `Enter` to open the queue. While the link loads, `Esc` cancels the request and keeps the URL. While editing, `Esc` hides examples first, then clears the URL.
+**Paste URL** starts with the cursor in the URL field. YAMDL detects links locally. Try `https://music.yandex.ru/album/1231231`. Press `Tab` to show or hide examples and `Enter` to open the queue. While the link loads, `Esc` cancels the request and returns to editing.
 
-Press `q` to quit with an empty URL field or while browsing **My Collection**, including its help screen. Quitting cancels pending collection requests. In a nonempty URL, the token field or a filter you're editing, `q` enters text. Pasting text never triggers shortcuts. Press `Ctrl+C` to quit from any screen.
+- While editing, press `Esc` to leave the field and hide examples. YAMDL keeps the draft and cursor position. Press `q` to quit or `Enter` to resume editing without opening the link.
+- Pasting text in the terminal or pressing `Ctrl+V` resumes editing and inserts text at the cursor. Pasting never triggers shortcuts. In the URL field, token field and filter editors, `q` always enters text, even in an empty field.
+- Press `Shift+Tab` to switch tabs. When you return, the URL field keeps its previous mode. Press `Ctrl+C` to quit from any screen.
 
-**My Collection** requires a signed-in account. Press `Shift+Tab` to switch tabs without losing your draft. When you first open this tab, YAMDL requests your playlists and **Liked Tracks** separately. Browsing leaves your account unchanged and downloads no audio. The `download` command skips these requests.
+**My Collection** requires a signed-in account. When you first open this tab, YAMDL requests your playlists and **Liked Tracks** separately. Browsing leaves your account unchanged and downloads no audio. The `download` command skips these requests.
 
 ![My Collection shows track counts for Liked Tracks and each playlist under My Playlists](assets/img_collection.png)
 
@@ -123,7 +125,7 @@ Press `q` to quit with an empty URL field or while browsing **My Collection**, i
 - YAMDL keeps completed batches of **Liked Tracks** metadata in memory for the session. After a cancellation or rate limit, reopen **Liked Tracks** to resume from the unfinished batch.
 - Press `Esc` to close help, cancel a read or clear the filter. If one list fails to load and your session is still valid, you can still use the other one. Follow the retry hint (`r` or `Enter`).
 
-When the queue is idle, `b` clears marks and returns to the same collection row and filter or clears the URL you opened. After browsing your collection, press `Shift+Tab` to resume editing your draft.
+When the queue is idle, `b` clears marks and returns to the same collection row and filter or clears the URL you opened. Press `q` to quit while browsing the collection or viewing its help. Quitting cancels pending requests.
 
 ### Download a selection
 
