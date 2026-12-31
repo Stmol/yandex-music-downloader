@@ -58,7 +58,7 @@ If you see `Network or service error`, check your connection and press `Enter` t
 
 ![Y saves the token in plain text to token.txt. N uses it for this session only.](assets/img_save_token.png)
 
-![Album URL pasted into the source screen](assets/img_paste_link.png)
+![Album link on the Paste URL tab next to My Collection](assets/img_paste_link.png)
 
 </details>
 
@@ -111,6 +111,8 @@ YAMDL starts with a dark palette and switches to a light one if the terminal rep
 **Paste URL** detects links locally. Try `https://music.yandex.ru/album/1231231`. Press `Tab` to see examples as you type, then `Tab` or `Esc` to hide them. Press `Enter` to open the queue.
 
 **My Collection** requires a signed-in account. Press `Shift+Tab` to switch tabs without losing your draft. When you first open this tab, YAMDL requests your playlists and **Liked Tracks** separately. Browsing leaves your account unchanged and downloads no audio. The `download` command skips these requests.
+
+![My Collection shows track counts for Liked Tracks and each playlist under My Playlists](assets/img_collection.png)
 
 - Move with `↑` / `↓`, change pages with `←` / `→` and jump to **Liked Tracks** with `Home`. Press `?` for help.
 - Press `/` to filter playlist titles. Matches at the start come first, followed by matches elsewhere in the title, then fuzzy matches. If there are matches, press `Enter` to apply the filter, then `Enter` again to open the selected row. The queue has its own track filter.
