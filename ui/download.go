@@ -598,8 +598,11 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		return *m, cmd
 	}
 	if isKey && key.Matches(keyMsg, downloadKeys.Order) {
+		page := m.trackList.Paginator.Page
 		m.bySource = !m.bySource
 		m.applyTrackOrder()
+		m.trackList.Select(page * m.trackList.Paginator.PerPage)
+		m.syncQueueHeader()
 		m.resizeToWindow()
 		return *m, nil
 	}

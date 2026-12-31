@@ -317,10 +317,10 @@ func TestCollectionFilterAndPaging(t *testing.T) {
 	send(keyText("/"))
 	send(tea.PasteMsg{Content: "мзк"})
 	require.Nil(t, send(keyCode(tea.KeyEnter)))
-	require.Equal(t, 10, strings.Count(view(), "♪"))
+	require.Equal(t, 8, strings.Count(view(), "♪"))
 	send(keyText("f"))
 	send(keyCode(tea.KeyRight))
-	require.Contains(t, view(), "> ♪  Музыка 11")
+	require.Contains(t, view(), "> ♪  Музыка 09")
 	send(keyText("?"))
 	require.Contains(t, view(), "COLLECTION KEYS")
 	require.Contains(t, view(), "source totals")
@@ -335,8 +335,9 @@ func TestCollectionFilterAndPaging(t *testing.T) {
 	send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	send(tea.BackgroundColorMsg{Color: color.White})
 	send(send(keyText("b"))())
+	require.Contains(t, strings.Split(view(), "\n")[2], "[ My Collection ]")
 	require.Contains(t, view(), "> ♪  Музыка 16")
-	require.Equal(t, 2, strings.Count(view(), "♪"))
+	require.Equal(t, 4, strings.Count(view(), "♪"))
 	send(keyCode(tea.KeyPgUp))
 	require.Contains(t, view(), "> ♪  Музыка 01")
 	send(keyCode(tea.KeyHome))
@@ -486,4 +487,53 @@ func TestCollectionPlaylistMetadata(t *testing.T) {
 		require.Equal(t, title, rows[i].(TrackListItem).track.Title)
 	}
 	require.Equal(t, model.TrackPosition{Volume: 2, Index: 4}, rows[1].(TrackListItem).track.Albums[0].TrackPosition)
+}
+
+func TestSourceTabsKeepTopPadding(t *testing.T) {
+	for _, size := range []tea.WindowSizeMsg{
+		{Width: 45, Height: 20}, {Width: 48, Height: 18}, {Width: 64, Height: 18}, {Width: 80, Height: 18},
+		{Width: 64, Height: 20}, {Width: 80, Height: 24}, {Width: 120, Height: 34},
+	} {
+		root := StartUi(nil)
+		root.tokenModel.uid = 42
+		send := func(msg tea.Msg) {
+			next, _ := root.Update(msg)
+			root = next.(Model)
+		}
+		check := func(active string) {
+			t.Helper()
+			view := ansi.Strip(root.View().Content)
+			require.LessOrEqual(t, lipgloss.Height(view), size.Height)
+			require.LessOrEqual(t, lipgloss.Width(view), size.Width)
+			require.True(t, strings.HasPrefix(view, "\n\n"), "%dx%d\n%s", size.Width, size.Height, view)
+			require.Contains(t, strings.Split(view, "\n")[2], "[ "+active+" ]")
+			require.Contains(t, view, "Shift+Tab")
+		}
+		toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+		send(TokenOkMsg{})
+		send(size)
+		check("Paste URL")
+		send(keyCode(tea.KeyTab))
+		check("Paste URL")
+		send(toggle)
+		check("My Collection")
+		c := &root.sourceModel.collection
+		send(likesMsg{read: c.likesRead, tracks: []model.CollectionTrack{}})
+		rows := make([]collectionPlaylist, 50)
+		for i := range rows {
+			rows[i].title = fmt.Sprintf("Mix %d", i)
+		}
+		send(playlistListMsg{read: c.listRead, rows: rows})
+		check("My Collection")
+		send(keyText("?"))
+		check("My Collection")
+		send(keyCode(tea.KeyEsc))
+		send(keyText("/"))
+		send(keyText("Mix"))
+		check("My Collection")
+		send(toggle)
+		check("Paste URL")
+		send(toggle)
+		check("My Collection")
+	}
 }

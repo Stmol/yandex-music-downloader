@@ -373,9 +373,15 @@ func playlistMatchStart(title, query string) int {
 	return -1
 }
 
-// Reserve three masthead rows, two headings, Liked Tracks and a two-line footer.
 func (m SourceModel) collectionPage() (start, size int) {
-	size = max(1, m.height-8)
+	// Keep the root padding free. Reserve the masthead, section rows,
+	// divider and two hint lines even while shorter loading hints are shown.
+	const sections, footer = 3, 3
+	size = m.height - sourceMastheadRows - sections - footer
+	if m.height >= 12 {
+		size-- // Blank row between Favorites and My Playlists.
+	}
+	size = max(1, size)
 	return max(0, m.collection.cursor-1) / size * size, size
 }
 
@@ -536,7 +542,7 @@ func (m SourceModel) renderCollection() string {
 		} {
 			lines = append(lines, m.theme.key.Render(row[0])+strings.Repeat(" ", 12-lipgloss.Width(row[0]))+m.theme.primary.Render(row[1]))
 		}
-		if m.width >= 48 && m.height >= 14 {
+		if m.width >= 48 && len(lines)+3+sourceMastheadRows <= m.height {
 			lines = append(lines, "",
 				m.theme.muted.Render("Counts show source totals, not queue size."),
 				m.theme.muted.Render("Press D in the queue to start downloading."))

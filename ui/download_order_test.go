@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"ya-music/ya/model"
@@ -38,7 +39,7 @@ func TestOrderHintBelowActions(t *testing.T) {
 	}
 }
 
-func TestTrackOrderPreservesOccurrencesAndCursor(t *testing.T) {
+func TestTrackOrderPreservesOccurrencesAndMarks(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.Resize(45, 25)
 	tracks := []model.Track{
@@ -78,7 +79,8 @@ func TestTrackOrderPreservesOccurrencesAndCursor(t *testing.T) {
 	assert.Equal(t, []string{z, a}, visible())
 	m, _ = m.Update(keyText("o"))
 	assert.Equal(t, []string{a, z}, visible())
-	assert.Equal(t, z, m.trackList.SelectedItem().(TrackListItem).uid)
+	assert.Equal(t, a, m.trackList.SelectedItem().(TrackListItem).uid)
+	assert.True(t, m.trackList.VisibleItems()[1].(TrackListItem).marked)
 	m, _ = m.Update(keyText("t"))
 	assert.Equal(t, initial, visible())
 	m, _ = m.Update(keyText("o"))
@@ -109,7 +111,7 @@ func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
 	rows := m.trackList.VisibleItems()
 	require.Len(t, rows, 2)
 	assert.Equal(t, zoo.uid, rows[0].(TrackListItem).uid)
-	assert.Equal(t, ocean.uid, m.trackList.SelectedItem().(TrackListItem).uid)
+	assert.Equal(t, zoo.uid, m.trackList.SelectedItem().(TrackListItem).uid)
 	m, _ = m.Update(keyCode(tea.KeyEsc))
 	rows = m.trackList.VisibleItems()
 	require.Len(t, rows, 3)
@@ -145,6 +147,51 @@ func TestTrackOrderAcrossFilterAndActiveSession(t *testing.T) {
 	assert.Equal(t, TrackStatusReady, away.status)
 	assert.Equal(t, TrackStatusDownloaded, zoo.status)
 	assert.Equal(t, "Zoo.mp3", zoo.filename)
-	assert.Equal(t, "Downloaded: Zoo.mp3", m.selectedTrackInfo)
+	assert.Contains(t, m.selectedTrackInfo, "Away")
 	assert.Equal(t, []string{away.uid}, run())
+}
+
+func TestOrderStartsAtTopOfCurrentPage(t *testing.T) {
+	m := NewDownloadModel(nil)
+	tracks := nTracks(1001)
+	for i := range tracks {
+		tracks[i].ID = model.FlexibleID(fmt.Sprint(i))
+		tracks[i].Title = fmt.Sprintf("Live %04d", len(tracks)-i)
+	}
+	tracks[0].Title = "Other"
+	m.AddTracks(tracks)
+	m.Resize(120, 34)
+	m, _ = m.Update(keyText("i"))
+	m.trackList.SetFilterText("Live")
+	for _, page := range []int{9, m.trackList.Paginator.TotalPages - 1} {
+		first := page * m.trackList.Paginator.PerPage
+		m.trackList.Select(min(first+3, len(m.trackList.VisibleItems())-1))
+		m, _ = m.Update(keyText("o"))
+		require.Equal(t, "Live", m.trackList.FilterValue())
+		require.Equal(t, page, m.trackList.Paginator.Page)
+		require.Equal(t, first, m.trackList.Index())
+		row := m.trackList.VisibleItems()[first].(TrackListItem)
+		require.Contains(t, m.selectedTrackInfo, row.track.Title)
+		require.Contains(t, ansi.Strip(m.renderDetails()), row.track.Title)
+	}
+}
+
+func TestOrderAcrossReadyAndUnavailableRows(t *testing.T) {
+	m := NewDownloadModel(nil)
+	tracks := nTracks(150)
+	for i := range tracks {
+		tracks[i].ID = model.FlexibleID(fmt.Sprint(i))
+		tracks[i].Title = fmt.Sprintf("Song %03d", len(tracks)-i)
+		tracks[i].Available = i < 75
+	}
+	m.AddTracks(tracks)
+	for _, width := range []int{38, 64} {
+		m.Resize(width, 20)
+		for range 2 {
+			m.trackList.Select(m.trackList.Paginator.PerPage)
+			m, _ = m.Update(keyText("o"))
+			require.Equal(t, m.trackList.Paginator.PerPage, m.trackList.Index(), "width %d", width)
+			require.LessOrEqual(t, lipgloss.Height(m.render()), 20, "width %d", width)
+		}
+	}
 }
