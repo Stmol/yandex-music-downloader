@@ -175,7 +175,8 @@ func (m Model) dispatch(msg tea.Msg, readClipboard tea.Cmd) (Model, tea.Cmd) {
 		if m.initState != UiStateSelectSource || msg.read == nil || msg.read != m.sourceModel.opening || msg.read.collection != m.sourceModel.collectionOpen {
 			return m, nil
 		}
-		if likes := msg.read.likes; likes != nil && msg.err == nil {
+		if msg.read.likes != nil && msg.err == nil {
+			likes := &m.sourceModel.collection.likesProgress
 			if msg.likesEnd <= likes.done {
 				return m, nil
 			}
@@ -187,6 +188,9 @@ func (m Model) dispatch(msg tea.Msg, readClipboard tea.Cmd) (Model, tea.Cmd) {
 			}
 			msg.result.Tracks = likes.tracks
 			msg.skipped = likes.done - len(likes.tracks)
+			if len(likes.tracks) == 0 {
+				*likes = likesProgress{} // Allow a fresh read when no queue could be built.
+			}
 		}
 		m.sourceModel.cancelOpen()
 		if m.sourceModel.expireCollectionIfUnauthorized(msg.unauthorized) && msg.read.collection {

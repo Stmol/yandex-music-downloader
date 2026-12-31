@@ -302,7 +302,7 @@ func TestSourceTabsVerifiedAccount(t *testing.T) {
 		require.Contains(t, ansi.Strip(root.View().Content), "[ Paste URL ]")
 		root, _ = root.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 		view := ansi.Strip(root.View().Content)
-		for _, label := range []string{"[ My Collection ]", "FAVORITES", "> ♥  Liked Tracks", "MY PLAYLISTS", "Shift+Tab"} {
+		for _, label := range []string{"[ My Collection ]", "FAVORITES", "> " + likedIcon + "  Liked Tracks", "MY PLAYLISTS", "Shift+Tab"} {
 			require.Contains(t, view, label)
 		}
 		require.NotContains(t, view, "TOKEN_VALID")
@@ -317,12 +317,12 @@ func TestCollectionCursorSkipsHeadings(t *testing.T) {
 	view := ansi.Strip(m.render())
 	require.Equal(t, 1, strings.Count(view, "> "))
 	require.Contains(t, view, "> ♪  Jazz")
-	require.Contains(t, view, "  ♥  Liked Tracks")
+	require.Contains(t, view, "  "+likedIcon+"  Liked Tracks")
 	for _, line := range strings.Split(view, "\n") {
-		if strings.Contains(line, "♪") || strings.Contains(line, "♥") {
+		if strings.Contains(line, "♪") || strings.Contains(line, likedIcon) {
 			require.Equal(t, m.width, lipgloss.Width(line))
 		}
 	}
 	m, _ = m.Update(keyCode(tea.KeyUp))
-	require.Contains(t, ansi.Strip(m.render()), "> ♥  Liked Tracks")
+	require.Contains(t, ansi.Strip(m.render()), "> "+likedIcon+"  Liked Tracks")
 }

@@ -75,7 +75,7 @@ func TestPlaylistListFailures(t *testing.T) {
 				require.NotContains(t, view, "Liked Tracks")
 				require.Zero(t, m.collection.uid)
 			} else {
-				require.Contains(t, view, "> ♥  Liked Tracks")
+				require.Contains(t, view, "> "+likedIcon+"  Liked Tracks")
 				require.Equal(t, 42, m.collection.uid)
 			}
 			send(toggle)

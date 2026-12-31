@@ -307,12 +307,15 @@ func TestOpenLikesFromCachedList(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		require.NotNil(t, open)
 		require.Nil(t, send(enter))
-		result := open().(tea.BatchMsg)[0]()
+		result := open()
+		if batch, ok := result.(tea.BatchMsg); ok {
+			result = batch[0]()
+		}
 		send(result)
 		require.Equal(t, UiStateDownloading, root.initState)
 		require.False(t, root.downloadModel.isDownloading)
 		require.Equal(t, 1, lists)
-		require.Equal(t, i, batches)
+		require.Equal(t, 1, batches)
 		send(keyText("o"))
 		rows := root.downloadModel.trackList.VisibleItems()
 		require.Len(t, rows, 4)
@@ -325,7 +328,9 @@ func TestOpenLikesFromCachedList(t *testing.T) {
 		require.Contains(t, root.View().Content, "4 tracks")
 		require.Equal(t, "draft", root.sourceModel.urlInput.Value())
 		if i == 1 {
+			before := root.View().Content
 			open = send(enter)
+			require.Equal(t, before, root.View().Content)
 			require.Nil(t, send(result))
 			require.Equal(t, UiStateSelectSource, root.initState)
 		}
@@ -369,11 +374,13 @@ func TestLikesMissingMetadata(t *testing.T) {
 	status = 200
 	open()
 	require.Equal(t, UiStateSelectSource, root.initState)
-	require.Contains(t, root.View().Content, "No track metadata")
+	theme := root.sourceModel.theme
+	require.Contains(t, root.View().Content, theme.failure.Background(theme.surface).Render("4 tracks missing metadata"))
 	body = `{"result":[{"id":3,"title":"C","available":false},{"id":1,"title":"A","available":true}]}`
 	open()
 	require.Equal(t, UiStateDownloading, root.initState)
-	require.Contains(t, root.View().Content, "1 skipped")
+	notice := theme.muted.Render("1 track not in queue: missing metadata")
+	require.Contains(t, root.View().Content, notice)
 	send(keyText("o"))
 	rows := root.downloadModel.tracksProgress
 	require.Len(t, rows, 3)
@@ -383,6 +390,16 @@ func TestLikesMissingMetadata(t *testing.T) {
 	require.Equal(t, TrackStatusNotAvailable, rows[2].status)
 	send(send(keyText("b"))())
 	require.Contains(t, root.View().Content, "4 tracks")
+	body = `{"result":[]}`
+	send(send(keyCode(tea.KeyEnter))())
+	require.Contains(t, root.View().Content, notice)
+	send(tea.WindowSizeMsg{Width: 36, Height: 12})
+	require.Contains(t, root.View().Content, "1 omitted: no metadata")
+	send(send(keyText("b"))())
+	root.initState = UiStateTokenInput
+	root.tokenModel.uid = 43
+	send(TokenOkMsg{})
+	require.Empty(t, root.sourceModel.collection.likesProgress)
 }
 
 func TestLikesSecondBatchRecovery(t *testing.T) {
@@ -404,7 +421,7 @@ func TestLikesSecondBatchRecovery(t *testing.T) {
 				if len(requests) == 2 {
 					if key.String() == "r" {
 						resp := sourceResponse("{}")
-						resp.StatusCode = http.StatusNotFound
+						resp.StatusCode = http.StatusTooManyRequests
 						return resp, nil
 					}
 					close(started)
@@ -428,14 +445,14 @@ func TestLikesSecondBatchRecovery(t *testing.T) {
 				require.Nil(t, send(second()))
 				require.Equal(t, UiStateSelectSource, root.initState)
 				view := ansi.Strip(root.View().Content)
-				require.Contains(t, view, "Liked tracks unavailable  r Retry")
+				require.Contains(t, view, "Rate limited  r Retry")
 				require.Contains(t, view, "Server error")
 				require.NotContains(t, view, "Server error  r Retry")
 				send(keyText("?"))
 				send(keyCode(tea.KeyEsc))
 				send(keyCode(tea.KeyHome))
 				send(keyCode(tea.KeyPgDown))
-				require.Contains(t, ansi.Strip(root.View().Content), "Liked tracks unavailable  r Retry")
+				require.Contains(t, ansi.Strip(root.View().Content), "Rate limited  r Retry")
 				next = open(key)
 				require.Contains(t, root.View().Content, progress)
 				require.NotContains(t, ansi.Strip(root.View().Content), "r Retry")
@@ -460,18 +477,13 @@ func TestLikesSecondBatchRecovery(t *testing.T) {
 					t.Fatal("second batch was not canceled")
 				}
 				require.Nil(t, send(first))
-				require.Zero(t, root.sourceModel.opening.likes.done)
-				next = send(next())
+				require.Contains(t, root.View().Content, progress)
 			}
 			last := send(next())
 			send(last())
 			require.Equal(t, UiStateDownloading, root.initState)
 			require.Len(t, root.downloadModel.sourceTracks, len(ids))
-			expected := []string{"1", "2", "2", "3"}
-			if key.String() != "r" {
-				expected = []string{"1", "2", "1", "2", "3"}
-			}
-			require.Equal(t, expected, requests)
+			require.Equal(t, []string{"1", "2", "2", "3"}, requests)
 		})
 	}
 }

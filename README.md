@@ -113,8 +113,9 @@ YAMDL starts with a dark palette and switches to a light one if the terminal rep
 **My Collection** requires a signed-in account. Press `Shift+Tab` to switch tabs without losing your draft. When you first open this tab, YAMDL requests your playlists and **Liked Tracks** separately. Browsing leaves your account unchanged and downloads no audio. The `download` command skips these requests.
 
 - Move with `↑` / `↓`, change pages with `←` / `→` and jump to **Liked Tracks** with `Home`. Press `?` for help.
-- Press `/` to filter playlist titles. If there are matches, press `Enter` to apply the filter, then `Enter` again to open the selected row. The queue has its own track filter.
-- Counts show the original number of tracks. Check the queue for `Ready` tracks. YAMDL fetches missing metadata for likes and playlists in batches and reports how many entries it skipped. If the playlist is incomplete, press `r` to retry.
+- Press `/` to filter playlist titles. Matches at the start come first, followed by matches elsewhere in the title, then fuzzy matches. If there are matches, press `Enter` to apply the filter, then `Enter` again to open the selected row. The queue has its own track filter.
+- Counts show the original number of tracks. Check the queue for `Ready` tracks. The queue shows how many entries were left out because metadata was missing. Tracks with known metadata but no access appear as `Not available`. If the playlist is incomplete, press `r` to retry.
+- YAMDL keeps completed batches of **Liked Tracks** metadata in memory for the session. After a cancellation or rate limit, reopen **Liked Tracks** to resume from the unfinished batch.
 - Press `Esc` to cancel a read or clear the filter. If one list fails to load and your session is still valid, you can still use the other one. Follow the retry hint (`r` or `Enter`).
 
 When the queue is idle, `b` clears marks and returns to the same collection row and filter or clears the URL you opened. After browsing your collection, press `Shift+Tab` to resume editing your draft.
