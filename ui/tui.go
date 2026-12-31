@@ -81,6 +81,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
+	// Focus before binding the clipboard read to a field and paste session.
+	if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "ctrl+v" &&
+		m.initState == UiStateSelectSource && m.sourceModel.navigatingURL() {
+		m.sourceModel.urlInput.Focus()
+		m.pasteSession++
+	}
 	next, cmd := m.dispatch(msg, readClipboard)
 	if next.pasteTarget() != m.pasteTarget() {
 		next.pasteSession++
