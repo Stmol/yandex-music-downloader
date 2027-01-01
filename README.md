@@ -4,7 +4,7 @@
   <a href="README.md">English</a> · <a href="README.ru.md">Russian</a>
 </p>
 
-Pick tracks in the terminal, download albums and playlists in one batch, or automate Yandex Music downloads with JSON Lines. YAMDL ships as a single Go binary for Windows, macOS, and Linux.
+Browse your Yandex Music playlists and liked tracks in the terminal, download albums and playlists in one batch, or automate downloads with JSON Lines. YAMDL ships as a single Go binary for Windows, macOS, and Linux.
 
 - [Get started](#get-started)
 - [Supported links](#supported-links)
@@ -102,7 +102,7 @@ YAMDL creates missing output directories. Relative paths start in the working di
 
 ## Using the terminal UI
 
-Open one link at a time. For multiple sources, use [command-line downloads](#command-line-downloads).
+Open one link, a personal playlist or **Liked Tracks** at a time. To combine several links, use [command-line downloads](#command-line-downloads).
 
 YAMDL starts with a dark palette and switches to a light one if the terminal reports a light background. Symbols and text show focus, selection and track status even without color.
 
@@ -114,13 +114,30 @@ YAMDL starts with a dark palette and switches to a light one if the terminal rep
 - Pasting text in the terminal or pressing `Ctrl+V` resumes editing and inserts text at the cursor. Pasting never triggers shortcuts. In the URL field, token field and filter editors, `q` always enters text, even in an empty field.
 - Press `Shift+Tab` to switch tabs. When you return, the URL field keeps its previous mode. Press `Ctrl+C` to quit from any screen.
 
+<details>
+<summary>Navigation after pressing Esc</summary>
+
+![The album URL stays in place after Esc. The shortcuts include Enter Edit, Ctrl+V Paste and q Quit.](assets/img_url_navigation.png)
+
+</details>
+
 **My Collection** requires a signed-in account. When you first open this tab, YAMDL requests your playlists and **Liked Tracks** separately. Browsing leaves your account unchanged and downloads no audio. The `download` command skips these requests.
 
 ![My Collection shows track counts for Liked Tracks and each playlist under My Playlists](assets/img_collection.png)
 
 - Move with `↑` / `↓`, change pages with `←` / `→` and jump to **Liked Tracks** with `Home`. Press `?` for help.
 - Press `/` to filter playlist titles. Matches at the start come first, followed by matches elsewhere in the title, then fuzzy matches. If there are matches, press `Enter` to apply the filter, then `Enter` again to open the selected row. The queue has its own track filter.
-- Counts show the original number of tracks. Check the queue for `Ready` tracks. The queue shows how many entries were left out because metadata was missing. Tracks with known metadata but no access appear as `Not available`. If the playlist is incomplete, press `r` to retry.
+
+<details>
+<summary>Find Night Trains by typing Night</summary>
+
+![Night matches one of eight playlists. Night Trains is selected, with 53 tracks.](assets/img_collection_filter.png)
+
+</details>
+
+**Opening a collection item**
+
+- Counts show the original number of tracks. Check the queue for `Ready` tracks. The queue shows how many entries were left out because metadata was missing. Tracks with known metadata but no access appear as `Not available`. If you see `Incomplete playlist`, press `r` to retry the request.
 - If the saved album is missing, YAMDL uses the current album when it can confirm the same track and identify a single release. If Yandex Music offers a replacement, YAMDL shows the original as `Not available` when its metadata is known and skips the replacement.
 - YAMDL keeps completed batches of **Liked Tracks** metadata in memory for the session. After a cancellation or rate limit, reopen **Liked Tracks** to resume from the unfinished batch.
 - Press `Esc` to close help, cancel a read or clear the filter. If one list fails to load and your session is still valid, you can still use the other one. Follow the retry hint (`r` or `Enter`).
@@ -458,6 +475,7 @@ Symptom | What to check
 --- | ---
 UI rejects `TERM=xterm` | Run `export TERM=xterm-256color` in a compatible terminal and restart YAMDL.
 `--token is required` | Only the UI reads `token.txt`. Pass `--token "$TOKEN"` to `download`.
+A playlist is missing from My Collection | Check that you signed in to the right account and cleared the title filter. My Playlists excludes system mixes and playlists owned by other users. You can also try the playlist link on Paste URL.
 The button says `Download all` | Filtering alone does not limit downloads. Apply the filter with `Enter` and press `a` to mark all matching `Ready` tracks.
 Deleted file shows `On disk` | Once idle, press `Shift+R`, mark the track and press `D`.
 Exit 0 with missing files | Check `failed`, `albums_not_loaded` and `skipped` reasons in [JSON Lines](#json-lines).
