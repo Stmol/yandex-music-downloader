@@ -50,10 +50,17 @@ func SanitizeFilename(filename string) string {
 	return filename
 }
 
+// FileExists treats a non-regular destination as a conflict, not a saved file.
 func FileExists(filename string) (bool, error) {
-	_, err := os.Stat(filename)
+	info, err := os.Stat(filename)
 	if os.IsNotExist(err) {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("destination is not a regular file: %s", filename)
+	}
+	return true, nil
 }

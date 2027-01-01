@@ -26,6 +26,7 @@ import (
 )
 
 const defaultTrackListHeight = 18
+const clearedSelectionHint = "Press D again for all. Marks cleared."
 
 var marginLeftStyle = lipgloss.NewStyle().MarginLeft(2)
 
@@ -119,7 +120,7 @@ var downloadKeys = downloadKeyMap{
 	),
 	Download: key.NewBinding(
 		key.WithKeys("D"),
-		key.WithHelp("D", "download marked tracks (including hidden) or all if none marked"),
+		key.WithHelp("D", "download marked tracks (including hidden) or all remaining if none marked"),
 	),
 	Back: key.NewBinding(
 		key.WithKeys("b"),
@@ -208,6 +209,7 @@ type DownloadModel struct {
 	errorMsg string
 	// Warning about albums of an artist discography that could not be loaded.
 	skippedAlbumsMsg string
+	skippedTracks    int
 
 	// UI components.
 	theme          *theme
@@ -224,6 +226,9 @@ type DownloadModel struct {
 	// Download progress channel and tracking.
 	filterGeneration  uint64
 	refreshGeneration uint64
+	cancelRefresh     context.CancelFunc
+	pendingDownload   downloadRequest
+	selectionCleared  bool
 	sessionGeneration uint64
 	sessionEvents     <-chan DownloadSessionEvent
 	downloadTicks     <-chan time.Time
@@ -337,13 +342,14 @@ func downloadOptionsOrDefault(options []ya.DownloadOptions) ya.DownloadOptions {
 	return options[0]
 }
 
-func (m DownloadModel) Init() tea.Cmd {
-	return nil
+func (m *DownloadModel) Init() tea.Cmd {
+	return m.refreshFiles()
 }
 
 func (m *DownloadModel) Reset() {
 	m.clearCover()
-	m.refreshGeneration++
+	m.stopRefresh()
+	m.selectionCleared = false
 	m.sessionGeneration++
 	m.sourceTracks = nil
 	m.bySource = false
@@ -373,6 +379,7 @@ func (m *DownloadModel) Reset() {
 	m.errorsHiddenHint = false
 	m.errorMsg = ""
 	m.skippedAlbumsMsg = ""
+	m.skippedTracks = 0
 	m.hideDuplicates = false
 	m.trackList.ResetFilter()
 	m.trackList.ResetSelected()
@@ -514,20 +521,14 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		return *m, nil
 	}
 	if result, ok := msg.(filesCheckedMsg); ok {
-		if result.generation == m.refreshGeneration && len(result.missing) > 0 {
-			for _, row := range m.tracksProgress {
-				if path, ok := result.missing[row.uid]; ok && row.filename == path {
-					*row = TrackProgress{uid: row.uid, track: row.track, status: TrackStatusReady}
-				}
-			}
-			m.recountQueue()
-			m.resizeToWindow()
-			cmd = m.syncCover()
-		}
+		cmd = m.applyFileCheck(result)
 		return *m, cmd
 	}
 	keyMsg, isKey := msg.(tea.KeyPressMsg)
 	if isKey {
+		if m.errorMsg == clearedSelectionHint {
+			m.errorMsg = ""
+		}
 		m.errorsHiddenHint = false
 	}
 	if isKey && m.isFiltering() {
@@ -597,15 +598,17 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		return *m, cmd
 	}
 	if isKey && key.Matches(keyMsg, downloadKeys.Order) {
+		page := m.trackList.Paginator.Page
 		m.bySource = !m.bySource
 		m.applyTrackOrder()
+		m.trackList.Select(page * m.trackList.Paginator.PerPage)
+		m.syncQueueHeader()
 		m.resizeToWindow()
 		return *m, nil
 	}
-	if isKey && !m.isDownloading && key.Matches(keyMsg, downloadKeys.Download) {
-		m.focusedView = viewDownloadButton
-		m.resizeToWindow()
-		return m.activateFocusedControl()
+	if isKey && m.controlEnabled(viewDownloadButton) && key.Matches(keyMsg, downloadKeys.Download) {
+		cmd = m.startDownloadSession(downloadQueue)
+		return *m, cmd
 	}
 	if isKey && key.Matches(keyMsg, downloadKeys.RetryFailed) {
 		cmd = m.startDownloadSession(retryFailed)
@@ -648,10 +651,10 @@ func (m *DownloadModel) updateQueue(msg tea.Msg) (DownloadModel, tea.Cmd) {
 		previousFocus := m.focusedView
 		switch {
 		case key.Matches(msg, downloadKeys.FormatMP3):
-			m.setAudioFormat(ya.AudioFormatMP3)
+			cmd = m.setAudioFormat(ya.AudioFormatMP3)
 
 		case key.Matches(msg, downloadKeys.FormatFLAC):
-			m.setAudioFormat(ya.AudioFormatFLAC)
+			cmd = m.setAudioFormat(ya.AudioFormatFLAC)
 
 		case key.Matches(msg, downloadKeys.Quit):
 			*m, cmd = m.quitOrCancel("quit_shortcut")
@@ -890,6 +893,13 @@ func (m DownloadModel) queueWidth() int {
 func (m DownloadModel) headerBlock() string {
 	width := m.queueWidth()
 	header := m.renderQueueHeader()
+	if m.skippedTracks > 0 {
+		notice := trackCountLabel(m.skippedTracks) + " not in queue: missing metadata"
+		if len(notice) > width {
+			notice = fmt.Sprintf("%d omitted: no metadata", m.skippedTracks)
+		}
+		header += "\n" + m.theme.muted.Render(ansi.Truncate(notice, width, "…"))
+	}
 	if m.skippedAlbumsMsg != "" {
 		lines := maxSkippedAlbumsLines
 		if m.windowHeight > 0 && m.windowHeight < 18 {
@@ -1003,60 +1013,57 @@ func capLinesToWidth(content string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-type filesCheckedMsg struct {
-	generation uint64
-	missing    map[string]string
-}
-
-func (m *DownloadModel) refreshFiles() tea.Cmd {
-	// Only the command owns this snapshot. Never read live queue rows off the UI thread.
-	paths := make(map[string]string, m.downloadedCount)
-	for _, row := range m.tracksProgress {
-		if row.hasResultFile() {
-			paths[row.uid] = row.filename
-		}
-	}
-	m.refreshGeneration++
-	generation := m.refreshGeneration
-	if len(paths) == 0 {
-		return nil
-	}
-	return func() tea.Msg {
-		for uid, path := range paths {
-			if exists, err := utils.FileExists(path); exists || err != nil {
-				delete(paths, uid)
-			}
-		}
-		return filesCheckedMsg{generation: generation, missing: paths}
-	}
-}
-
 type downloadScope int
 
 const (
-	downloadQueue downloadScope = iota
+	_ downloadScope = iota
+	downloadQueue
 	retryFailed
 )
+
+type downloadRequest struct {
+	scope downloadScope
+	retry map[string]bool
+}
 
 func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 	if m.isDownloading {
 		return nil
 	}
-	var selection map[string]bool
-	switch scope {
-	case downloadQueue:
-		if len(m.marked) > 0 {
-			selection = m.marked
-		}
-	case retryFailed:
-		selection = make(map[string]bool, m.errorCount)
+	if scope == downloadQueue && m.selectionCleared {
+		m.selectionCleared = false
+		m.errorMsg = clearedSelectionHint
+		m.focusedView = viewList
+		m.resizeToWindow()
+		return nil
+	}
+	request := downloadRequest{scope: scope}
+	if scope == retryFailed {
+		request.retry = make(map[string]bool, m.errorCount)
 		for _, row := range m.tracksProgress {
 			if row.status == TrackStatusError {
-				selection[row.uid] = true
+				request.retry[row.uid] = true
 			}
 		}
-		if len(selection) == 0 {
+		if len(request.retry) == 0 {
 			return nil
+		}
+	}
+	if m.cancelRefresh != nil {
+		m.pendingDownload = request
+		return nil
+	}
+	return m.runDownloadRequest(request)
+}
+
+func (m *DownloadModel) runDownloadRequest(request downloadRequest) tea.Cmd {
+	selection := request.retry
+	if request.scope == downloadQueue {
+		if !m.controlEnabled(viewDownloadButton) {
+			return nil
+		}
+		if len(m.marked) > 0 {
+			selection = m.marked
 		}
 	}
 	m.errorMsg = ""
@@ -1068,39 +1075,34 @@ func (m *DownloadModel) startDownloadSession(scope downloadScope) tea.Cmd {
 		return nil
 	}
 
-	if scope != retryFailed {
+	if request.scope != retryFailed {
 		m.marked = make(map[string]bool)
-	} else {
-		for _, row := range m.tracksProgress {
-			if selection[row.uid] {
-				*row = TrackProgress{uid: row.uid, track: row.track, status: TrackStatusReady}
-			}
-		}
 	}
-	m.refreshGeneration++
 	m.sessionGeneration++
 	generation := m.sessionGeneration
 	m.sessionSelection = selection
 	m.isDownloading = true
 	m.setDownloadFrame(0)
+	if selection == nil || request.scope == retryFailed {
+		m.resetFailedTracks()
+	}
+	m.recountQueue()
 	if selection != nil {
-		m.recountQueue()
 		m.sessionTotal = len(selection)
-	} else {
-		m.resetState()
 	}
 	m.focusedView = viewList
 	m.resizeToWindow()
 
 	progress := make([]TrackProgress, 0, m.sessionTotal)
 	for _, item := range m.tracksProgress {
-		if selection == nil || selection[item.uid] {
+		if item.status == TrackStatusReady && (selection == nil || selection[item.uid]) {
 			progress = append(progress, *item)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancelSession = cancel
 	session := NewDownloadSession(m.client, downloadLogger(m.client), m.downloadOptions, targetDir)
+	session.filenameSuffixes = queueFilenameSuffixes(m.sourceTracks)
 	if m.concurrency > 0 {
 		session.concurrency = m.concurrency
 	}
@@ -1118,24 +1120,26 @@ func (m *DownloadModel) applyProgress(progress TrackProgress) bool {
 			// A progress event never changes the metadata used by the filter.
 			current.status, current.format = progress.status, progress.format
 			current.filename, current.errMsg = progress.filename, progress.errMsg
+			current.checkFailed = progress.checkFailed
 			return true
 		}
 	}
 	return false
 }
 
-func (m *DownloadModel) resetState() {
+func (m *DownloadModel) resetFailedTracks() {
 	for _, tp := range m.tracksProgress {
-		if tp.status == TrackStatusDuplicate || tp.status == TrackStatusNotAvailable {
-			continue
+		if tp.status == TrackStatusError && (m.sessionSelection == nil || m.sessionSelection[tp.uid]) {
+			*tp = TrackProgress{uid: tp.uid, track: tp.track, status: TrackStatusReady, checkFailed: tp.checkFailed}
 		}
-		*tp = TrackProgress{uid: tp.uid, track: tp.track, status: TrackStatusReady}
 	}
-
-	m.recountQueue()
 }
 
 func (m *DownloadModel) setMarked(item TrackListItem, marked bool) {
+	if m.pendingDownload.scope == downloadQueue {
+		m.pendingDownload = downloadRequest{}
+	}
+	m.selectionCleared = false
 	item.marked = marked
 	if marked {
 		m.marked[item.uid] = true
@@ -1359,10 +1363,22 @@ func (m DownloadModel) renderQueueHeader() string {
 }
 
 // setAudioFormat switches the download format while no session is running.
-func (m *DownloadModel) setAudioFormat(format ya.AudioFormat) {
-	if !m.isDownloading {
-		m.downloadOptions.AudioFormat = format
+func (m *DownloadModel) setAudioFormat(format ya.AudioFormat) tea.Cmd {
+	if m.isDownloading || m.downloadOptions.FormatOrDefault() == format {
+		return nil
 	}
+	m.downloadOptions.AudioFormat = format
+	// Do not let the previous format block a quick Space or a before the
+	// asynchronous check resolves. The check removes marks for existing files.
+	for _, row := range m.tracksProgress {
+		if row.hasResultFile() || row.checkFailed {
+			*row = TrackProgress{uid: row.uid, track: row.track, status: TrackStatusReady}
+		}
+	}
+	m.recountQueue()
+	m.resizeToWindow()
+	m.pendingDownload = downloadRequest{}
+	return m.refreshFiles()
 }
 
 // refreshQueueCounts recomputes the queue counters from the current track statuses.
@@ -1399,13 +1415,16 @@ func (m *DownloadModel) syncSelectedTrackInfo() {
 func (m *DownloadModel) activateFocusedControl() (DownloadModel, tea.Cmd) {
 	switch m.focusedView {
 	case viewFormatMP3:
-		m.setAudioFormat(ya.AudioFormatMP3)
+		cmd := m.setAudioFormat(ya.AudioFormatMP3)
+		return *m, cmd
 
 	case viewFormatFLAC:
-		m.setAudioFormat(ya.AudioFormatFLAC)
+		cmd := m.setAudioFormat(ya.AudioFormatFLAC)
+		return *m, cmd
 
 	case viewBackButton:
 		if !m.isDownloading {
+			m.stopRefresh()
 			back := BackToURLMsg{generation: m.sessionGeneration}
 			return *m, func() tea.Msg { return back }
 		}
@@ -1440,6 +1459,7 @@ func (m *DownloadModel) quitOrCancelAfter(reason string, quitAfterCancel bool) (
 		return *m, nil
 	}
 
+	m.stopRefresh()
 	downloadLogger(m.client).Info("application quit requested",
 		"reason", reason,
 		"is_downloading", false,
@@ -1499,6 +1519,9 @@ func (m *DownloadModel) focusVerticalAction(down bool) {
 		target = viewQuitButton
 	case down && format:
 		target = viewDownloadButton
+		if !m.controlEnabled(target) {
+			target = viewRefreshButton
+		}
 	case down && !wrapped:
 		target = viewQuitButton
 	case down && navigation:
@@ -1536,7 +1559,9 @@ func actionIndex(view focusable) int {
 
 func (m DownloadModel) controlEnabled(control focusable) bool {
 	switch control {
-	case viewFormatMP3, viewFormatFLAC, viewBackButton, viewDownloadButton, viewRefreshButton:
+	case viewDownloadButton:
+		return !m.isDownloading && (m.cancelRefresh != nil || m.downloadableCount+m.errorCount > 0)
+	case viewFormatMP3, viewFormatFLAC, viewBackButton, viewRefreshButton:
 		return !m.isDownloading
 	case viewQuitButton:
 		return true
@@ -1695,9 +1720,11 @@ func sortTracksByTitle(tracks []*TrackProgress) {
 }
 
 func findDuplicates(tracks []*TrackProgress) {
+	const toleranceMS = 2000
 	type trackName struct{ title, artists string }
 	seenIDs := make(map[model.FlexibleID]bool, len(tracks))
-	seenNames := make(map[trackName]bool, len(tracks))
+	candidates := make(map[trackName][]*model.Track, len(tracks))
+	sameArtist := func(a, b model.Artist) bool { return a.Name == b.Name }
 
 	for _, tp := range tracks {
 		if tp.status == TrackStatusNotAvailable {
@@ -1706,7 +1733,13 @@ func findDuplicates(tracks []*TrackProgress) {
 
 		id := tp.track.ID
 		name := trackName{tp.track.FullTitle(), tp.track.ArtistsString()}
-		if seenIDs[id] || seenNames[name] {
+		duration := tp.track.DurationMS
+		if seenIDs[id] || duration > 0 && slices.ContainsFunc(candidates[name], func(previous *model.Track) bool {
+			diff := previous.DurationMS - duration
+			// A single artist's name can contain the display separator ", ".
+			return -toleranceMS <= diff && diff <= toleranceMS &&
+				slices.EqualFunc(previous.Artists, tp.track.Artists, sameArtist)
+		}) {
 			tp.status = TrackStatusDuplicate
 			continue
 		}
@@ -1714,7 +1747,9 @@ func findDuplicates(tracks []*TrackProgress) {
 		if id != "" {
 			seenIDs[id] = true
 		}
-		seenNames[name] = true
+		if duration > 0 {
+			candidates[name] = append(candidates[name], tp.track)
+		}
 	}
 }
 

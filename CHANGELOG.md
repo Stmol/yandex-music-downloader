@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.19.0
+
+### Paste URL and My Collection
+
+- Press `Shift+Tab` on **Paste URL** to browse your playlists and **Liked Tracks**. Your URL draft stays in place. Press `b` in an idle queue to return to the selected collection row and filter.
+- Press `Esc` while editing a URL to leave the field and hide examples without losing your draft or cursor position. The `>` prompt disappears. Press `q` to quit. To resume editing, press `Enter` or paste text. During a URL request, `Esc` cancels the read. You can also quit with `q` while browsing My Collection.
+- The source tabs stay in place when you switch between the URL field and a full collection or when the shortcuts wrap.
+- Press `/` to filter playlist titles. YAMDL highlights matches and ranks prefixes first. Playlist and liked track lists load independently, so you can keep browsing when one request fails.
+- Opening **Liked Tracks** shows metadata progress. Reopen it after cancellation or a rate limit to resume from the last completed batch in this session.
+- The queue reports collection entries omitted for missing metadata. YAMDL can recover an unambiguous release of the original track and skips provider substitutions.
+
+### Queue and files
+
+- Press `o` to change the sort order and select the first row of the current page. Filters, marks and the order of an active download stay intact.
+- The queue checks local files in the background on entry, on format changes and with `Shift+R`. `Download all` skips detected files. A pending selection never expands to the full queue when its last marked file turns up on disk.
+- Pressing `r` during a check retries the tracks that had errors at keypress, including resolved conflicts. Files found on disk and newly detected failures stay out of that run.
+- For different track IDs, matching titles and artists now count as duplicates in the TUI only when both durations are known and within two seconds of each other.
+- The TUI and CLI distinguish colliding filenames even when they differ only in case or Unicode representation. The queue keeps the same suffix when you select or retry a single version.
+- A directory at an expected file path no longer counts as a saved file. In CLI MP3 mode it counts as a failed track.
+
+### Reliability
+
+- Fixed a race when concurrent lossless downloads read or update the account ID.
+- A delayed clipboard read is discarded if you leave the field where you requested the paste.
+
 ## v1.18.0
 
 **Upgrading from v1.17 — use uppercase `D` instead of `s` in the terminal UI.**

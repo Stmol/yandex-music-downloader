@@ -51,7 +51,7 @@ func TestMaskedTokenResize(t *testing.T) {
 		check(checking, "******")
 		failed, _ := checking.Update(TokenIncorrectMsg("TOKEN_"))
 		check(failed, "Invalid token")
-		prompt, _ := checking.Update(TokenCorrectMsg(field.Value()))
+		prompt, _ := checking.Update(TokenCorrectMsg{token: field.Value(), uid: 1})
 		if size.Width < 36 {
 			check(prompt, "Y  Plain text in token.txt")
 			check(prompt, "N  This session only")

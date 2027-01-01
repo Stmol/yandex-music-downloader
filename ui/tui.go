@@ -34,7 +34,14 @@ type ShutdownRequestedMsg struct {
 	Reason string
 }
 
+type fieldPasteMsg struct {
+	target  string
+	session uint64
+	result  tea.Msg
+}
+
 type Model struct {
+	pasteSession  uint64
 	initState     UiState
 	tokenModel    TokenModel
 	sourceModel   SourceModel
@@ -47,11 +54,59 @@ func (m Model) Init() tea.Cmd {
 	return tea.Batch(m.tokenModel.Init(), tea.RequestBackgroundColor)
 }
 
+func (m *Model) pasteTarget() string {
+	switch m.initState {
+	case UiStateTokenInput:
+		if m.tokenModel.inputField.Focused() {
+			return "token"
+		}
+	case UiStateSelectSource:
+		if m.sourceModel.collectionOpen {
+			if m.sourceModel.collection.filter.Focused() {
+				return "playlists"
+			}
+		} else if m.sourceModel.urlInput.Focused() {
+			return "url"
+		}
+	case UiStateDownloading:
+		if m.downloadModel.isFiltering() {
+			return "tracks"
+		}
+	}
+	return ""
+}
+
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	return m.update(msg, textinput.Paste)
+}
+
+func (m Model) update(msg tea.Msg, readClipboard tea.Cmd) (tea.Model, tea.Cmd) {
+	// Focus before binding the clipboard read to a field and paste session.
+	if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "ctrl+v" &&
+		m.initState == UiStateSelectSource && m.sourceModel.navigatingURL() {
+		m.sourceModel.urlInput.Focus()
+		m.pasteSession++
+	}
+	next, cmd := m.dispatch(msg, readClipboard)
+	if next.pasteTarget() != m.pasteTarget() {
+		next.pasteSession++
+	}
+	return next, cmd
+}
+
+func (m Model) dispatch(msg tea.Msg, readClipboard tea.Cmd) (Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	// Message values can contain OAuth tokens, pasted text or keystrokes.
 	utils.Debug(fmt.Sprintf("Update: %T", msg))
+
+	// A delayed clipboard read must never move masked input into a visible field.
+	if paste, ok := msg.(fieldPasteMsg); ok {
+		if paste.session != m.pasteSession || paste.target != m.pasteTarget() {
+			return m, nil
+		}
+		msg = paste.result
+	}
 
 	switch msg := msg.(type) {
 	case tea.BlurMsg:
@@ -87,6 +142,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+c" {
 			return m.handleShutdown("ctrl_c")
 		}
+		if msg.String() == "q" && m.initState == UiStateSelectSource && m.sourceModel.canQuit() {
+			return m.handleShutdown("quit_shortcut")
+		}
+		if msg.String() == "ctrl+v" {
+			target := m.pasteTarget()
+			if target == "" {
+				return m, nil
+			}
+			session := m.pasteSession
+			return m, func() tea.Msg { return fieldPasteMsg{target, session, readClipboard()} }
+		}
 
 	case BackToURLMsg:
 		if m.initState != UiStateDownloading || msg.generation != m.downloadModel.sessionGeneration {
@@ -95,7 +161,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.initState = UiStateSelectSource
 		m.downloadModel.Reset()
 		m.resizeToWindow()
-		return m, m.sourceModel.Reset()
+		if m.sourceModel.collectionOpen {
+			cmd := m.sourceModel.resumeCollection()
+			return m, cmd
+		}
+		cmd := m.sourceModel.Reset()
+		return m, cmd
 
 	case TokenOkMsg:
 		if m.initState != UiStateTokenInput {
@@ -103,12 +174,53 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.initState = UiStateSelectSource
 		m.resizeToWindow()
+		m.sourceModel.cancelOpen()
+		m.sourceModel.collection.cancelReads()
+		m.sourceModel.collection = newCollection(m.tokenModel.uid)
+		m.sourceModel.collection.filter.SetStyles(m.sourceModel.theme.input)
 		cmds = append(cmds, m.sourceModel.Init())
 
-	case SourceSubmitMsg:
+	case sourceOpenMsg:
+		if m.initState != UiStateSelectSource || msg.read == nil || msg.read != m.sourceModel.opening || msg.read.collection != m.sourceModel.collectionOpen {
+			return m, nil
+		}
+		if msg.read.likes != nil && msg.err == nil {
+			likes := &m.sourceModel.collection.likesProgress
+			if msg.likesEnd <= likes.done {
+				return m, nil
+			}
+			likes.done = msg.likesEnd
+			likes.tracks = append(likes.tracks, msg.result.Tracks...)
+			if likes.done < len(m.sourceModel.collection.likes) {
+				cmd := m.sourceModel.nextLikesBatch()
+				return m, cmd
+			}
+			msg.result.Tracks = likes.tracks
+			msg.skipped = likes.done - len(likes.tracks)
+			if len(likes.tracks) == 0 {
+				*likes = likesProgress{} // Allow a fresh read when no queue could be built.
+			}
+		}
+		m.sourceModel.cancelOpen()
+		if m.sourceModel.expireCollectionIfUnauthorized(msg.unauthorized) && msg.read.collection {
+			return m, nil
+		}
+		if msg.read.collection {
+			if failure := collectionOpenFailure(msg); failure.label != "" {
+				m.sourceModel.collection.notice = failure
+				return m, nil
+			}
+		}
+		if msg.err != nil {
+			cmd := m.sourceModel.failOpen(msg.err, m.tokenModel.currentToken)
+			return m, cmd
+		}
+
+		m.sourceModel.collection.cancelReads()
 		m.initState = UiStateDownloading
-		m.downloadModel.AddTracks(msg.Tracks)
-		m.downloadModel.SetSkippedAlbums(msg.SkippedAlbums)
+		m.downloadModel.AddTracks(msg.result.Tracks)
+		m.downloadModel.skippedTracks = msg.skipped
+		m.downloadModel.SetSkippedAlbums(msg.result.SkippedAlbums)
 		m.resizeToWindow()
 
 		cmds = append(cmds, m.downloadModel.Init())
@@ -119,17 +231,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch m.initState {
 	case UiStateSelectSource:
-		if detail, ok := msg.(URLHandleErrorMsg); ok {
-			msg = URLHandleErrorMsg(redactToken(string(detail), m.tokenModel.currentToken))
-		}
 		newSourceModel, newCmd := m.sourceModel.Update(msg)
 		m.sourceModel = newSourceModel
 		cmds = append(cmds, newCmd)
 
 	case UiStateDownloading:
-		if event, ok := msg.(DownloadProgressUpdateMsg); ok && event.progress.errMsg != "" {
-			event.progress.errMsg = redactToken(event.progress.errMsg, m.tokenModel.currentToken)
-			msg = event
+		if event, ok := msg.(DownloadProgressUpdateMsg); ok {
+			if event.completed && event.events == m.downloadModel.sessionEvents {
+				m.sourceModel.expireCollectionIfUnauthorized(m.sourceModel.client.APIUnauthorized())
+			}
+			if event.progress.errMsg != "" {
+				event.progress.errMsg = redactToken(event.progress.errMsg, m.tokenModel.currentToken)
+				msg = event
+			}
 		}
 		newDownloadModel, newCmd := m.downloadModel.Update(msg)
 		m.downloadModel = newDownloadModel
@@ -234,7 +348,10 @@ func refreshInputViewport(field *textinput.Model) {
 	field.SetCursor(pos)
 }
 
-func (m Model) handleShutdown(reason string) (tea.Model, tea.Cmd) {
+func (m Model) handleShutdown(reason string) (Model, tea.Cmd) {
+	m.sourceModel.cancelOpen()
+	m.sourceModel.collection.cancelReads()
+	m.sourceModel.collection = collectionModel{}
 	downloadModel, cmd := m.downloadModel.quitOrCancelAfter(reason, true)
 	m.downloadModel = downloadModel
 	return m, cmd

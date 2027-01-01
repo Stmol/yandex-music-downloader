@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ya-music/ya/model"
@@ -32,6 +34,7 @@ type HttpClient struct {
 	cancel          context.CancelFunc
 	requestTimeout  time.Duration
 	downloadTimeout time.Duration
+	apiUnauthorized atomic.Bool
 }
 
 func NewHttpClient() *HttpClient {
@@ -47,6 +50,10 @@ func NewHttpClientWithLogger(logger *DownloadLogger) *HttpClient {
 
 	client := &HttpClient{
 		httpClient: &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			// A 307 or 308 could replay the private form even without OAuth.
+			if via[0].Method == http.MethodPost {
+				return http.ErrUseLastResponse
+			}
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
 			}
@@ -66,6 +73,18 @@ func NewHttpClientWithLogger(logger *DownloadLogger) *HttpClient {
 	client.headers["Content-Type"] = "application/json"
 
 	return client
+}
+
+// WithContext shares the configured transport but isolates cancellation for one operation.
+func (c *HttpClient) WithContext(ctx context.Context) *HttpClient {
+	return &HttpClient{
+		httpClient:      c.httpClient,
+		headers:         maps.Clone(c.headers),
+		logger:          c.logger,
+		ctx:             ctx,
+		requestTimeout:  c.requestTimeout,
+		downloadTimeout: c.downloadTimeout,
+	}
 }
 
 func (c *HttpClient) Logger() *DownloadLogger {
@@ -100,7 +119,12 @@ func (c *HttpClient) ResetCancel() {
 	c.mu.Unlock()
 }
 
+// APIUnauthorized records 401s even when a fallback succeeds. WithContext
+// creates an independent scope so abandoned reads cannot expire another one.
+func (c *HttpClient) APIUnauthorized() bool { return c.apiUnauthorized.Load() }
+
 func (c *HttpClient) SetToken(token string) {
+	c.apiUnauthorized.Store(false)
 	if token == "" {
 		delete(c.headers, "Authorization")
 		return
@@ -110,10 +134,52 @@ func (c *HttpClient) SetToken(token string) {
 
 // Resource URLs and redirects can point outside the authenticated API.
 func restrictAuthorization(req *http.Request) {
-	u := req.URL
-	if u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "api.music.yandex.net") || (u.Port() != "" && u.Port() != "443") {
+	if !apiDestination(req.URL) {
 		req.Header.Del("Authorization")
 	}
+}
+
+func apiDestination(u *url.URL) bool {
+	return u.Scheme == "https" && strings.EqualFold(u.Hostname(), "api.music.yandex.net") && (u.Port() == "" || u.Port() == "443")
+}
+
+// PostAPIForm keeps private form data and potentially echoed errors out of diagnostics.
+func (c *HttpClient) PostAPIForm(endpoint string, form url.Values) ([]byte, error) {
+	ctx, cancel := withOptionalTimeout(c.baseContext(), c.requestTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil || !apiDestination(req.URL) || req.URL.User != nil {
+		return nil, errors.New("invalid API destination")
+	}
+	for key, value := range c.headers {
+		req.Header.Set(key, value)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, _, err := c.do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, &TransportError{errors.New("API request failed")}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= http.StatusBadRequest {
+		return nil, &HTTPStatusError{StatusCode: resp.StatusCode}
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New("unexpected API response")
+	}
+	body, err := io.ReadAll(resp.Body)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, &TransportError{errors.New("API response read failed")}
+	}
+	return body, nil
 }
 
 func (c *HttpClient) SetProxy(u *url.URL) error {
@@ -158,6 +224,9 @@ func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url stri
 	ctx, cancel := withOptionalTimeout(c.baseContext(), c.requestTimeout)
 	defer cancel()
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	req, err := c.newGetRequest(ctx, url, headers)
 	if err != nil {
 		c.logRequest(slog.LevelError, reqCtx, "http request create failed", url,
@@ -172,24 +241,30 @@ func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url stri
 		"request_bytes", req.ContentLength,
 	)
 
-	resp, err := c.do(req)
+	logFailure := func(msg string, err error, attrs ...any) {
+		attrs = append(attrs, "duration_ms", time.Since(startedAt).Milliseconds())
+		if errors.Is(err, context.Canceled) {
+			c.logRequest(slog.LevelInfo, reqCtx, "http request canceled", url, attrs...)
+			return
+		}
+		c.logRequest(slog.LevelError, reqCtx, msg, url, append(attrs, "error", err)...)
+	}
+	resp, final, err := c.do(req)
 	if err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "http request failed", url,
-			"duration_ms", time.Since(startedAt).Milliseconds(),
-			"error", err,
-		)
-		return nil, fmt.Errorf("failed to send request: %w", err)
+		logFailure("http request failed", err)
+		return nil, &TransportError{fmt.Errorf("failed to send request: %w", err)}
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		c.logRequest(slog.LevelError, reqCtx, "http response read failed", url,
-			"status_code", resp.StatusCode,
-			"duration_ms", time.Since(startedAt).Milliseconds(),
-			"error", err,
-		)
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+		err = c.safeRequestError(err)
+		logFailure("http response read failed", err, "status_code", resp.StatusCode)
+		readErr := &TransportError{fmt.Errorf("failed to read response body: %w", err)}
+		if resp.StatusCode >= http.StatusBadRequest {
+			return nil, &HTTPStatusError{StatusCode: resp.StatusCode, readErr: readErr}
+		}
+		return nil, readErr
 	}
 
 	logLevel := slog.LevelInfo
@@ -203,9 +278,15 @@ func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url stri
 		"response_bytes", len(body),
 	)
 
+	if resp.StatusCode == http.StatusPartialContent && req.Header.Get("Range") == "" {
+		return nil, errors.New("unexpected partial response")
+	}
+
+	// A provider can echo credentials anywhere in the payload, including error names.
+	private := c.headers["Authorization"] != "" || apiDestination(req.URL) || apiDestination(final.URL)
 	var errorResp model.ErrorResponse
 	if err := json.Unmarshal(body, &errorResp); err == nil && errorResp.IsError() {
-		if strings.Contains(errorResp.Error(), "://") {
+		if private || sensitiveDiagnostic(string(body)) || sensitiveDiagnostic(errorResp.Error()) {
 			errorResp = model.ErrorResponse{}
 			errorResp.APIError.Name = "API error"
 		}
@@ -219,12 +300,10 @@ func (c *HttpClient) GetWithContextAndHeaders(reqCtx RequestLogContext, url stri
 	}
 
 	if resp.StatusCode >= http.StatusBadRequest {
-		httpErr := newHTTPStatusError(resp.StatusCode, body)
-		c.logRequest(slog.LevelError, reqCtx, "http request finished with bad status", url,
-			"status_code", resp.StatusCode,
-			"error", httpErr,
-		)
-		return nil, httpErr
+		if private || json.Valid(body) {
+			return nil, &HTTPStatusError{StatusCode: resp.StatusCode}
+		}
+		return nil, newHTTPStatusError(resp.StatusCode, body)
 	}
 
 	return body, nil
@@ -263,7 +342,7 @@ func (c *HttpClient) DownloadBytesWithContext(reqCtx RequestLogContext, url stri
 		"headers", SanitizeHeaders(req.Header),
 	)
 
-	resp, err := c.do(req)
+	resp, _, err := c.do(req)
 	if err != nil {
 		c.logRequest(slog.LevelError, reqCtx, "download request failed", url,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
@@ -275,6 +354,7 @@ func (c *HttpClient) DownloadBytesWithContext(reqCtx RequestLogContext, url stri
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		err = c.safeRequestError(err)
 		c.logRequest(slog.LevelError, reqCtx, "download response read failed", url,
 			"status_code", resp.StatusCode,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
@@ -369,7 +449,7 @@ func (c *HttpClient) downloadResponseToWriter(reqCtx RequestLogContext, url stri
 	startArgs := prefixDestination(destination, []any{"headers", SanitizeHeaders(req.Header)})
 	c.logRequest(slog.LevelInfo, reqCtx, "download request started", url, startArgs...)
 
-	resp, err := c.do(req)
+	resp, _, err := c.do(req)
 	if err != nil {
 		failArgs := prefixDestination(destination, []any{
 			"duration_ms", time.Since(startedAt).Milliseconds(),
@@ -392,6 +472,7 @@ func (c *HttpClient) downloadResponseToWriter(reqCtx RequestLogContext, url stri
 	buf := make([]byte, 1024*1024)
 	written, err := io.CopyBuffer(writer, resp.Body, buf)
 	if err != nil {
+		err = c.safeRequestError(err)
 		copyArgs := prefixDestination(destination, []any{
 			"status_code", resp.StatusCode,
 			"duration_ms", time.Since(startedAt).Milliseconds(),
@@ -454,16 +535,36 @@ func (c *HttpClient) logRequest(level slog.Level, reqCtx RequestLogContext, msg,
 	c.logger.LogRequest(level, reqCtx, msg, attrs...)
 }
 
-// net/http wraps transport errors with the full request URL, including signatures.
-func (c *HttpClient) do(req *http.Request) (*http.Response, error) {
-	resp, err := c.httpClient.Do(req)
-	if e, ok := err.(*url.Error); ok {
-		if strings.Contains(e.Err.Error(), "://") {
-			return nil, errors.New("HTTP request failed")
+// Track the last permitted request locally. A transport may omit Response.Request
+// or rewrite the destination internally.
+func (c *HttpClient) do(req *http.Request) (*http.Response, *http.Request, error) {
+	client := *c.httpClient
+	final := req
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if err := c.httpClient.CheckRedirect(next, via); err != nil {
+			return err
 		}
-		return nil, e.Err
+		final = next
+		return nil
 	}
-	return resp, err
+	resp, err := client.Do(req)
+	if err == nil && resp.StatusCode == http.StatusUnauthorized && apiDestination(final.URL) &&
+		strings.HasPrefix(final.Header.Get("Authorization"), "OAuth ") {
+		c.apiUnauthorized.Store(true)
+	}
+	// net/http wraps transport errors with the full request URL, including signatures.
+	if e, ok := err.(*url.Error); ok {
+		return nil, nil, c.safeRequestError(e.Err)
+	}
+	return resp, final, err
+}
+
+func (c *HttpClient) safeRequestError(err error) error {
+	token := strings.TrimSpace(strings.TrimPrefix(c.headers["Authorization"], "OAuth "))
+	if sensitiveDiagnostic(err.Error()) || (token != "" && strings.Contains(err.Error(), token)) {
+		return errors.New("HTTP request failed")
+	}
+	return err
 }
 
 func isMostlyPrintable(body []byte) bool {

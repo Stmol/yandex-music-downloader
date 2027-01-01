@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -63,8 +64,17 @@ func Resolve(client Client, input string) (Result, error) {
 }
 
 func ResolveRef(client Client, ref *Ref) (Result, error) {
+	return ResolveRefContext(context.Background(), client, ref)
+}
+
+// ResolveRefContext stops scheduling and retrying albums on cancellation.
+// The caller must also bind the client's HTTP requests to ctx.
+func ResolveRefContext(ctx context.Context, client Client, ref *Ref) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	if ref.Kind == KindArtist {
-		return resolveArtist(client, ref.ArtistID)
+		return resolveArtist(ctx, client, ref.ArtistID)
 	}
 	tracks, err := resolveRef(client, ref)
 	return Result{Tracks: tracks}, err
@@ -110,12 +120,12 @@ func resolveRef(client Client, ref *Ref) ([]model.Track, error) {
 }
 
 // resolveArtist returns the tracks of the artist's own albums and singles.
-func resolveArtist(client Client, artistID string) (Result, error) {
+func resolveArtist(ctx context.Context, client Client, artistID string) (Result, error) {
 	albums, err := client.ArtistDirectAlbums(artistID)
 	if err != nil {
 		return Result{}, err
 	}
-	tracks, skipped, err := collectArtistAlbumTracks(client, albums)
+	tracks, skipped, err := collectArtistAlbumTracks(ctx, client, albums)
 	if err != nil {
 		return Result{}, err
 	}
@@ -125,7 +135,7 @@ func resolveArtist(client Client, artistID string) (Result, error) {
 // collectArtistAlbumTracks loads every album with a small concurrency limit.
 // An album that still fails after retries is skipped and reported; the error
 // is returned only when no album could be loaded.
-func collectArtistAlbumTracks(client Client, albums []model.Album) ([]model.Track, []SkippedAlbum, error) {
+func collectArtistAlbumTracks(ctx context.Context, client Client, albums []model.Album) ([]model.Track, []SkippedAlbum, error) {
 	if len(albums) == 0 {
 		return nil, nil, nil
 	}
@@ -136,13 +146,18 @@ func collectArtistAlbumTracks(client Client, albums []model.Album) ([]model.Trac
 	var wg sync.WaitGroup
 
 	for i, album := range albums {
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return nil, nil, ctx.Err()
+		case sem <- struct{}{}:
+		}
 		wg.Add(1)
 		go func(i int, album model.Album) {
 			defer wg.Done()
-			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			full, err := fetchAlbumWithTracks(client, album.ID.String())
+			full, err := fetchAlbumWithTracks(ctx, client, album.ID.String())
 			if err != nil {
 				errs[i] = err
 				return
@@ -161,6 +176,9 @@ func collectArtistAlbumTracks(client Client, albums []model.Album) ([]model.Trac
 		}(i, album)
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 
 	var tracks []model.Track
 	var skipped []SkippedAlbum
@@ -178,9 +196,12 @@ func collectArtistAlbumTracks(client Client, albums []model.Album) ([]model.Trac
 }
 
 // fetchAlbumWithTracks retries rate-limited (429) and server (5xx) responses with backoff.
-func fetchAlbumWithTracks(client Client, albumID string) (*model.Album, error) {
+func fetchAlbumWithTracks(ctx context.Context, client Client, albumID string) (*model.Album, error) {
 	var lastErr error
 	for attempt := 0; attempt < artistAlbumFetchAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		album, err := client.AlbumWithTracks(albumID)
 		if err == nil {
 			return album, nil
@@ -190,7 +211,11 @@ func fetchAlbumWithTracks(client Client, albumID string) (*model.Album, error) {
 			break
 		}
 		if delay := albumFetchRetryBackoff(attempt); delay > 0 {
-			time.Sleep(delay)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(delay):
+			}
 		}
 	}
 	return nil, lastErr

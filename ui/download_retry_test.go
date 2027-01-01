@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -63,12 +65,12 @@ func TestRetryFailed(t *testing.T) {
 	require.Equal(t, 1, m.trackList.Paginator.Page)
 	rows := m.tracksProgress
 	rows[1].status, rows[1].filename = TrackStatusDownloaded, "B.mp3"
-	rows[2].status, rows[2].filename = TrackStatusAlreadyExists, "C.flac"
+	rows[2].status, rows[2].filename = TrackStatusAlreadyExists, filepath.Join(dir, "C.flac")
+	require.NoError(t, os.WriteFile(rows[2].filename, nil, 0600))
 	for _, row := range []*TrackProgress{rows[4], rows[6]} {
 		row.status, row.errMsg, row.filename = TrackStatusError, "old error", "old.mp3"
 	}
 	m.recountQueue()
-	before := snapshotTracks(rows)
 	m, _ = m.Update(keyText("f"))
 	require.Equal(t, 2, m.trackList.Paginator.Page)
 	require.False(t, m.isDownloading)
@@ -78,7 +80,11 @@ func TestRetryFailed(t *testing.T) {
 	assert.NotContains(t, ansi.Strip(renderActionBar(m)), "retry failed")
 	m, _ = m.Update(keyCode(tea.KeyEnter))
 	assert.Contains(t, ansi.Strip(m.headerBlock()), "old error")
-	m, _ = m.Update(keyText("2"))
+	m, check := m.Update(keyText("2"))
+	m, _ = m.Update(check())
+	require.Equal(t, TrackStatusReady, rows[1].status)
+	require.Equal(t, TrackStatusAlreadyExists, rows[2].status)
+	before := snapshotTracks(rows)
 	for _, hint := range []string{"r retry failed (2)", "r retry failed tracks"} {
 		view := ansi.Strip(m.render())
 		assert.LessOrEqual(t, lipgloss.Width(view), 45)
@@ -127,7 +133,7 @@ func TestRetryFailed(t *testing.T) {
 	assert.Equal(t, "Echo.flac", rows[4].filename)
 	assert.Equal(t, "new error", rows[6].errMsg)
 	assert.Contains(t, ansi.Strip(m.headerBlock()), "new error")
-	assert.Equal(t, 3, m.downloadedCount)
+	assert.Equal(t, 2, m.downloadedCount)
 	assert.Equal(t, 1, m.errorCount)
 	assert.Contains(t, ansi.Strip(renderActionBar(m)), "r retry failed (1)")
 
@@ -141,7 +147,7 @@ func TestRetryFailed(t *testing.T) {
 		m, cmd = m.Update(cmd())
 	}
 	assert.Equal(t, 1, m.sessionCompletedCount)
-	assert.Equal(t, 4, m.downloadedCount)
+	assert.Equal(t, 3, m.downloadedCount)
 	assert.Zero(t, m.errorCount)
 	assert.Equal(t, "Green.mp3", rows[6].filename)
 	assert.Equal(t, "r", m.trackList.FilterValue())
@@ -245,6 +251,8 @@ func TestNextErrorAcrossFilteredPages(t *testing.T) {
 	jump(b, 1)
 	require.False(t, m.isDownloading)
 	m, _ = m.Update(keyText("o"))
+	require.Equal(t, a.uid, m.trackList.SelectedItem().(TrackListItem).uid)
+	jump(b, 2)
 	jump(d, 3)
 	jump(c, 0)
 	m.isDownloading = true

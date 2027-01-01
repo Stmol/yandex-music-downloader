@@ -4,7 +4,7 @@
   <a href="README.md">English</a> · <a href="README.ru.md">Russian</a>
 </p>
 
-Pick tracks in the terminal, download albums and playlists in one batch, or automate Yandex Music downloads with JSON Lines. YAMDL ships as a single Go binary for Windows, macOS, and Linux.
+Browse your Yandex Music playlists and liked tracks in the terminal, download albums and playlists in one batch, or automate downloads with JSON Lines. YAMDL ships as a single Go binary for Windows, macOS, and Linux.
 
 - [Get started](#get-started)
 - [Supported links](#supported-links)
@@ -45,8 +45,8 @@ The examples below use Bash. In PowerShell, run `.\yamdl.exe` and use PowerShell
 Get a Yandex Music OAuth token with [yandex-oauth-token](https://github.com/Stmol/yandex-oauth-token), a local QR sign-in helper, or follow the [yandex-music API guide](https://yandex-music.readthedocs.io/en/main/token.html).
 
 1. YAMDL checks `token.txt` in the working directory. If prompted, paste the token into the masked field and press `Enter`. Choose `Y` to save it in plain text or `N` for this session. You can leave the field blank, but downloads may fail or contain only previews.
-2. In Yandex Music, choose **Share → Copy link** on an album or playlist. Paste the link into YAMDL. It detects the source type locally. Press `Tab` to show examples below the shortcuts. You can keep editing the link. Press `Tab` again or `Esc` to hide the examples. Press `Enter` to load the tracks.
-3. Move with `↑` and `↓`, mark tracks with `Space`, then press uppercase `D`. With no marks, `D` downloads the whole queue.
+2. On **Paste URL**, paste a link from **Share → Copy link** in Yandex Music and press `Enter`. To browse [your collection](#choose-a-source) instead, press `Shift+Tab`.
+3. Move with `↑` and `↓`, mark tracks with `Space`, then press uppercase `D`. With no marks, `D` downloads the remaining tracks across the queue.
 4. Find your files in `./downloads` where you started YAMDL.
 
 If you see `Network or service error`, check your connection and press `Enter` to retry with the same token, even if it came from `token.txt`. If YAMDL reports an invalid token, enter a valid one.
@@ -58,7 +58,7 @@ If you see `Network or service error`, check your connection and press `Enter` t
 
 ![Y saves the token in plain text to token.txt. N uses it for this session only.](assets/img_save_token.png)
 
-![Album URL pasted into the source screen](assets/img_paste_link.png)
+![Album link on the Paste URL tab next to My Collection](assets/img_paste_link.png)
 
 </details>
 
@@ -102,9 +102,47 @@ YAMDL creates missing output directories. Relative paths start in the working di
 
 ## Using the terminal UI
 
-Open one link at a time. For multiple sources, use [command-line downloads](#command-line-downloads).
+Open one link, a personal playlist or **Liked Tracks** at a time. To combine several links, use [command-line downloads](#command-line-downloads).
 
 YAMDL starts with a dark palette and switches to a light one if the terminal reports a light background. Symbols and text show focus, selection and track status even without color.
+
+### Choose a source
+
+**Paste URL** starts with the cursor in the URL field. YAMDL detects links locally. Try `https://music.yandex.ru/album/1231231`. Press `Tab` to show or hide examples and `Enter` to open the queue. While the link loads, `Esc` cancels the request and returns to editing.
+
+- While editing, press `Esc` to leave the field and hide examples. YAMDL keeps the draft and cursor position. Press `q` to quit or `Enter` to resume editing without opening the link.
+- Pasting text in the terminal or pressing `Ctrl+V` resumes editing and inserts text at the cursor. Pasting never triggers shortcuts. In the URL field, token field and filter editors, `q` always enters text, even in an empty field.
+- Press `Shift+Tab` to switch tabs. When you return, the URL field keeps its previous mode. Press `Ctrl+C` to quit from any screen.
+
+<details>
+<summary>Navigation after pressing Esc</summary>
+
+![The album URL stays in place after Esc. The shortcuts include Enter Edit, Ctrl+V Paste and q Quit.](assets/img_url_navigation.png)
+
+</details>
+
+**My Collection** requires a signed-in account. When you first open this tab, YAMDL requests your playlists and **Liked Tracks** separately. Browsing leaves your account unchanged and downloads no audio. The `download` command skips these requests.
+
+![My Collection shows track counts for Liked Tracks and each playlist under My Playlists](assets/img_collection.png)
+
+- Move with `↑` / `↓`, change pages with `←` / `→` and jump to **Liked Tracks** with `Home`. Press `?` for help.
+- Press `/` to filter playlist titles. Matches at the start come first, followed by matches elsewhere in the title, then fuzzy matches. If there are matches, press `Enter` to apply the filter, then `Enter` again to open the selected row. The queue has its own track filter.
+
+<details>
+<summary>Find Night Trains by typing Night</summary>
+
+![Night matches one of eight playlists. Night Trains is selected, with 53 tracks.](assets/img_collection_filter.png)
+
+</details>
+
+**Opening a collection item**
+
+- Counts show the original number of tracks. Check the queue for `Ready` tracks. The queue shows how many entries were left out because metadata was missing. Tracks with known metadata but no access appear as `Not available`. If you see `Incomplete playlist`, press `r` to retry the request.
+- If the saved album is missing, YAMDL uses the current album when it can confirm the same track and identify a single release. If Yandex Music offers a replacement, YAMDL shows the original as `Not available` when its metadata is known and skips the replacement.
+- YAMDL keeps completed batches of **Liked Tracks** metadata in memory for the session. After a cancellation or rate limit, reopen **Liked Tracks** to resume from the unfinished batch.
+- Press `Esc` to close help, cancel a read or clear the filter. If one list fails to load and your session is still valid, you can still use the other one. Follow the retry hint (`r` or `Enter`).
+
+When the queue is idle, `b` clears marks and returns to the same collection row and filter or clears the URL you opened. Press `q` to quit while browsing the collection or viewing its help. Quitting cancels pending requests.
 
 ### Download a selection
 
@@ -126,9 +164,17 @@ Filtering, hiding duplicates and sorting preserve marks. Downloads follow the di
 
 ### Read the queue
 
+Opening a queue, changing the format or pressing `Shift+R` checks the expected filenames in the download directory in the background. MP3 mode looks for `.mp3`. FLAC mode accepts `.flac` or `.m4a`, so a local MP3 still lets you request lossless audio. Renamed files are not matched.
+
+A track found on disk loses its mark. If the check removes your last mark before you press `D`, the queue asks you to press `D` again before downloading all remaining tracks. If you already pressed `D` for that selection, the queue skips it without starting a full download.
+
+If a directory or another non-regular file blocks the target and no matching audio file exists, the queue shows an error. Press `i` for details. After resolving the conflict, press `Shift+R` to check again or `r` to retry failed tracks.
+
+`Download all` skips saved and detected files. If a check is running, the download waits for it to finish. Repeating `Shift+R` keeps the pending download. Changing marks cancels a pending `D` and leaves a pending `r` active. Going back or changing the format cancels either request.
+
 Starting a download with `D` or the `Download selected` button clears marks. The header counts the entire list, including files already on disk. The progress bar covers only the current run, even under a filter. In the [opening screenshot](#yandex-music-downloader), four of ten jobs have finished, two are active and four are queued.
 
-`processed` counts finished jobs, including errors and files that already existed. `saved` counts only newly saved files. Duplicates and unavailable tracks are excluded from the run.
+`processed` counts finished jobs, including errors and files first detected during the run. `saved` counts only newly saved files. Duplicates and unavailable tracks are excluded from the run.
 
 Supported terminals also show the percentage of jobs processed in the current run. Retrying failed tracks starts at 0% for those tracks alone. The terminal indicator clears when the run finishes or you cancel it.
 
@@ -145,7 +191,9 @@ Status | Meaning
 `Not available` | The track is unavailable. The status stays yellow when selected.
 `Error` | Select the row and press `i` to read the error
 
-The queue checks available tracks in source order. It compares each track only with earlier available tracks that passed the duplicate check. A track is a duplicate if it shares a nonempty ID or the same full title (including the version) and artists with one of those tracks. Missing IDs alone never match. Unavailable tracks keep their status and never block an available copy.
+The queue compares each track with earlier available tracks that passed the duplicate check, in source order. A repeated nonempty track ID always counts as a duplicate. Otherwise, the full title (including the version) and artist names in order must match exactly, and both durations must be known and differ by at most 2 seconds. Unavailable tracks never block an available copy.
+
+The queue compares filenames across all selectable tracks, ignoring case and treating equivalent Unicode spellings alike. For example, an accented letter and the same letter followed by a combining accent match. The original spelling stays intact. If names collide, YAMDL adds the track ID, as in `Artist - Song [123].mp3`, or a position such as `[row-2]` if there is no numeric ID. If another title already uses `[123]` at the same path, YAMDL tries `[123-2]` and so on. Selecting or retrying one version keeps its suffix.
 
 In the list, press `]` to jump to the next error in the current sort order, across all pages. After the last error, the cursor returns to the first. If the filter hides all errors, press `Esc` to clear it.
 
@@ -161,8 +209,8 @@ For artists, a red warning above the list identifies albums that failed to load.
 
 Wait for the queue to stop.
 
-- **Failed tracks** — press `r` when you see `retry failed (N)` to retry all failed tracks, including those hidden by the filter. Retries use the current format and directory, preserving other marks and results.
-- **Moved or deleted files** — press `Shift+R` or select `R Refresh` in Actions to check completed and `On disk` paths locally, including filtered rows. Missing tracks return to `Ready`. Press `Space` and `D` to download again.
+- **Failed tracks** — press `r` when you see `retry failed (N)` to retry all failed tracks, including those hidden by the filter. Retries use the current format and directory and preserve marks. If a file check is running, `r` remembers which tracks had errors when you pressed it. The retry includes resolved conflicts, skips files found on disk and leaves new errors for a later retry.
+- **Added, moved or deleted files** — press `Shift+R` or select `R Refresh` in Actions to check local files across the queue, including hidden rows. Newly found files show `On disk`. Missing files return to `Ready`. Press `Space` and `D` to download again.
 - **Cancelled downloads** — select unfinished tracks again once they return to `Ready`.
 
 <details>
@@ -202,7 +250,7 @@ Key | Action
 `i` | Show or hide track details
 `K` / `J` | Scroll details up or down
 `/` → `Enter` → `Esc` | Type, apply and clear a title, version or artist filter
-`o` | Toggle title (default) and source order. The bottom hints show the current order
+`o` | Switch between title order (default) and source order. The cursor moves to the first row of the current page, even under a filter. The bottom hints show the current order
 `t` | Show or hide duplicates
 
 #### Selection
@@ -219,9 +267,9 @@ Key | Action
 Key | Action
 --- | ---
 `1` / `2` | Choose MP3 / lossless for the next run
-`D` | Activate the download button from the list or controls. `Download selected` downloads marked tracks, including hidden ones. With no marks, `Download all` downloads the whole queue regardless of filters
+`D` | Activate the download button from the list or controls. `Download selected` downloads marked tracks, including hidden ones. With no marks, `Download all` downloads remaining tracks and retries errors regardless of filters
 `r` | Retry all failures, including hidden ones
-`Shift+R` | Refresh saved files without downloading
+`Shift+R` | Check for new and missing files without downloading
 
 #### Controls
 
@@ -231,7 +279,7 @@ Key | Action
 Arrows or `h`, `j`, `k`, `l` | Navigate controls
 `Enter` / `Space` | Activate control
 `Esc` | Return focus to list
-`b` | Return to link prompt and clear selection
+`b` | Return to the source tab and clear marks when idle
 `q` | Cancel active run or quit when idle
 `?` | Open or close queue help
 `n` | In help only, toggle background alerts for this session
@@ -283,6 +331,7 @@ See [Settings](#settings) for shared flags and [JSON Lines](#json-lines) for `--
 - After one account check, YAMDL parses nonempty `--link` values and resolves sources in order. Failed or empty sources prevent the batch from starting. Errors identify `source N` for multiple links or `--file line N`.
 - Artist downloads can continue after individual albums exhaust retries. Check stderr warnings and `Albums not loaded` in the summary.
 - All sources share one queue. YAMDL skips unavailable tracks first. Among available tracks, only repeated nonempty IDs count as duplicates. Parallel downloads may finish out of order.
+- YAMDL checks for filename collisions across the entire batch using the [same naming rules as the queue](#read-the-queue). A directory at an MP3 destination counts as a failed track in MP3 mode. An existing regular file counts as skipped.
 
 By default, YAMDL writes progress and a summary to stdout.
 
@@ -426,6 +475,7 @@ Symptom | What to check
 --- | ---
 UI rejects `TERM=xterm` | Run `export TERM=xterm-256color` in a compatible terminal and restart YAMDL.
 `--token is required` | Only the UI reads `token.txt`. Pass `--token "$TOKEN"` to `download`.
+A playlist is missing from My Collection | Check that you signed in to the right account and cleared the title filter. My Playlists excludes system mixes and playlists owned by other users. You can also try the playlist link on Paste URL.
 The button says `Download all` | Filtering alone does not limit downloads. Apply the filter with `Enter` and press `a` to mark all matching `Ready` tracks.
 Deleted file shows `On disk` | Once idle, press `Shift+R`, mark the track and press `D`.
 Exit 0 with missing files | Check `failed`, `albums_not_loaded` and `skipped` reasons in [JSON Lines](#json-lines).

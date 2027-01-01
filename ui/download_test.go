@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -40,9 +39,10 @@ func addReadyTracks(m *DownloadModel, count int) {
 	tracks := make([]model.Track, count)
 	for i := range tracks {
 		tracks[i] = model.Track{
-			ID:        model.FlexibleID(uuid.NewString()),
-			Title:     "Track",
-			Available: true,
+			ID:         model.FlexibleID(uuid.NewString()),
+			Title:      "Track",
+			DurationMS: 180000,
+			Available:  true,
 		}
 	}
 	m.AddTracks(tracks)
@@ -121,6 +121,7 @@ func TestAddTracks(t *testing.T) {
 
 func TestActionFocusWithTabAndShiftTab(t *testing.T) {
 	m := NewDownloadModel(nil)
+	addReadyTracks(&m, 1)
 	tab := keyCode(tea.KeyTab)
 	prev := tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift})
 	m, _ = m.Update(tab)
@@ -221,6 +222,7 @@ func TestArrowKeysMoveFocusAcrossActionBar(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := NewDownloadModel(nil)
+			addReadyTracks(&m, 1)
 			m.focusedView = tt.focus
 			m.isDownloading = tt.downloading
 
@@ -435,6 +437,8 @@ func TestActionBarRendersCommandHelp(t *testing.T) {
 func TestDownloadAllShortcutUsesUppercaseD(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.trackList.SetWidth(200)
+	m.downloadDir = t.TempDir()
+	addReadyTracks(&m, 1)
 
 	assert.Equal(t, []string{"D"}, downloadKeys.Download.Keys())
 	assert.Contains(t, ansi.Strip(renderActionBar(m)), "D Download all")
@@ -509,7 +513,7 @@ func TestTabFocusDoesNotChangeTrackListHeight(t *testing.T) {
 	assert.Equal(t, viewList, updated.focusedView)
 }
 
-func TestResetState(t *testing.T) {
+func TestResetFailedTracks(t *testing.T) {
 	m := NewDownloadModel(nil)
 	m.tracksProgress = []*TrackProgress{
 		{status: TrackStatusDownloaded},
@@ -519,82 +523,50 @@ func TestResetState(t *testing.T) {
 		{status: TrackStatusNotAvailable},
 	}
 
-	m.resetState()
+	m.resetFailedTracks()
+	m.recountQueue()
 
-	assert.Equal(t, TrackStatusReady, m.tracksProgress[0].status)
-	assert.Equal(t, TrackStatusReady, m.tracksProgress[1].status)
+	assert.Equal(t, TrackStatusDownloaded, m.tracksProgress[0].status)
+	assert.Equal(t, TrackStatusAlreadyExists, m.tracksProgress[1].status)
 	assert.Equal(t, TrackStatusReady, m.tracksProgress[2].status)
 	assert.Equal(t, TrackStatusDuplicate, m.tracksProgress[3].status)
 	assert.Equal(t, TrackStatusNotAvailable, m.tracksProgress[4].status)
 	assert.Equal(t, 5, m.tracksTotalCount)
-	assert.Equal(t, 3, m.downloadableCount)
-	assert.Equal(t, 0, m.downloadedCount)
-	assert.Equal(t, 0, m.sessionCompletedCount)
+	assert.Equal(t, 1, m.downloadableCount)
+	assert.Equal(t, 2, m.downloadedCount)
+	assert.Zero(t, m.sessionCompletedCount)
 }
 
-func TestSessionProgressExcludesPriorDownloads(t *testing.T) {
+func TestDownloadAllExcludesPriorFilesFromWorkAndProgress(t *testing.T) {
 	m := NewDownloadModel(nil)
-	groups := []struct {
-		prefix string
-		status TrackStatus
-	}{
-		{"downloaded", TrackStatusDownloaded},
-		{"ready", TrackStatusReady},
-	}
-	for _, group := range groups {
-		for i := 0; i < 5; i++ {
-			m.tracksProgress = append(m.tracksProgress, &TrackProgress{
-				uid:    fmt.Sprintf("%s-%d", group.prefix, i),
-				status: group.status,
-			})
+	m.downloadDir = t.TempDir()
+	m.client = selectionClient{}
+	m.AddTracks([]model.Track{
+		{ID: "1", Title: "A", Available: true},
+		{ID: "2", Title: "B", Available: true},
+		{ID: "3", Title: "C", Available: true},
+		{ID: "4", Title: "D", Available: true},
+	})
+	rows := m.tracksProgress
+	rows[0].status, rows[0].filename = TrackStatusDownloaded, "A.mp3"
+	rows[1].status, rows[1].filename = TrackStatusAlreadyExists, "B.mp3"
+	m.recountQueue()
+	before := snapshotTracks(rows[:2])
+	m, cmd := m.Update(keyText("D"))
+	assert.Equal(t, 2, m.sessionTotal)
+	assert.Zero(t, m.sessionProgress())
+	for cmd != nil {
+		m, cmd = m.Update(cmd())
+		if m.sessionCompletedCount == 1 {
+			assert.Equal(t, 0.5, m.sessionProgress())
 		}
 	}
-
-	m.resetState()
-
-	assert.Equal(t, 10, m.downloadableCount)
-	assert.InDelta(t, 0.0, m.sessionProgress(), 0.0001)
-
-	for _, group := range groups {
-		for i := 0; i < 5; i++ {
-			updated, _ := m.Update(DownloadProgressUpdateMsg{
-				progress:  TrackProgress{uid: fmt.Sprintf("%s-%d", group.prefix, i), status: TrackStatusDownloaded},
-				completed: true,
-			})
-			m = updated
-		}
-	}
-
-	assert.InDelta(t, 1.0, m.sessionProgress(), 0.0001)
-}
-
-func TestStartDownloadSessionRequeuesCompletedTracksAfterReset(t *testing.T) {
-	m := NewDownloadModel(nil)
-	m.tracksProgress = []*TrackProgress{
-		{uid: "downloaded", track: &model.Track{ID: model.FlexibleID("1"), Title: "Downloaded"}, status: TrackStatusDownloaded},
-		{uid: "exists", track: &model.Track{ID: model.FlexibleID("2"), Title: "Exists"}, status: TrackStatusAlreadyExists},
-		{uid: "ready", track: &model.Track{ID: model.FlexibleID("3"), Title: "Ready"}, status: TrackStatusReady},
-	}
-
-	m.resetState()
-	assert.Equal(t, 3, m.downloadableCount)
-
-	session := newTestSession(t, &fakeDownloadClient{filename: "song.mp3"}, utils.NewDiscardDownloadLogger())
-	events := collectEvents(session.Run(snapshotTracks(m.tracksProgress)))
-
-	for _, event := range events {
-		updated, _ := m.Update(DownloadProgressUpdateMsg{
-			progress:  event.Progress,
-			completed: event.Completed,
-		})
-		m = updated
-	}
-
-	assert.Equal(t, 6, len(events))
-	assert.Equal(t, TrackStatusDownloaded, m.tracksProgress[0].status)
-	assert.Equal(t, TrackStatusDownloaded, m.tracksProgress[1].status)
-	assert.Equal(t, TrackStatusDownloaded, m.tracksProgress[2].status)
-	assert.Equal(t, "song.mp3", m.tracksProgress[2].filename)
+	assert.Equal(t, before, snapshotTracks(rows[:2]))
+	assert.Equal(t, 2, m.sessionSavedCount)
+	assert.Equal(t, 1.0, m.sessionProgress())
+	m, cmd = m.Update(keyText("D"))
+	assert.Nil(t, cmd)
+	assert.False(t, m.isDownloading)
 }
 
 func TestSkipDownloadReason(t *testing.T) {
@@ -742,20 +714,36 @@ func TestSortTracksByTitle(t *testing.T) {
 }
 
 func TestFindDuplicates(t *testing.T) {
-	id1 := uuid.New()
-	tracks := []*TrackProgress{
-		{track: &model.Track{ID: model.FlexibleID(id1.String()), Title: "Same"}},
-		{track: &model.Track{ID: model.FlexibleID(id1.String()), Title: "Same"}},
-		{track: &model.Track{ID: model.FlexibleID(uuid.New().String()), Title: "Same"}},
-		{track: &model.Track{ID: model.FlexibleID(uuid.New().String()), Title: "Unique"}},
+	artists := []model.Artist{{Name: "A"}, {Name: "B"}}
+	rows := []struct {
+		track model.Track
+		want  TrackStatus
+	}{
+		{model.Track{ID: "1", Title: "Song", Artists: artists, DurationMS: 180000}, TrackStatusReady},
+		{model.Track{ID: "2", Title: "Song", Artists: artists, DurationMS: 182000}, TrackStatusDuplicate},
+		// The preceding duplicate contributes neither its ID nor its duration.
+		{model.Track{ID: "2", Title: "Song", Artists: artists, DurationMS: 182001}, TrackStatusReady},
+		{model.Track{ID: "3", Title: "Song", Artists: artists, DurationMS: 178000}, TrackStatusDuplicate},
+		{model.Track{ID: "4", Title: "Song", Artists: artists, DurationMS: 184001}, TrackStatusDuplicate},
+		{model.Track{ID: "5", Title: "Song", Artists: artists, DurationMS: 177999}, TrackStatusReady},
+		{model.Track{ID: "6", Title: "Song", Artists: artists, DurationMS: 180000, Version: "Live"}, TrackStatusReady},
+		{model.Track{ID: "7", Title: "Song", Artists: []model.Artist{artists[1], artists[0]}, DurationMS: 180000}, TrackStatusReady},
+		{model.Track{ID: "10", Title: "Song", Artists: []model.Artist{{Name: "A, B"}}, DurationMS: 180000}, TrackStatusReady},
+		{model.Track{ID: "8", Title: "Song", Artists: artists}, TrackStatusReady},
+		{model.Track{ID: "9", Title: "Song", Artists: artists}, TrackStatusReady},
+		{model.Track{ID: "1", Title: "Other"}, TrackStatusDuplicate},
+		{model.Track{Title: "Short", DurationMS: -1}, TrackStatusReady},
+		{model.Track{Title: "Short", DurationMS: 1000}, TrackStatusReady},
+		{model.Track{Title: "Short"}, TrackStatusReady},
 	}
-
+	tracks := make([]*TrackProgress, len(rows))
+	for i := range rows {
+		tracks[i] = &TrackProgress{track: &rows[i].track}
+	}
 	findDuplicates(tracks)
-
-	assert.Equal(t, TrackStatusReady, tracks[0].status)
-	assert.Equal(t, TrackStatusDuplicate, tracks[1].status)
-	assert.Equal(t, TrackStatusDuplicate, tracks[2].status)
-	assert.Equal(t, TrackStatusReady, tracks[3].status)
+	for i, row := range rows {
+		assert.Equal(t, row.want, tracks[i].status, "source row %d", i)
+	}
 }
 
 func TestDownloadProgressUpdateAppliesWorkerSnapshot(t *testing.T) {
@@ -861,6 +849,7 @@ func TestDownloadModelDirectoryError(t *testing.T) {
 	tmpFile.Close()
 
 	m := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, tmpFile.Name()).downloadModel
+	addReadyTracks(&m, 1)
 	m.focusedView = viewDownloadButton
 	updated, cmd := m.activateFocusedControl()
 

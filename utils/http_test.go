@@ -3,11 +3,15 @@ package utils
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 	"ya-music/ya/model"
 
@@ -230,6 +234,36 @@ func TestGetReturnsHTTPStatusErrorForNonJSONRateLimit(t *testing.T) {
 	assert.ErrorContains(t, err, "HTTP 429")
 	assert.ErrorContains(t, err, "Captcha required")
 	assert.True(t, IsRetryableHTTPError(err))
+}
+
+type failingGetTransport struct {
+	err  error
+	body bool
+}
+
+func (tr failingGetTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	if !tr.body {
+		return nil, tr.err
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(tr.err))}, nil
+}
+
+func TestGetCancellationLog(t *testing.T) {
+	for _, tr := range []failingGetTransport{
+		{err: context.Canceled}, {err: context.Canceled, body: true}, {err: context.DeadlineExceeded},
+	} {
+		var logs bytes.Buffer
+		client := newLoggingClient(&logs, "")
+		client.SetTransport(tr)
+		_, err := client.Get("https://example.invalid")
+		require.ErrorIs(t, err, tr.err)
+		if tr.err == context.Canceled {
+			assert.Contains(t, logs.String(), "http request canceled")
+			assert.NotContains(t, logs.String(), "level=ERROR")
+		} else {
+			assert.Contains(t, logs.String(), "level=ERROR")
+		}
+	}
 }
 
 func TestGetWithContextLogsRequestAndRedactsAuthorization(t *testing.T) {
@@ -525,4 +559,100 @@ func TestHTTPStatusErrorKeepsOrdinaryMessagesReadable(t *testing.T) {
 	err := newHTTPStatusError(http.StatusBadGateway, []byte("  Bad gateway: upstream is down  "))
 
 	assert.Equal(t, "HTTP 502: Bad gateway: upstream is down", err.Error())
+}
+
+func TestPrivateFormDoesNotForwardOrEchoData(t *testing.T) {
+	var logs bytes.Buffer
+	client := newLoggingClient(&logs, "TOKEN")
+	defer client.Cancel()
+	server := startServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, "https://cdn.api.music.yandex.net/leak", http.StatusTemporaryRedirect)
+		case "/error":
+			http.Error(w, "OAuth TOKEN track-ids=PRIVATE", http.StatusTooManyRequests)
+		default:
+			t.Error("unexpected private request")
+		}
+	})
+	client.SetTransport(&hostRewriteTransport{targetHost: server.Listener.Addr().String()})
+	for _, endpoint := range []string{
+		"https://api.music.yandex.net/redirect",
+		"https://api.music.yandex.net/error",
+		"http://api.music.yandex.net",
+		"https://api.music.yandex.net:8443",
+		"https://cdn.api.music.yandex.net",
+	} {
+		_, err := client.PostAPIForm(endpoint, map[string][]string{"track-ids": {"PRIVATE"}})
+		require.Error(t, err)
+		if strings.HasSuffix(endpoint, "/error") {
+			require.True(t, IsRetryableHTTPError(err))
+		}
+		require.NotContains(t, err.Error()+logs.String(), "PRIVATE")
+		require.NotContains(t, err.Error()+logs.String(), "TOKEN")
+	}
+}
+
+func TestProviderErrorDoesNotEchoPayload(t *testing.T) {
+	for _, body := range []string{
+		`{"detail":"OAuth TOKEN_FIXTURE"}`,
+		`{"error":{"name":"temporary-error","message":"TOKEN_FIXTURE"}}`,
+		`{"result":{"name":"TOKEN_FIXTURE","message":"Try again later"}}`,
+		"private TOKEN_FIXTURE",
+	} {
+		server := startServer(t, respondWith(t, "", 429, "", body))
+		const apiURL = "https://api.music.yandex.net/test"
+		for _, tc := range []struct{ target, token string }{
+			{apiURL, ""},
+			{apiURL, "TOKEN_FIXTURE"},
+			{"https://cdn.invalid/file", "TOKEN_FIXTURE"},
+		} {
+			var logs bytes.Buffer
+			client := newLoggingClient(&logs, tc.token)
+			client.SetTransport(&hostRewriteTransport{targetHost: server.Listener.Addr().String()})
+			_, err := client.Get(tc.target)
+			client.Cancel()
+			require.True(t, IsRetryableHTTPError(err))
+			assert.NotContains(t, err.Error()+logs.String(), "TOKEN_FIXTURE")
+			var provider *model.ErrorResponse
+			if errors.As(err, &provider) {
+				assert.NotContains(t, provider.APIError.Name+provider.ResultError.Name+provider.Error(), "TOKEN_FIXTURE")
+			}
+		}
+	}
+}
+
+type redirectToAPITransport struct{}
+
+func (redirectToAPITransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == "/redirect" {
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"https://api.music.yandex.net/final"}}, Body: http.NoBody}, nil
+	}
+	return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
+}
+
+func TestUnauthorizedRequiresOAuthOnFinalRequest(t *testing.T) {
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = redirectToAPITransport{}
+	for _, host := range []string{"cdn.invalid", "api.music.yandex.net"} {
+		client := NewHttpClient()
+		client.SetToken("TOKEN")
+		_, err := client.Get("https://" + host + "/redirect")
+		client.Cancel()
+		require.ErrorContains(t, err, "HTTP 401")
+		assert.Equal(t, host == "api.music.yandex.net", client.APIUnauthorized())
+	}
+}
+
+func TestTransportErrorsDoNotEchoToken(t *testing.T) {
+	for _, body := range []bool{false, true} {
+		var logs bytes.Buffer
+		client := newLoggingClient(&logs, "TOKEN_FIXTURE")
+		client.SetTransport(failingGetTransport{body: body, err: errors.New("unexpected TOKEN_FIXTURE")})
+		_, err := client.Get("https://api.music.yandex.net/test")
+		client.Cancel()
+		require.Error(t, err)
+		assert.NotContains(t, err.Error()+logs.String(), "TOKEN_FIXTURE")
+	}
 }

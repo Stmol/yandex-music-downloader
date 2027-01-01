@@ -22,16 +22,20 @@ type TokenModel struct {
 	inputField      textinput.Model // Text input field for token entry
 	loadingSpinner  spinner.Model   // Spinner for loading indication
 	errorMessage    string          // Safe validation or save feedback
-	currentToken    string          // Currently entered or read token
-	isCheckingToken bool            // Flag indicating token validation in progress
-	confirmSave     bool            // Flag to confirm token saving
-	finishing       bool            // Waiting for TokenOkMsg or a save failure
-	tokenFromFile   bool            // Flag indicating token was read from file
-	displayInput    bool            // Flag to display the input field
+	uid             int
+	currentToken    string // Currently entered or read token
+	isCheckingToken bool   // Flag indicating token validation in progress
+	confirmSave     bool   // Flag to confirm token saving
+	finishing       bool   // Waiting for TokenOkMsg or a save failure
+	tokenFromFile   bool   // Flag indicating token was read from file
+	displayInput    bool   // Flag to display the input field
 }
 
 type (
-	TokenCorrectMsg      string
+	TokenCorrectMsg struct {
+		token string
+		uid   int
+	}
 	TokenIncorrectMsg    string
 	tokenCheckFailedMsg  struct{}
 	TokenOkMsg           struct{}
@@ -123,7 +127,7 @@ func (m TokenModel) Update(msg tea.Msg) (TokenModel, tea.Cmd) {
 	case TokenCorrectMsg:
 		m.errorMessage = ""
 		m.isCheckingToken = false
-		m.currentToken = string(msg)
+		m.currentToken, m.uid = msg.token, msg.uid
 		if m.tokenFromFile || m.currentToken == "" {
 			m.finishing = true
 			cmd = func() tea.Msg { return TokenOkMsg{} }
@@ -165,7 +169,7 @@ func (m *TokenModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	m.inputField.Blur()
 	token := m.inputField.Value()
 	if token == "" {
-		return func() tea.Msg { return TokenCorrectMsg("") }
+		return func() tea.Msg { return TokenCorrectMsg{} }
 	}
 	return tea.Batch(m.loadingSpinner.Tick, m.checkToken(token))
 }
@@ -205,7 +209,7 @@ func (m TokenModel) checkToken(token string) tea.Cmd {
 		m.client.SetToken(token)
 		acc, err := m.client.AccountStatus()
 		if err == nil && acc.Uid != 0 {
-			return TokenCorrectMsg(token)
+			return TokenCorrectMsg{token: token, uid: acc.Uid}
 		}
 		m.client.SetToken("")
 		status, ok := errors.AsType[*utils.HTTPStatusError](err)

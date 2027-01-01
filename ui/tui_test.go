@@ -22,7 +22,7 @@ func TestDebugLogOmitsTokenValues(t *testing.T) {
 	t.Setenv("DEBUG", "1")
 	m := StartUi(nil)
 	m.Update(TokenReadFromFileMsg{Token: "TOKEN_FROM_FILE"})
-	m.Update(TokenCorrectMsg("TOKEN_FROM_INPUT"))
+	m.Update(TokenCorrectMsg{token: "TOKEN_FROM_INPUT", uid: 1})
 
 	data, err := os.ReadFile(utils.DefaultDebugLogPath)
 	require.NoError(t, err)
@@ -33,6 +33,81 @@ func TestDebugLogOmitsTokenValues(t *testing.T) {
 	}
 }
 
+func TestDelayedPasteStaysInOriginalField(t *testing.T) {
+	m := StartUiWithDownloadDir(nil, ya.DownloadOptions{}, t.TempDir())
+	send := func(msg tea.Msg) tea.Cmd {
+		next, cmd := m.Update(msg)
+		m = next.(Model)
+		return cmd
+	}
+	paste := func(text string) tea.Cmd {
+		next, cmd := m.update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl}, func() tea.Msg {
+			return tea.PasteMsg{Content: text}
+		})
+		m = next.(Model)
+		require.NotNil(t, cmd)
+		return cmd
+	}
+	send(TokenReadFromFileMsg{})
+	token := paste("TOKEN")
+	send(keyCode(tea.KeyEnter))
+	send(TokenOkMsg{})
+	send(token())
+	require.Empty(t, m.sourceModel.urlInput.Value())
+	send(keyCode(tea.KeyEsc))
+	require.False(t, m.sourceModel.urlInput.Focused())
+	fromNavigation := paste("q")
+	require.True(t, m.sourceModel.urlInput.Focused())
+	send(fromNavigation())
+	require.Equal(t, "q", m.sourceModel.urlInput.Value())
+	send(keyCode(tea.KeyBackspace))
+	staleURL := paste("old link")
+	send(keyCode(tea.KeyEsc))
+	send(keyCode(tea.KeyEnter))
+	send(staleURL())
+	require.Empty(t, m.sourceModel.urlInput.Value())
+
+	c := &m.sourceModel.collection
+	c.uid = 42
+	c.playlists = []collectionPlaylist{{title: "Mix"}}
+	toggle := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	url := paste("draft")
+	send(toggle)
+	send(keyText("/"))
+	send(toggle)
+	send(url())
+	require.Empty(t, m.sourceModel.urlInput.Value())
+	send(toggle)
+	require.Empty(t, c.filter.Value())
+	filter := paste("mix")
+	second := paste("!")
+	send(filter())
+	send(second())
+	require.Equal(t, "mix!", c.filter.Value())
+	late := paste("late")
+	send(toggle)
+	send(late())
+	require.Empty(t, m.sourceModel.urlInput.Value())
+	send(toggle)
+	require.Equal(t, "mix!", c.filter.Value())
+	stale := paste("old")
+	send(keyCode(tea.KeyEsc))
+	send(keyText("/"))
+	send(tea.PasteMsg{Content: "new"})
+	send(stale())
+	require.Equal(t, "new", c.filter.Value())
+
+	m.initState = UiStateDownloading
+	addReadyTracks(&m.downloadModel, 1)
+	send(keyText("/"))
+	stale = paste("old")
+	send(keyCode(tea.KeyEsc))
+	send(keyText("/"))
+	send(keyText("x"))
+	send(stale())
+	require.Equal(t, "x", m.downloadModel.trackList.FilterValue())
+}
+
 func TestTokenEntryAndSavePromptHideToken(t *testing.T) {
 	m := NewTokenModel(nil)
 	m, _ = m.Update(TokenReadFromFileMsg{Err: os.ErrNotExist})
@@ -41,7 +116,7 @@ func TestTokenEntryAndSavePromptHideToken(t *testing.T) {
 
 	m, _ = m.Update(keyCode(tea.KeyEnter))
 	assert.True(t, m.isCheckingToken)
-	m, _ = m.Update(TokenCorrectMsg("TOKEN"))
+	m, _ = m.Update(TokenCorrectMsg{token: "TOKEN", uid: 1})
 	assert.True(t, m.confirmSave)
 	assert.NotContains(t, ansi.Strip(m.render()), "TOKEN")
 	m, cmd := m.Update(keyText("n"))
@@ -57,7 +132,7 @@ func TestTokenSaveFailureAllowsRetryOrSkip(t *testing.T) {
 	m, _ = m.Update(TokenReadFromFileMsg{Err: os.ErrNotExist})
 	m.inputField.SetValue("TOKEN")
 	m, _ = m.Update(keyCode(tea.KeyEnter))
-	m, _ = m.Update(TokenCorrectMsg("TOKEN"))
+	m, _ = m.Update(TokenCorrectMsg{token: "TOKEN", uid: 1})
 	m, save := m.Update(keyText("y"))
 	require.NotNil(t, save)
 	m, _ = m.Update(save())
@@ -163,6 +238,8 @@ func TestTerminalProgressFollowsOnlyCurrentSession(t *testing.T) {
 	require.Equal(t, 2, d.sessionSavedCount)
 	require.Nil(t, root.View().ProgressBar)
 
+	cmd = update(keyText("R"))
+	update(cmd())
 	cmd = update(keyText("D"))
 	require.NotNil(t, root.View().ProgressBar)
 	update(keyText("q"))
@@ -179,9 +256,11 @@ func TestTerminalProgressFollowsOnlyCurrentSession(t *testing.T) {
 }
 
 func TestDelayedBackSurvivesFileRefresh(t *testing.T) {
-	model, _ := StartUi(nil).Update(SourceSubmitMsg{Tracks: []model.Track{
+	m := StartUi(nil)
+	m.prepareSourceRead()
+	model, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, result: source.Result{Tracks: []model.Track{
 		{ID: "1", Title: "One", Available: true},
-	}})
+	}}})
 	model, back := model.Update(keyText("b"))
 	require.NotNil(t, back)
 	model, _ = model.Update(keyText("R"))
@@ -197,10 +276,12 @@ func TestDelayedBackCannotResetNewDownloadSession(t *testing.T) {
 		root = next.(Model)
 		return cmd
 	}
-	update(SourceSubmitMsg{Tracks: []model.Track{
+	root.prepareSourceRead()
+	check := update(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{
 		{ID: "1", Title: "One", Available: true},
 		{ID: "2", Title: "Two", Available: true},
-	}})
+	}}})
+	update(check())
 	back := update(keyText("b"))
 	require.NotNil(t, back)
 	start := update(keyText("D"))
@@ -249,7 +330,11 @@ func TestInputScreensUseSharedBrandHeader(t *testing.T) {
 			"Paste a Yandex Music link": source.render(),
 		} {
 			plain := ansi.Strip(view)
-			assert.Contains(t, plain, logo)
+			lines := strings.Split(plain, "\n")
+			for row, expected := range strings.Split(logo, "\n") {
+				require.Greater(t, len(lines), row)
+				assert.True(t, strings.HasPrefix(lines[row], expected))
+			}
 			assert.NotContains(t, plain, "yamdl")
 			assert.Equal(t, 1, strings.Count(plain, title))
 		}
@@ -279,13 +364,14 @@ func TestSourceSubmitAppliesStoredWindowSizeToDownloadModel(t *testing.T) {
 	m.windowWidth = 100
 	m.windowHeight = 30
 
-	updatedModel, _ := m.Update(SourceSubmitMsg{
+	m.prepareSourceRead()
+	updatedModel, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, result: source.Result{
 		Tracks: []model.Track{{
 			ID:        model.FlexibleID("1"),
 			Title:     "Track",
 			Available: true,
 		}},
-	})
+	}})
 	updated := updatedModel.(Model)
 
 	assert.Equal(t, UiStateDownloading, updated.initState)
@@ -301,9 +387,10 @@ func TestDownloadViewFitsInsideStoredWindowHeight(t *testing.T) {
 	updated := updatedModel.(Model)
 	updated.initState = UiStateSelectSource
 
-	updatedModel, _ = updated.Update(SourceSubmitMsg{
+	updated.prepareSourceRead()
+	updatedModel, _ = updated.Update(sourceOpenMsg{read: updated.sourceModel.opening, result: source.Result{
 		Tracks: nTracks(40),
-	})
+	}})
 	updated = updatedModel.(Model)
 
 	assert.LessOrEqual(t, lipgloss.Height(updated.View().Content), 30)
@@ -364,13 +451,14 @@ func TestSourceSubmitAddsTracks(t *testing.T) {
 	client := ya.NewClient(utils.NewHttpClient())
 	m := StartUi(client)
 
-	updatedModel, _ := m.Update(SourceSubmitMsg{
+	m.prepareSourceRead()
+	updatedModel, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, result: source.Result{
 		Tracks: []model.Track{
 			{ID: model.FlexibleID("2"), Title: "B", Available: true},
 			{ID: model.FlexibleID("1"), Title: "A", Available: true},
 			{ID: model.FlexibleID("3"), Title: "C", Available: true},
 		},
-	})
+	}})
 	updated := updatedModel.(Model)
 
 	assert.Equal(t, UiStateDownloading, updated.initState)
@@ -382,13 +470,14 @@ func TestSourceSubmitShowsSkippedAlbumsUntilBackToURL(t *testing.T) {
 	m := StartUi(nil)
 	m.initState = UiStateSelectSource
 
-	updatedModel, _ := m.Update(SourceSubmitMsg{
+	m.prepareSourceRead()
+	updatedModel, _ := m.Update(sourceOpenMsg{read: m.sourceModel.opening, result: source.Result{
 		Tracks: []model.Track{{ID: model.FlexibleID("1"), Title: "Track", Available: true}},
 		SkippedAlbums: []source.SkippedAlbum{
 			{ID: "2", Title: "SOS", Err: errors.New("HTTP 503")},
 			{ID: "3", Title: "Arrival", Err: errors.New("HTTP 429")},
 		},
-	})
+	}})
 	updated := updatedModel.(Model)
 
 	header := strings.Join(strings.Fields(ansi.Strip(updated.downloadModel.headerBlock())), " ")
@@ -430,12 +519,14 @@ func TestBackgroundNotificationPerRun(t *testing.T) {
 	require.True(t, root.View().ReportFocus)
 	require.Contains(t, ansi.Strip(root.View().Content), "n alerts on")
 	update(BackToURLMsg{})
-	update(SourceSubmitMsg{Tracks: []model.Track{
+	root.prepareSourceRead()
+	check := update(sourceOpenMsg{read: root.sourceModel.opening, result: source.Result{Tracks: []model.Track{
 		{ID: "1", Title: "One", Available: true},
 		{ID: "2", Title: "Two", Available: true},
 		{ID: "3", Title: "Three", Available: true},
 		{ID: "4", Title: "Other", Available: true},
-	}})
+	}}})
+	update(check())
 	d := &root.downloadModel
 	for _, row := range d.tracksProgress {
 		if row.track.ID != "4" {

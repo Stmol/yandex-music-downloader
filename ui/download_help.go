@@ -38,22 +38,27 @@ func (m DownloadModel) renderDownloadHelp(width int) string {
 	}
 	var extra []key.Binding
 	if m.focusedView == viewList {
+		extra = []key.Binding{keys.Filter, tab, downloadKeys.Duplicates}
 		if !m.isDownloading {
 			matches := downloadKeys.MarkVisible
 			if width < 55 {
 				matches.SetHelp("a", "matches")
 			}
-			if _, ready := m.selectedReadyTrack(); ready {
-				hints = append(hints, downloadKeys.Mark)
-			}
 			for _, row := range m.trackList.VisibleItems() {
-				if row.(TrackListItem).status == TrackStatusReady {
-					hints = append(hints, matches)
-					break
+				if row.(TrackListItem).status != TrackStatusReady {
+					continue
 				}
+				action := downloadKeys.Mark
+				if _, ready := m.selectedReadyTrack(); !ready {
+					// Match the width of "space mark" so sorting cannot repaginate the list.
+					action = keys.Filter
+					action.SetHelp("/", "filter  ")
+					extra = extra[1:]
+				}
+				hints = append(hints, action, matches)
+				break
 			}
 		}
-		extra = []key.Binding{keys.Filter, tab, downloadKeys.Duplicates}
 	} else {
 		hints = append(hints, downloadKeys.FocusList, downloadKeys.Activate)
 		if !m.isDownloading {
@@ -153,10 +158,10 @@ func (m DownloadModel) helpContent() string {
 	command("1/2", "MP3 / FLAC")
 	download := downloadKeys.Download.Help()
 	command(download.Key, download.Desc)
-	command("r", "retry failed tracks, including hidden")
+	command("r", "retry failed tracks, including hidden, and keep marks")
 	refresh := downloadKeys.Refresh.Help()
-	command(refresh.Key, refresh.Desc+" locally")
-	command("b", "back to link input")
+	command(refresh.Key, refresh.Desc+" across the queue (new or missing)")
+	command("b", "back to URL or collection, clear marks")
 	group("Focus")
 	command("tab", "switch list and controls")
 	command("shift+tab", "previous control")

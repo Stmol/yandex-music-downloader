@@ -120,10 +120,10 @@ func TestRunDeduplicatesOnlyIDsAndSuffixesFilenameCollisions(t *testing.T) {
 	events := collect(Run(Config{
 		Client: client,
 		Tracks: []model.Track{
-			{ID: "1", Title: "Same/Title", Artists: []model.Artist{{Name: "Artist"}}, Available: true},
-			{ID: "2", Title: "Same:Title", Artists: []model.Artist{{Name: "Artist"}}, Available: true},
-			{ID: "1", Title: "Same/Title", Artists: []model.Artist{{Name: "Artist"}}, Available: true},
-			{ID: "3", Available: true},
+			{ID: "1", Title: "Café/Σ", Artists: []model.Artist{{Name: "Artist"}}, Available: true},
+			{ID: "2", Title: "CAFE\u0301:ς", Artists: []model.Artist{{Name: "Artist"}}, Available: true},
+			{ID: "1", Title: "Café/Σ", Artists: []model.Artist{{Name: "Artist"}}, Available: true},
+			{ID: "3", Title: "Artist - Cafe\u0301_σ [1]", Available: true},
 			{ID: "4", Available: true},
 			{Title: "Missing ID One", Available: true},
 			{Title: "Missing ID Two", Available: true},
@@ -136,7 +136,7 @@ func TestRunDeduplicatesOnlyIDsAndSuffixesFilenameCollisions(t *testing.T) {
 	require.Len(t, events, 13)
 	assert.Equal(t, 6, client.downloadCount())
 	require.Len(t, downloads, 5)
-	assert.Equal(t, "[1]", downloads["1"].options.FilenameSuffix)
+	assert.Equal(t, "[1-2]", downloads["1"].options.FilenameSuffix)
 	assert.Equal(t, "[2]", downloads["2"].options.FilenameSuffix)
 	assert.Empty(t, downloads["3"].options.FilenameSuffix)
 	assert.Empty(t, downloads["4"].options.FilenameSuffix)

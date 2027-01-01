@@ -116,7 +116,10 @@ func TestResolveArtistReportsAlbumThatExhaustsRetries(t *testing.T) {
 	skipped := result.SkippedAlbums[0]
 	assert.Equal(t, "2", skipped.ID)
 	assert.Equal(t, "SOS", skipped.Title)
-	assert.EqualError(t, skipped.Err, "Try again later")
+	var status *utils.HTTPStatusError
+	require.ErrorAs(t, skipped.Err, &status)
+	assert.Equal(t, unavailable, status.StatusCode)
+	assert.NotContains(t, skipped.Err.Error(), "Try again later")
 	assert.True(t, utils.IsRetryableHTTPError(skipped.Err))
 	assert.Equal(t, artistAlbumFetchAttempts, api.albumCalls["2"])
 }

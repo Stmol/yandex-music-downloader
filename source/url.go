@@ -3,7 +3,6 @@ package source
 import (
 	"fmt"
 	"regexp"
-	"strings"
 
 	"github.com/google/uuid"
 )
@@ -13,7 +12,8 @@ var (
 	trackPattern           = regexp.MustCompile(`^(?:https?://)?` + yandexMusicHostPattern + `/album/(?P<albumId>\d+)/track/(?P<trackId>\d+)(?:\?.*)?$`)
 	albumPattern           = regexp.MustCompile(`^(?:https?://)?` + yandexMusicHostPattern + `/album/(?P<albumId>\d+)(?:\?.*)?$`)
 	playlistPattern        = regexp.MustCompile(`^(?:https?://)?` + yandexMusicHostPattern + `/users/(?P<username>[^/]+)/playlists/(?P<playlistId>\d+)(?:\?.*)?$`)
-	playlistUUIDPattern    = regexp.MustCompile(`^(?:https?://)?` + yandexMusicHostPattern + `/playlists/(?P<playlistUuid>(?:[a-z]{2}\.)?[0-9a-fA-F-]{36})(?:\?.*)?$`)
+	playlistUUIDPattern    = regexp.MustCompile(`^(?:https?://)?` + yandexMusicHostPattern + `/playlists/([^?]+)(?:\?.*)?$`)
+	playlistUUIDValue      = regexp.MustCompile(`^(?:[a-z]{2}\.)?([0-9a-fA-F-]{36})$`)
 	chartPattern           = regexp.MustCompile(`^(?:https?://)?` + yandexMusicHostPattern + `/chart(?:/(?P<region>[a-z]+))?(?:\?.*)?$`)
 	artistPattern          = regexp.MustCompile(`^(?:https?://)?` + yandexMusicHostPattern + `/artist/(?P<artistId>\d+)(?:/[^?]*)?(?:\?.*)?$`)
 )
@@ -40,6 +40,17 @@ type Ref struct {
 	Region       string
 }
 
+func PlaylistUUIDRef(id string) (*Ref, error) {
+	matches := playlistUUIDValue.FindStringSubmatch(id)
+	if matches == nil {
+		return nil, fmt.Errorf("invalid URL")
+	}
+	if _, err := uuid.Parse(matches[1]); err != nil {
+		return nil, fmt.Errorf("invalid URL")
+	}
+	return &Ref{Kind: KindPlaylistUUID, PlaylistUUID: id}, nil
+}
+
 func Parse(input string) (*Ref, error) {
 	if matches := trackPattern.FindStringSubmatch(input); matches != nil {
 		return &Ref{
@@ -61,22 +72,7 @@ func Parse(input string) (*Ref, error) {
 		}, nil
 	}
 	if matches := playlistUUIDPattern.FindStringSubmatch(input); matches != nil {
-		playlistID := matches[1]
-		uuidPart := playlistID
-		if prefix, rest, found := strings.Cut(playlistID, "."); found {
-			if len(prefix) != 2 {
-				return nil, fmt.Errorf("invalid URL")
-			}
-			uuidPart = rest
-		}
-		if _, err := uuid.Parse(uuidPart); err != nil {
-			return nil, fmt.Errorf("invalid URL")
-		}
-
-		return &Ref{
-			Kind:         KindPlaylistUUID,
-			PlaylistUUID: playlistID,
-		}, nil
+		return PlaylistUUIDRef(matches[1])
 	}
 	if matches := chartPattern.FindStringSubmatch(input); matches != nil {
 		return &Ref{

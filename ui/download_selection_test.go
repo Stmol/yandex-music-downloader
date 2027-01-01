@@ -24,9 +24,9 @@ func TestDuplicateDetectionKeepsAvailableTracksSelectable(t *testing.T) {
 		{ID: "1", Title: "Alpha", Available: true},
 		{ID: "1", Title: "Alpha"},
 		{ID: "1", Title: "Alternate", Available: true},
-		{Title: "Beta", Artists: []model.Artist{{Name: "First"}}, Available: true},
-		{Title: "Beta", Artists: []model.Artist{{Name: "Second"}}, Available: true},
-		{Title: "Beta", Artists: []model.Artist{{Name: "First"}}, Available: true},
+		{Title: "Beta", Artists: []model.Artist{{Name: "First"}}, DurationMS: 180000, Available: true},
+		{Title: "Beta", Artists: []model.Artist{{Name: "Second"}}, DurationMS: 180000, Available: true},
+		{Title: "Beta", Artists: []model.Artist{{Name: "First"}}, DurationMS: 180000, Available: true},
 	})
 	for i, want := range []TrackStatus{
 		TrackStatusNotAvailable, TrackStatusReady, TrackStatusNotAvailable,
@@ -421,9 +421,9 @@ func TestDownloadSelectedRunsOnlyMarkedRows(t *testing.T) {
 	m, cmd = m.Update(keyText("D"))
 	require.NotNil(t, cmd)
 	assert.Empty(t, m.marked)
-	assert.Equal(t, 5, m.sessionTotal)
-	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "5t/0r/0f/0e")
-	assert.Contains(t, ansi.Strip(m.renderProgress()), "0/5 processed · 0 saved · 0 active · 5 queued")
+	assert.Equal(t, 2, m.sessionTotal)
+	assert.Contains(t, ansi.Strip(m.renderQueueHeader()), "5t/0r/3f/0e")
+	assert.Contains(t, ansi.Strip(m.renderProgress()), "0/2 processed · 0 saved · 0 active · 2 queued")
 	for cmd != nil {
 		m, cmd = m.Update(cmd())
 	}
@@ -518,7 +518,7 @@ func TestSessionCountsAcrossFilterAndOrder(t *testing.T) {
 	m.Resize(64, 20)
 	assert.Contains(t, ansi.Strip(m.render()), "10/10 processed · 8 saved · 0 active · 0 queued")
 	m, cmd = m.Update(keyText("D"))
-	assert.Equal(t, 18, m.sessionTotal)
+	assert.Equal(t, 9, m.sessionTotal)
 	assert.Zero(t, m.sessionSavedCount)
 	for cmd != nil {
 		m, cmd = m.Update(cmd())

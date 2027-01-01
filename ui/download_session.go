@@ -15,12 +15,13 @@ import (
 
 // TrackProgress represents the download progress and state of a track.
 type TrackProgress struct {
-	uid      string
-	track    *model.Track
-	status   TrackStatus
-	errMsg   string
-	filename string
-	format   string
+	uid         string
+	track       *model.Track
+	status      TrackStatus
+	errMsg      string
+	checkFailed bool // A successful local check can clear this error.
+	filename    string
+	format      string
 }
 
 type downloadTrackClient interface {
@@ -33,11 +34,31 @@ type DownloadSessionEvent struct {
 }
 
 type DownloadSession struct {
-	client      downloadTrackClient
-	logger      *utils.DownloadLogger
-	options     ya.DownloadOptions
-	outputDir   string
-	concurrency int
+	client           downloadTrackClient
+	logger           *utils.DownloadLogger
+	options          ya.DownloadOptions
+	outputDir        string
+	concurrency      int
+	filenameSuffixes map[string]string
+}
+
+// Use the full source queue so marking, sorting or retrying one version keeps
+// the same output path. Never append arbitrary provider text to a filename.
+func queueFilenameSuffixes(rows []*TrackProgress) map[string]string {
+	tracks := make([]*model.Track, len(rows))
+	for i, row := range rows {
+		if row.status != TrackStatusDuplicate && row.status != TrackStatusNotAvailable {
+			tracks[i] = row.track
+		}
+	}
+	byTrack := ya.TrackFilenameSuffixes(tracks)
+	suffixes := make(map[string]string)
+	for i, row := range rows {
+		if suffix := byTrack[i]; suffix != "" {
+			suffixes[row.uid] = suffix
+		}
+	}
+	return suffixes
 }
 
 func NewDownloadSession(
@@ -137,7 +158,22 @@ func (s *DownloadSession) runTrack(item TrackProgress, events chan<- DownloadSes
 		"stage", "download_track",
 	)
 
-	filePath, err := s.client.DownloadTrackWithOptions(*item.track, s.outputDir, s.options)
+	options := s.options
+	if suffix := s.filenameSuffixes[item.uid]; suffix != "" {
+		options.FilenameSuffix = suffix
+	}
+	// Retry local conflicts before contacting the provider. A lossless
+	// fallback must not hide a blocked destination behind an existing MP3.
+	if item.checkFailed {
+		check := checkDestinations(ya.TrackDestinations(*item.track, s.outputDir, options))
+		item.checkFailed = check.err != nil
+		if check.err != nil || check.path != "" {
+			item.setFileCheckResult(check)
+			events <- DownloadSessionEvent{Progress: item, Completed: true}
+			return
+		}
+	}
+	filePath, err := s.client.DownloadTrackWithOptions(*item.track, s.outputDir, options)
 	if err != nil {
 		item.status = TrackStatusError
 		item.errMsg = err.Error()
