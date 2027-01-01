@@ -31,6 +31,10 @@ deterministic and must not call Yandex Music or require a token.
   cancellation and sanitized diagnostics.
 - Concurrent queue and UI session changes must be covered by race-enabled
   tests.
+- TUI model and rendering tests cover URL focus, collection reads, local
+  file checks and queue selection. For layout or keyboard changes, also
+  inspect the affected screens in a terminal with synthetic data. Check
+  narrow and wide layouts, including the shortcuts after a resize.
 - Audio artifact tests verify temporary-file cleanup, atomic publication, and
   format-specific metadata rules.
 - CLI tests assert stdout, stderr, and exit-code contracts without starting a
